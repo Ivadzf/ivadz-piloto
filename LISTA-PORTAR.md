@@ -1,15 +1,14 @@
 # O que dá para portar ao King Cine — e o que é preciso para portar
 
 Data: 2026-12-06 · Síntese de todas as investigações em `~/workspace/nuvio-addon-pilot/`.
-O King Cine hoje tem 8 providers (MovieBox, PrimeFlix, WatchPlay, BRFlix, Kairou,
-CineAgora, EmbedMovies, RedeFlix), v0.4.1 no ar. Regra do Davi: portar só poucos
+O King Cine hoje tem 11 providers (MovieBox, PrimeFlix, WatchPlay, BRFlix, Kairou,
+CineAgora, EmbedMovies, RedeFlix, FSHD, FilmeFlix, Pomfy), v0.8.0 no ar. Regra do Davi: portar só poucos
 providers bons, NÃO os 48 — portar só as fontes, não os addons.
 
 ## 1. Dá para portar (prova ponta a ponta, falta só o "vai" do Davi)
 
 | Provider | O que traz de novo | Prova | O que falta para portar |
-|---|---|---|---|
-| **Pomfy** (`pomfy.my`, player Byse) | 1080p PT (áudio + legenda), catálogo 1.047 filmes + 258 séries | Cadeia completa reproduzida em Node: BB 1x1 e CdD 1080p, ~5,5–6,8 s total | **Decisão do Davi** (ele disse "não porta agora" em 2026-12-06 — aguardar ele liberar). Implementação: `watch-sources` → fluxo Byse em Node → parse do master → `proxyHeaders` → fresco por request (validade 15–30 min, fora do cache). Risco: se o PoW voltar a 16, estoura o timeout (18–87 s medidos). Playback no celular ainda por provar. |
+|---|---|---|
 | **FSHD — séries e filmes** (via Vizer, `fshd.link`) | Séries 720p Dublado/Legendado + filmes via Abyss (MP4 720p), fonte nova | Séries: BB 1x1 provado (`master.txt` #EXTM3U 720p). Filmes: **probe no BeamUp 2026-12-06 20:27 UTC — 3 de 3 casos com 206 e MP4 válido** (A Odisseia rota direta, CdD via FilmeFlix legacy e `fristDatas`; decrypt AES-256-CTR confirmado no servidor) | **APROVADO pelo Davi 2026-12-06 — em implementação (v0.5.0)**. Séries pelo fluxo FSHD (fresco por request, fora do cache); filmes pelo decrypt Abyss nas rotas direta/`fristDatas` (a legacy também passou no BeamUp, mas a direta é a preferida). |
 | **TopFlix** (`topflix.actor`, NÃO é o `topflix2.cyou` encerrado) | API JSON direta, CdD 720p, BB dublado 360p, DUB+LEG | CdD 720p provado (777 segmentos, filme completo); BB dub 360p provado | **Reversão explícita do Davi**: o NÃO PODE cita "SuperFlixAPI/TopFlix" — o site é outro, mas o nome é o mesmo. Depois: implementação (busca → `itemId` → JSON do CDN → `video_url`), fresco por request (URL assinada expira em ~3 h), retry nos 502 intermitentes. Qualidade varia por título (CdD 720p, BB 360p). |
 
@@ -21,6 +20,7 @@ providers bons, NÃO os 48 — portar só as fontes, não os addons.
 | **Seekee** (Cuevana/Onfilom) | Cadeia completa resolvida em Node (busca assinada reimplementada, espelhos 200), mas a mídia dá **403 Akamai da VM**. Fonte nova. | **Prova no celular do Davi ou no BeamUp**: se o 403 for gate de IP, morre; se tocar de lá, vira portável. |
 | **UltraCineTV** (Abyss) | Parcial: BB 1x1 dublado 360p provado, mas só 1 de 6 fetches tocou da VM; Byse com PoW 16 resolvido em ~0,5 s em Node → 1080p HLS, mas o master deu 404 no CDN. Bug no plugin: episódios não resolvem como o código está. | Não portar como está — o trabalho do Abyss (§2, acima) cobre este provider; reavaliar depois do probe. |
 | **FilmeFlix** (Abyss) | **PORTADO na v0.7.0** (2026-12-06): provider `providers/filmeflix.js` (filmes só; séries sem prova). CdD 720p Dublado provado (proxy mp4: HEAD 200, Range 0-99 com `ftyp` real; legacy 403 da VM -> fallback p/ `.fd` com decrypt). BB fora do catálogo. | — (portado; host `filmeflix.boats`, verificado ao vivo). Vale como redundância do FSHD e por títulos que o FSHD não tem. |
+| **Pomfy** (`pomfy.my`, player Byse) | **PORTADO na v0.8.0** (2026-12-06): provider `providers/pomfy.js` + `lib/byse.js` (filmes + séries 1080p PT, áudio + legenda). CdD 1080p Original, BB 1x1/1x2 e Dexter T2E3 1080p Dublado provados; HLS pelo proxy do addon (`/proxy/pomfy/hls/*`); fresco por request (master com 15 min de vida). | — (portado; Davi liberou 2026-12-06 19:42, revertendo o "não porta agora"). Risco: se o PoW voltar a 16, estoura o timeout (18–87 s medidos). Playback no celular ainda por provar. |
 
 ## 3. Não portar (fechado, com o motivo)
 
@@ -51,7 +51,7 @@ providers bons, NÃO os 48 — portar só as fontes, não os addons.
 1. **Probe do Abyss no BeamUp** — 1 deploy temporário, decide de uma vez os filmes
    do FSHD + FilmeFlix + UltraCineTV.
 2. **TopFlix** — se ele reverter o NÃO PODE (é outro site, mesmo nome).
-3. **Pomfy e/ou FSHD-séries** — os dois já provados; falta só o "vai".
+3. **Pomfy** — PORTADO na v0.8.0 (2026-12-06); **FSHD-séries** — no ar desde a v0.5.0.
 4. **Seekee** — só depois da prova no celular/BeamUp.
 
 ## 5. Pendências do Davi (fora desta lista)

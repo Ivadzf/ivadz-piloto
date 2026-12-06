@@ -1,5 +1,64 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.8.0 — Pomfy (filmes + séries 1080p PT via Byse + proxy HLS) (2026-12-06)
+
+**Provider novo** (`providers/pomfy.js` + `lib/byse.js`, filmes e séries):
+`GET pomfy.my/api/watch-sources?id=<tmdb>&tipo=filme|serie[&temporada&episodio]`
+-> fonte `kind:"byse"` (o flyfile de mode "choose" é ignorado) ->
+fluxo Byse (`lib/byse.js`, reescrita limpa do `pomfy.js` do
+Kamirama-Plugin: challenge -> attest ECDSA P-256 -> captcha -> PoW ->
+verify -> playback -> decrypt AES-256-GCM) -> master `.m3u8` do CDN
+(`edge<N>-<região>-sprintcdn.<id>.com/hls2/...`). O PoW e o decrypt
+foram validados contra a referência (`byse-reference/pow_solve.mjs`
+e os fixtures `playback_*/decrypted_*`): o PoW limpo dá a mesma
+solução mínima que o `Er` (118, 126, 835 em 3 nonces) e o decrypt
+reproduz os 2 fixtures. **O HLS passa pelo proxy do addon**
+(`/proxy/pomfy/hls/*`, mesma arquitetura do FSHD — `lib/proxy.js`
+generalizado por provider, com rota nova `file` p/ legendas
+`.vtt/.srt/.ass`): os segmentos exigem UA + Referer e o player do
+celular não manda nenhum dos dois (lição do FSHD).
+
+**Dois achados dos testes (não estavam na investigação):**
+- O CDN do Pomfy **discrimina por UA no master**: com o UA do cliente
+  Android do Byse -> 200 `#EXTM3U`; com o UA de Windows do proxy ->
+  404 (e 403 em outra tentativa). Por isso o provider passa o UA do
+  cliente (`resolved.userAgent`) nas URLs do proxy (`&ua=`, base64url)
+  e o proxy usa ele no upstream (master/variante/seg/file); o FSHD
+  não passa nada e fica com o UA fixo (v0.6.0, sem mudança).
+- A variante do master do FSHD **não termina em `.m3u8`** (token
+  base64 sob `/m3/`): o reescritor do proxy agora reescreve linha
+  solta serviável p/ variante (como a v0.6.0 fazia) e só reescreve
+  `URI="..."` quando é `.m3u8` (áudio/legenda do Pomfy) — o I-FRAME
+  do FSHD continua direto, como na v0.6.0.
+
+**Qualidade/áudio:** CdD = 1080p (o height do master é 1040, 1920x1040
+— o label da fonte, "1080p", manda); áudio: pt+en = Dublado, só pt
+numa série = Dublado, áudio muxado sem `lang/por` num filme BR =
+Original (CdD), só legenda pt = Legendado. A legenda PT do BB 1x1
+vem como playlist `.m3u8` dentro do master (não em
+`stream.subtitles`): o proxy reescreve a URI p/ variante e os trechos
+`.vtt` p/ a rota file (WEBVTT real, em PT, provado).
+
+**Testes locais (PoW dificuldade 12 em todos, 9–192 ms):**
+CdD (tmdb 598) = 1 stream Pomfy 1080p Original, URL proxy HLS, 4,9 s;
+BB 1x1 = 1 stream 1080p Dublado, 2,1 s; BB 1x2 = 1 stream 1080p
+Dublado, 3,5 s; Dexter T2E3 (mode choose) = 1 stream byse 1080p
+Dublado (flyfile ignorado), 3,4 s; título sem fonte (tmdb 33764258)
+= [] sem erro, 0,4 s. **E2E no servidor local (30/30):** proxy master
+Pomfy 200 `#EXTM3U` (4920 bytes, 5 linhas variant reescritas, legenda
+PT presente via proxy variant); proxy variant 200 com 348 segmentos
+reescritos; proxy seg 200, 1º byte `0x47` (2,5 MB); playlist de
+legenda 200 com 344 `.vtt` via proxy file; `.vtt` 200 `text/vtt`
+(WEBVTT PT). **Regressão:** FSHD BB 1x1 (master/variant/seg, 436
+segmentos, 1º byte `0x47`); addon BB 1x1 = 12 streams (era 11 na
+v0.7.0 — +1 Pomfy), Pomfy + FSHD proxy presentes; addon CdD = 8
+streams com Pomfy 1080p Original; FilmeFlix CdD (direto, título
+PT-BR) = 1 stream proxy mp4; FSHD A Odisseia (direto) = 2 streams
+proxy mp4. MovieBox timeout 30 s e Kairou 403 nos dois `/stream`
+são artefatos da VM (não regressão); o FilmeFlix não aparece no CdD
+via addon na VM porque o título chega em inglês sem TMDB_API_KEY
+(limitação conhecida, igual à v0.7.0).
+
 ## v0.7.0 — FilmeFlix (filmes via Abyss + proxy) (2026-12-06)
 
 **Provider novo** (`providers/filmeflix.js`, filmes só — séries sem

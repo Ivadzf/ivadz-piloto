@@ -2,7 +2,7 @@
 //
 // Manifest: resources ["stream"], types ["movie","series"], idPrefixes ["tt"],
 // sem catálogo. O Stremio/Nuvio pede /stream/<movie|series>/<tt-id>[:S:E].json
-// e o addon resolve o título no Cinemeta (sem chave), roda os 7 providers em
+// e o addon resolve o título no Cinemeta (sem chave), roda os 11 providers em
 // paralelo e devolve as streams no formato do protocolo Stremio.
 //
 // Providers (ordem de prioridade na resposta): MovieBox, PrimeFlix, BRFlix,
@@ -15,13 +15,16 @@
 // cifrado; pelo proxy, os dois problemas somem (ver lib/proxy.js).
 // v0.7.0: FilmeFlix (filmes via Abyss + proxy, como o FSHD-filmes —
 // fresco, como o FSHD; filmes só, séries sem prova).
+// v0.8.0: Pomfy (filmes + séries 1080p PT via Byse — challenge, attest
+// ECDSA, captcha com PoW e playback AES-GCM em lib/byse.js — HLS pelo
+// proxy do addon, como o FSHD-séries; fresco, como o FSHD).
 // O VenoPlay saiu na v0.3.0 (nunca devolveu nada do servidor — mgeb.lat
 // inalcançável). O WatchPlay entrou na v0.4.0, aprovado pelo Davi: 1 stream
 // 720p Dublado por título, do site público watchplay.shop. O FSHD entrou na
 // v0.5.0, aprovado pelo Davi: séries 720p (HLS) + filmes via Abyss (MP4
 // 720p, decrypt em lib/abyss.js). Cada um roda com timeout de 30s; quem
 // falha ou estoura o tempo devolve [] e não derruba os outros. Cache em
-// memória de 10 minutos por id — EXCETO WatchPlay, FSHD e FilmeFlix:
+// memória de 10 minutos por id — EXCETO WatchPlay, FSHD, FilmeFlix e Pomfy:
 // as URLs deles são tokens de vida curta, então são re-resolvidos frescos
 // a cada request, fora do cache compartilhado (ver defineStreamHandler).
 // 30s (era 8s): 8s cortava o VenoPlay (~11s só p/ falhar) e o MovieBox
@@ -57,6 +60,7 @@ const redeflix = require('./providers/redeflix');
 const watchplay = require('./providers/watchplay');
 const fshd = require('./providers/fshd');
 const filmeflix = require('./providers/filmeflix');
+const pomfy = require('./providers/pomfy');
 const { proxyRouter } = require('./lib/proxy');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
@@ -65,7 +69,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.7.0',
+  version: '0.8.0',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -103,10 +107,11 @@ function buildAddon() {
     const started = Date.now();
 
     // Cache compartilhado (10 min) guarda SÓ os providers de URL estável.
-    // WatchPlay, FSHD e FilmeFlix ficam fora: as URLs deles são tokens de
-    // vida curta (assinatura de 10 min no WatchPlay, video_url cifrado no
-    // FSHD, URLs Abyss no FilmeFlix), então uma URL guardada no cache pode
-    // expirar antes do uso (403 no play).
+    // WatchPlay, FSHD, FilmeFlix e Pomfy ficam fora: as URLs deles são
+    // tokens de vida curta (assinatura de 10 min no WatchPlay, video_url
+    // cifrado no FSHD, URLs Abyss no FilmeFlix, master com 15 min de vida
+    // no Pomfy), então uma URL guardada no cache pode expirar antes do
+    // uso (403 no play).
     // Por isso o cache guarda também tmdbId/display — no acerto de cache
     // os dois rodam frescos sem precisar resolver o meta de novo.
     const cached = cache.get(cacheKey);
@@ -169,18 +174,20 @@ function buildAddon() {
       cache.set(cacheKey, { at: Date.now(), streams: baseStreams, tmdbId, display });
     }
 
-    // WatchPlay, FSHD e FilmeFlix: sempre frescos, fora do cache (URLs
-    // com token de vida curta — WatchPlay: assinatura de 10 min; FSHD:
-    // video_url cifrado que expira; FilmeFlix: URLs Abyss). Rodam a cada
-    // request, em paralelo, e entram por último.
+    // WatchPlay, FSHD, FilmeFlix e Pomfy: sempre frescos, fora do cache
+    // (URLs com token de vida curta — WatchPlay: assinatura de 10 min;
+    // FSHD: video_url cifrado que expira; FilmeFlix: URLs Abyss; Pomfy:
+    // master com 15 min de vida). Rodam a cada request, em paralelo, e
+    // entram por último.
     // O FSHD resolve por IMDb id, que chega no 5º argumento (info.imdbId).
     // O FilmeFlix busca por título+ano — chegam no 5º argumento via
     // `display` (title/year do meta), que existe nos dois ramos (cache
-    // quente ou frio).
+    // quente ou frio). O Pomfy resolve por TMDB id (1º argumento).
     const freshJobs = [
       { name: 'WatchPlay', run: () => watchplay.getStreams(tmdbId, mediaType, season, episode) },
       { name: 'FSHD', run: () => fshd.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
       { name: 'FilmeFlix', run: () => filmeflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'Pomfy', run: () => pomfy.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
     ];
     const freshResults = await Promise.all(freshJobs.map(async (job) => {
       const t0 = Date.now();
@@ -300,8 +307,9 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
-  // Proxy FSHD (v0.6.0) antes do router do SDK: /proxy/fshd/hls/* e
-  // /proxy/fshd/mp4 servem a mídia pelo BeamUp (ver lib/proxy.js).
+  // Proxy de mídia (v0.6.0 FSHD, v0.8.0 Pomfy) antes do router do SDK:
+  // /proxy/<provider>/hls/* e /proxy/fshd/mp4 servem a mídia pelo
+  // BeamUp (ver lib/proxy.js).
   app.use(proxyRouter);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {

@@ -35,7 +35,7 @@
 const express = require('express');
 const { addonBuilder, getRouter } = require('stremio-addon-sdk');
 const { resolveInfo } = require('./lib/meta');
-const { toStremioStream, sortStreamsByAudio } = require('./lib/streams');
+const { toStremioStream, sortStreamsByAudio, BROWSER_UA } = require('./lib/streams');
 const moviebox = require('./providers/moviebox');
 const primeflix = require('./providers/primeflix');
 const brflix = require('./providers/brflix');
@@ -260,6 +260,75 @@ function landingHTML() {
     '</html>\n';
 }
 
+// TEMPORÁRIO — probe RedeCanais, remover após o teste (2026-12-06).
+// Rota GET /_probe: testa se o IP do servidor (BeamUp) passa no challenge
+// do Cloudflare dos espelhos do RedeCanais. Sem nenhum parâmetro do
+// usuário — a lista de URLs é fixa no código (allowlist); nada aqui
+// aceita URL via query/body. Não resolve Turnstile, só observa: para
+// cada URL registra HTTP, content-type, tamanho e se o corpo é página
+// de challenge. Será removida logo após lermos o resultado.
+const PROBE_URLS = [
+  'https://www10.redecanaistv.in/',
+  'https://redecanais.ga/canals-de-tv/',
+  'https://redecanais.by/',
+  'https://redecanaistv.by/',
+];
+const PROBE_TIMEOUT_MS = 15000;
+const PROBE_CHALLENGE_MARKERS = [
+  'Just a moment',
+  'Attention Required',
+  'cf-challenge',
+  'challenges.cloudflare.com',
+  '__cf_chl',
+];
+
+async function probeOne(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': BROWSER_UA,
+        Accept: 'text/html',
+      },
+    });
+    const text = await res.text();
+    const challenge = PROBE_CHALLENGE_MARKERS.some((m) => text.includes(m));
+    return {
+      url,
+      status: res.status,
+      contentType: res.headers.get('content-type') || '',
+      bytes: Buffer.byteLength(text),
+      challenge,
+      snippet: text.slice(0, 200),
+    };
+  } catch (err) {
+    return {
+      url,
+      status: 0,
+      contentType: '',
+      bytes: 0,
+      challenge: false,
+      snippet: '',
+      error: err && err.name === 'AbortError'
+        ? 'timeout de ' + PROBE_TIMEOUT_MS + 'ms'
+        : (err && err.message ? err.message : String(err)),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function serveProbe(req, res) {
+  const results = [];
+  for (const url of PROBE_URLS) {
+    results.push(await probeOne(url));
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify({ probedAt: new Date().toISOString(), results }, null, 2));
+}
+
 if (require.main === module) {
   const port = Number(process.env.PORT) || 7000;
   const builder = buildAddon();
@@ -272,6 +341,7 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
+  app.get('/_probe', serveProbe);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

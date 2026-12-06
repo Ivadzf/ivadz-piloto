@@ -2,12 +2,15 @@
 //
 // Manifest: resources ["stream"], types ["movie","series"], idPrefixes ["tt"],
 // sem catálogo. O Stremio/Nuvio pede /stream/<movie|series>/<tt-id>[:S:E].json
-// e o addon resolve o título no Cinemeta (sem chave), roda os 3 providers em
+// e o addon resolve o título no Cinemeta (sem chave), roda os 7 providers em
 // paralelo e devolve as streams no formato do protocolo Stremio.
 //
-// Providers (ordem de prioridade na resposta): VenoPlay, MovieBox, PrimeFlix.
-// Cada um roda com timeout de 30s; quem falha ou estoura o tempo devolve [] e
-// não derruba os outros. Cache em memória de 10 minutos por id.
+// Providers (ordem de prioridade na resposta): MovieBox, PrimeFlix, BRFlix,
+// Kairou, CineAgora, EmbedMovies, RedeFlix. O VenoPlay saiu na v0.3.0 (nunca
+// devolveu nada do servidor — mgeb.lat inalcançável) e o WatchPlay continua
+// fora (não aprovado pelo Davi). Cada um roda com timeout de 30s; quem falha
+// ou estoura o tempo devolve [] e não derruba os outros. Cache em memória de
+// 10 minutos por id.
 // 30s (era 8s): 8s cortava o VenoPlay (~11s só p/ falhar) e o MovieBox
 // (60-86s na VM); 30s dá chance real aos providers sem esperar para sempre.
 // É também o motivo de o deploy ser BeamUp e não Vercel Hobby (~10s).
@@ -26,12 +29,17 @@
 // Uso:  node index.js   (ou: PORT=7000 node index.js)
 //       curl http://localhost:7000/manifest.json
 
-const { addonBuilder, serveHTTP, getRouter } = require('stremio-addon-sdk');
+const express = require('express');
+const { addonBuilder, getRouter } = require('stremio-addon-sdk');
 const { resolveInfo } = require('./lib/meta');
 const { toStremioStream } = require('./lib/streams');
-const venoplay = require('./providers/venoplay');
 const moviebox = require('./providers/moviebox');
 const primeflix = require('./providers/primeflix');
+const brflix = require('./providers/brflix');
+const kairou = require('./providers/kairou');
+const cineagora = require('./providers/cineagora');
+const embedmovies = require('./providers/embedmovies');
+const redeflix = require('./providers/redeflix');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
 // quando a chave vem de variável de ambiente — nunca embutida no código.
@@ -39,7 +47,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.2.0',
+  version: '0.3.0',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -103,9 +111,13 @@ function buildAddon() {
     };
 
     const jobs = [
-      { name: 'VenoPlay', run: () => venoplay.getStreams(tmdbId, mediaType, season, episode) },
       { name: 'MovieBox', run: () => moviebox.getStreams(tmdbId, mediaType, season, episode, info) },
       { name: 'PrimeFlix', run: () => primeflix.getStreams(tmdbId, mediaType, season, episode, info) },
+      { name: 'BRFlix', run: () => brflix.getStreams(tmdbId, mediaType, season, episode, info) },
+      { name: 'Kairou', run: () => kairou.getStreams(tmdbId, mediaType, season, episode, info) },
+      { name: 'CineAgora', run: () => cineagora.getStreams(tmdbId, mediaType, season, episode, info) },
+      { name: 'EmbedMovies', run: () => embedmovies.getStreams(tmdbId, mediaType, season, episode, info) },
+      { name: 'RedeFlix', run: () => redeflix.getStreams(tmdbId, mediaType, season, episode, info) },
     ];
 
     const results = await Promise.all(jobs.map(async (job) => {
@@ -135,10 +147,97 @@ function buildAddon() {
 
 module.exports = { buildAddon, MANIFEST };
 
+// URL pública do manifest (a mesma do deploy na Baby BeamUp). É o link
+// que a landing mostra para copiar e o que o botão "Instalar no Stremio"
+// usa — não é a URL local: instalar pelo localhost não funciona fora da VM.
+const PUBLIC_MANIFEST_URL = 'https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/manifest.json';
+
+// Landing / página de configuração (rotas "/" e "/configure"), no estilo
+// da página do King VOD: logo, nome, descrição, caixa com o link do
+// manifest para copiar, botão "Instalar no Stremio" e os marcadores.
+// O SDK já serviria uma landing padrão em "/", mas ela é genérica demais;
+// por isso o servidor é montado aqui com Express + getRouter do SDK,
+// e a landing é servida antes do router (o manifest e as streams
+// continuam no router, sem mudança).
+function landingHTML() {
+  const m = MANIFEST;
+  return '<!DOCTYPE html>\n' +
+    '<html lang="pt-BR">\n' +
+    '<head>\n' +
+    '<meta charset="utf-8">\n' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+    '<title>King Cine — Filmes e Séries Dublados para Stremio</title>\n' +
+    '<style>\n' +
+    '  * { box-sizing: border-box; }\n' +
+    '  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; ' +
+    'background: #141414; color: #f5f5f5; ' +
+    'font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; padding: 24px; }\n' +
+    '  .card { width: 100%; max-width: 520px; background: #1f1f1f; border: 1px solid #333; ' +
+    'border-radius: 24px; padding: 36px 28px; text-align: center; ' +
+    'box-shadow: 0 12px 48px rgba(0,0,0,.6); }\n' +
+    '  .logo { width: 120px; height: 120px; border-radius: 24px; }\n' +
+    '  h1 { margin: 18px 0 8px; font-size: 34px; letter-spacing: .5px; color: #f5c518; }\n' +
+    '  p.desc { margin: 0 0 24px; color: #ccc; font-size: 16px; line-height: 1.5; }\n' +
+    '  .box { background: #141414; border: 1px solid #333; border-radius: 14px; padding: 16px; text-align: left; }\n' +
+    '  .box label { display: block; font-size: 12px; font-weight: 700; letter-spacing: 1px; ' +
+    'color: #f5c518; margin-bottom: 8px; }\n' +
+    '  .row { display: flex; gap: 8px; }\n' +
+    '  .row input { flex: 1; min-width: 0; background: #262626; color: #eee; border: 1px solid #444; ' +
+    'border-radius: 8px; padding: 10px; font-size: 13px; }\n' +
+    '  .row button { background: #f5c518; color: #111; border: 0; border-radius: 8px; ' +
+    'padding: 10px 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }\n' +
+    '  .copied { display: none; margin-top: 8px; font-size: 13px; color: #7ee081; }\n' +
+    '  .install { display: block; margin-top: 20px; background: #f5a623; color: #111; ' +
+    'text-decoration: none; font-weight: 800; font-size: 18px; padding: 16px; border-radius: 999px; }\n' +
+    '  .badges { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; ' +
+    'color: #ccc; font-size: 14px; }\n' +
+    '  .badges span::before { content: "✓ "; color: #f5c518; font-weight: 700; }\n' +
+    '</style>\n' +
+    '</head>\n' +
+    '<body>\n' +
+    '  <div class="card">\n' +
+    '    <img class="logo" src="' + m.logo + '" alt="King Cine">\n' +
+    '    <h1>' + m.name + '</h1>\n' +
+    '    <p class="desc">' + m.description + '</p>\n' +
+    '    <div class="box">\n' +
+    '      <label>📦 LINK DO MANIFEST</label>\n' +
+    '      <div class="row">\n' +
+    '        <input id="manifestUrl" type="text" readonly value="' + PUBLIC_MANIFEST_URL + '">\n' +
+    '        <button type="button" onclick="copyManifest()">Copiar</button>\n' +
+    '      </div>\n' +
+    '      <div class="copied" id="copied">Link copiado!</div>\n' +
+    '    </div>\n' +
+    '    <a class="install" href="stremio://' + PUBLIC_MANIFEST_URL.replace(/^https?:\/\//, '') + '">👑 Instalar no Stremio</a>\n' +
+    '    <div class="badges"><span>Filmes Dublados</span><span>Séries Dubladas</span><span>Alta Qualidade</span></div>\n' +
+    '  </div>\n' +
+    '  <script>\n' +
+    '    function copyManifest() {\n' +
+    '      var input = document.getElementById("manifestUrl");\n' +
+    '      var done = function () { document.getElementById("copied").style.display = "block"; };\n' +
+    '      if (navigator.clipboard && navigator.clipboard.writeText) {\n' +
+    '        navigator.clipboard.writeText(input.value).then(done, function () { input.select(); document.execCommand("copy"); done(); });\n' +
+    '      } else { input.select(); document.execCommand("copy"); done(); }\n' +
+    '    }\n' +
+    '  </script>\n' +
+    '</body>\n' +
+    '</html>\n';
+}
+
 if (require.main === module) {
   const port = Number(process.env.PORT) || 7000;
   const builder = buildAddon();
-  serveHTTP(builder.getInterface(), { port });
-  console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');
-  console.log('[king-cine] TMDB_API_KEY: ' + (process.env.TMDB_API_KEY ? 'definida (env)' : 'ausente — usando só Cinemeta'));
+  const app = express();
+  // Landing antes do router do SDK: "/" e "/configure" servem a página;
+  // o manifest e as streams continuam no router, sem mudança.
+  const serveLanding = (req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(landingHTML());
+  };
+  app.get('/', serveLanding);
+  app.get('/configure', serveLanding);
+  app.use(getRouter(builder.getInterface()));
+  app.listen(port, () => {
+    console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');
+    console.log('[king-cine] TMDB_API_KEY: ' + (process.env.TMDB_API_KEY ? 'definida (env)' : 'ausente — usando só Cinemeta'));
+  });
 }

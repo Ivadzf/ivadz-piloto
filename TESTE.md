@@ -278,3 +278,74 @@ Para separar "lento" de "bloqueado", cada provider foi chamado direto em Node:
   serve** p/ esse piloto com esses timeouts — o pedido morreria antes de
   responder. BeamUp (processo longo, sem teto de 10 s) é o deploy que faz
   sentido; ver README.
+
+---
+
+## v0.3.0 — formatador novo, landing, Tier 1 (2026-12-06, VM, sem TMDB_API_KEY)
+
+Mudanças: `name` da stream virou `👑 King Cine` (antes: nome do provider);
+`title` em 5 linhas — qualidade / `🎬 título (ano)` / `T01•E01` (só séries)
+ / `🎞️ Filme|Série · áudio` / `⚡ Servidor: <fonte>`; landing em `/` e
+`/configure` (logo, link do manifest p/ copiar, botão "Instalar no
+Stremio"); VenoPlay removido; Tier 1 portado (BRFlix, Kairou, CineAgora,
+EmbedMovies, RedeFlix). Versão `0.3.0`, `cheerio-without-node-native`
+0.20.2 adicionado ao `package.json` (CineAgora precisa dele).
+
+Servidor local em `http://localhost:7100` (`PORT=7100 node index.js`).
+
+| Rota | Resultado |
+|---|---|
+| `GET /manifest.json` | 200 em ~0,01 s — `org.ivadz.kingcine` v0.3.0, King Cine, logo |
+| `GET /` (landing) | 200, 3.361 bytes — logo, LINK DO MANIFEST, botão "Instalar no Stremio", marcadores Filmes/Séries Dubladas/Alta Qualidade |
+| `GET /configure` | 200 — mesma landing |
+
+### Streams — Cidade de Deus (`movie/tt0317248`, tmdb 598), BB 1x1 (`series/tt0903747:1:1`, tmdb 1396), Daredevil 1x1 (`series/tt3322312:1:1`, tmdb 61889)
+
+Cada pedido levou ~30,6 s (o teto é o timeout de 30 s do MovieBox na VM —
+artefato conhecido, não do código novo). Todos deram HTTP 200.
+
+| Título | Total | Por provider (streams / tempo) |
+|---|---|---|
+| CdD | **6** | BRFlix 5 / 5,8 s (720p, 3 Dublado + 2 Legendado); EmbedMovies 1 / 15,1 s (720p Dublado); CineAgora 0 (busca não acha o filme — correto); Kairou 0 (403 da VM); RedeFlix 0 (domínio morto na VM, ver abaixo); PrimeFlix 0 (título em inglês); MovieBox timeout 30 s (403 de região, VM) |
+| BB 1x1 | **10** | BRFlix 7 / 7,5 s; EmbedMovies 1 / 7,7 s; PrimeFlix 1 / 9,9 s (720p Dublado); CineAgora 1 / 15,2 s (720p Dublado); Kairou 0 (403 da VM); RedeFlix 0; MovieBox timeout 30 s |
+| Daredevil 1x1 | **9** | BRFlix 8 / 11,2 s (1080p + 720p); EmbedMovies 1 / 8,5 s; demais 0; MovieBox timeout 30 s |
+
+### Exemplo real do cartão novo (BB 1x1, PrimeFlix)
+
+```
+👑 King Cine
+720p
+🎬 Breaking Bad (2008)
+T01•E01
+🎞️ Série · Dublado
+⚡ Servidor: PrimeFlix
+```
+
+Correção durante o teste: o BRFlix devolvia o áudio como `"Dublado 720p"`
+e o cartão saía `"Série · Dublado 720p"` — `lib/streams.js` agora tira o
+sufixo de qualidade do áudio (a qualidade já está na linha 1). Confirmado
+por teste unitário (`Dublado`, `Russian Dub` limpos).
+
+### O que cada Tier 1 devolveu (resumo)
+
+- **BRFlix — FUNCIONA sem chave.** 5–8 streams 720p/1080p por título,
+  Dublado + Legendado. 1ª chamada de BB 1x1 deu 403 intermitente, as
+  seguintes 200 (flaky do site).
+- **Kairou — 0 na VM (403).** Chega ao `/api/extract` e leva 403 do
+  datacenter; em 2026-11-08 funcionava da VM. Só o teste no BeamUp diz.
+- **CineAgora — FUNCIONA com infoOverride, sem chave.** BB 1x1: 1 stream
+  720p Dublado. CdD: 0 correto (a busca do site não tem o filme).
+- **EmbedMovies — FUNCIONA.** 1 stream 720p por título (WatchPlay p/
+  filme, embedplayer2 p/ série).
+- **RedeFlix — 0 na VM (domínio morto).** O provider aponta p/
+  `redeflixapi.store`, que redireciona p/ `.cfd` → `.my`, e o `.my` não
+  responde da VM (HTTP 000). A URL NÃO foi alterada no arquivo ofuscado —
+  falta confirmar o host novo no servidor (ou no celular) antes de trocar.
+
+### Pendente de teste no servidor/celular
+
+- Kairou (403 na VM) e RedeFlix (domínio morto na VM) — os dois podem
+  passar no BeamUp, como o MovieBox passou.
+- MovieBox continua timeout na VM (403 de região) e tocou no celular.
+- Título em inglês no cartão sem TMDB_API_KEY (Cinemeta) — com a chave já
+  definida no servidor pelo Davi (`config:set`), o título chega em PT-BR.

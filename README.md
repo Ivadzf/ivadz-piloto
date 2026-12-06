@@ -1,0 +1,168 @@
+# Ivadz Piloto — addon Stremio/Nuvio (stream-only)
+
+Addon piloto do Davi, para testar se o modelo addon resolve os problemas dos
+plugins (nem todos aparecem, instáveis, lentos). Repo público no GitHub:
+**`Ivadz/ivadz-piloto`**. Deploy: **BeamUp** (processo longo, sem o teto de
+~10s do Vercel Hobby — o pedido pode levar até ~31s com o timeout de 30s por
+provider; ver `TESTE.md`).
+
+## O que é
+
+Addon no protocolo Stremio, só com o recurso `stream` (sem catálogo):
+
+- `id`: `org.ivadz.nuvio-pilot` · `versão`: `0.1.0` · nome: **Ivadz Piloto**
+- Tipos: `movie` e `series` · `idPrefixes`: `["tt"]`
+- Providers, nesta ordem na resposta: **1) VenoPlay, 2) MovieBox, 3) PrimeFlix**
+- Fluxo por pedido: o Stremio/Nuvio pede
+  `/stream/<movie|series>/<tt-id>[:temporada:episódio>].json` → o addon busca
+  o título/ano no Cinemeta (sem chave) → roda os 3 providers em paralelo com
+  timeout de 8s cada → devolve as streams no formato Stremio.
+- Cache em memória de 10 minutos por id. Provider que falha devolve `[]` e não
+  derruba os outros; o erro é logado com o nome do provider.
+
+## Regra dura: nenhuma chave embutida
+
+- Não há `TMDB_API_KEY` nem nenhuma outra credencial no código.
+- O título/ano é resolvido via **Cinemeta** (`v3-cinemeta.strem.io`, sem chave).
+  O Cinemeta também devolve o `moviedb_id` (TMDB id numérico) que os providers
+  usam — ver `lib/meta.js`.
+- Se a variável de ambiente `TMDB_API_KEY` existir, ela é usada como melhoria
+  opcional: o título vem em PT-BR do TMDB (ver `.env.example`). Sem ela, o
+  addon funciona só com o Cinemeta.
+- As 2 chaves HMAC do MovieBox são as do app oficial, já públicas no
+  CinemaOS e no repo de plugins, com uso aprovado pelo Davi em 2026-12-04
+  (assinam como o app oficial e podem ser revogadas). Nenhuma outra credencial
+  é usada.
+
+## Limitação conhecida (sem TMDB_API_KEY)
+
+O Cinemeta devolve o título em inglês. Providers que buscam por título PT-BR
+no site (PrimeFlix) podem não achar títulos cujo nome PT-BR difere do
+original — ex.: **Cidade de Deus** (Cinemeta: "City of God"). Com
+`TMDB_API_KEY`, esse caso passa a funcionar. O MovieBox não sofre com isso:
+ele busca pelo título em inglês, como o app oficial.
+
+## Arquivos
+
+| Arquivo | O quê |
+|---|---|
+| `index.js` | Manifest, stream handler, cache, timeouts, servidor local |
+| `api/index.js` | Entrypoint p/ Vercel (serverless) — só p/ deploy futuro |
+| `lib/meta.js` | Título/ano/runtime/TMDB id via Cinemeta (+ TMDB opcional via env) |
+| `lib/streams.js` | Formato do plugin Nuvio → formato Stremio (`behaviorHints.proxyHeaders`) |
+| `providers/venoplay.js` | Cópia verbatim do repo de plugins (159 linhas) |
+| `providers/primeflix.js` | Cópia do repo + 1 adaptação: `getStreams(..., infoOverride)` |
+| `providers/moviebox.js` | Baixado do repo (`raw.githubusercontent.com/Ivadzf/ivadz-nuvio-repo/main/providers/moviebox.js`, 1067 linhas, bytes do remoto) + 1 adaptação: `getStreams(..., infoOverride)` |
+| `vercel.json` | Reescreve tudo p/ `api/index.js` (alternativa não usada — ver "Por que não Vercel") |
+| `beamup.json` | `{"projectName": "ivadz-piloto"}` (deploy BeamUp) |
+| `.env.example` | `TMDB_API_KEY` opcional |
+| `TESTE.md` | Resultado dos testes locais (números reais) |
+
+Headers: o Referer do PrimeFlix e os headers do MovieBox (Referer,
+User-Agent e o Cookie assinado de curta duração da própria API) vão em
+`behaviorHints.proxyHeaders.request`, o campo do protocolo Stremio para
+headers do player. O VenoPlay **não** manda Referer (o uqload serve promo
+com Referer) e devolve `headers: {}`.
+
+## Rodar local
+
+```bash
+cd nuvio-addon-pilot
+npm install
+node index.js
+# [ivadz-piloto] rodando em http://localhost:7000/manifest.json
+```
+
+Com TMDB opcional:
+
+```bash
+TMDB_API_KEY=sua-chave node index.js
+```
+
+## Testar com curl
+
+```bash
+# Manifest
+curl http://localhost:7000/manifest.json
+
+# Filme — Cidade de Deus
+curl http://localhost:7000/stream/movie/tt0317248.json
+
+# Série — Breaking Bad 1x1
+curl http://localhost:7000/stream/series/tt0903747:1:1.json
+```
+
+Resultado dos testes feitos nesta VM: ver **`TESTE.md`**.
+
+## Instalar no Stremio / Nuvio
+
+URL do manifest (depois do deploy no BeamUp):
+
+```
+https://ivadz-piloto.beamup.dev/manifest.json
+```
+
+1. No Stremio: Addons → colar a URL do manifest na busca → Instalar.
+2. No Nuvio: Addons → adicionar a mesma URL do manifest.
+3. No AOTV: colar a URL manualmente na tela de addons (o botão "Abrir com"
+   do stremio-addons.net não reconhece o AOTV).
+
+Depois é só abrir um filme/série: as streams do addon aparecem junto com as
+dos outros addons. Atualizações do addon não pedem reinstalação — é só o
+servidor que muda.
+
+## Deploy no BeamUp (passo a passo — o deploy em si é um clique do Davi)
+
+Pré-requisitos já prontos neste repo: `package.json` com
+`"start": "node index.js"`, servidor ouvindo `process.env.PORT`
+(`index.js`), `beamup.json` com `{"projectName": "ivadz-piloto"}`. O BeamUp
+é Dokku/Herokuish: só o `package.json` basta para Node, sem Dockerfile e
+sem NGINX custom. O BeamUp roda `npm start`.
+
+1. Abrir **https://beamup.stremio.com** no navegador e entrar com a conta
+   GitHub do Davi (OAuth do GitHub — é o login do painel).
+2. No painel, criar um app novo apontando para o repo
+   **`Ivadz/ivadz-piloto`** (branch `main`). O nome do app fica
+   `ivadz-piloto`, como no `beamup.json`.
+3. **Deploy** (botão Deploy / primeira implantação). Acompanhar os logs no
+   painel: o log deve mostrar `[ivadz-piloto] rodando em
+   http://localhost:<porta>/manifest.json`.
+4. Conferir a URL pública: abrir no navegador
+   `https://ivadz-piloto.beamup.dev/manifest.json` — tem que devolver o
+   manifest JSON (`"id":"org.ivadz.nuvio-pilot"`, `"version":"0.1.0"`).
+5. **Opcional — TMDB_API_KEY:** no painel do app, em variáveis de ambiente,
+   definir `TMDB_API_KEY` com a chave TMDB do Davi. Sem ela o addon funciona
+   só com o Cinemeta (título em inglês); com ela, o PrimeFlix acerta títulos
+   cujo nome PT-BR difere do original (ex.: Cidade de Deus). A chave NUNCA
+   vai para o código nem para o repo — só na variável de ambiente do painel.
+   Depois de definir, fazer redeploy (ou reiniciar o app).
+6. Testar no celular (ver abaixo) e instalar o manifest no Nuvio/Stremio.
+
+### Por que não Vercel
+
+O `vercel.json` + `api/index.js` continuam no repo, mas o plano Hobby da
+Vercel limita a função serverless a ~10s e tem cold start. O piloto usa
+timeout de 30s por provider (pedido até ~31s) — na prática, a Vercel não
+serve para este piloto. BeamUp (processo longo) é o caminho. Ver `TESTE.md`
+para os tempos medidos.
+
+## Testar no celular (depois do deploy)
+
+1. Abrir no navegador do celular:
+   `https://ivadz-piloto.beamup.dev/manifest.json` — tem que mostrar o manifest.
+2. Instalar o addon no Nuvio (Addons → colar a URL) e no Stremio, se quiser.
+3. **Cidade de Deus** (filme, `tt0317248`): esperar até ~30s na primeira
+   abertura. Esperado: MovieBox com fontes PT-BR (na VM deu 0 por 403 de
+   região — no celular é o teste que vale). Sem `TMDB_API_KEY`, o PrimeFlix
+   pode não achar este título; com a chave, deve achar.
+4. **Breaking Bad 1x1** (`tt0903747:1:1`): esperado PrimeFlix 720p Dublado
+   (foi o que voltou no teste local) + VenoPlay/MovieBox se o celular
+   alcançar os hosts.
+5. Repetir um título já aberto: a segunda vez deve ser instantânea (cache
+   de 10 min no servidor).
+
+## Próximos passos (depois do teste no celular)
+
+1. Retestar no celular do Davi (a VM dá 403 de região no MovieBox — esperado).
+2. Se o piloto provar melhor que os plugins: portar os demais providers e,
+   só então, pensar em aposentar o repo de plugins.

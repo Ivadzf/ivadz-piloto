@@ -1,5 +1,69 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.5.0 — FSHD (séries + filmes) (2026-12-06, VM, sem TMDB_API_KEY)
+
+Provider novo, aprovado pelo Davi. `providers/fshd.js` + `lib/abyss.js`
+(decrypt copiado do probe `/_probe-abyss`, commit `4ea8d23` — AES-256-CTR,
+chave = MD5-hex de `{user_id}:{slug}:{md5_id}`). Séries: FSHD HLS 720p
+(`master.txt`, 1 variante); filmes: Abyss MP4 720p, rota direta (legacy
+como fallback), com legenda `.srt` em PT quando o redirect traz `?sub=`.
+O FSHD resolve por IMDb id (chega no 5º argumento, `info.imdbId`) e é
+resolvido **fresco a cada request, fora do cache de 10 min** (mesmo padrão
+do WatchPlay — o `video_url` é token de vida curta). Sem login, sem
+captcha, sem WebView, sem credencial, sem host hardcodado. Versão `0.5.0`.
+
+### Resultados (servidor local, porta 7105)
+
+| Pedido | Tempo | Total | FSHD |
+|---|---|---|---|
+| `GET /manifest.json` | ~0,01 s | — | v0.5.0, `org.ivadz.kingcine` |
+| BB 1x1 (`tt0903747:1:1`) | 33,88 s | **12** | 1 × 720p Dublado, HLS |
+| A Odisseia (`tt33764258`) | 35,58 s | **12** | 2 × 720p (Dublado + Legendado), MP4 direto + legenda PT |
+| CdD (`tt0317248`) | 32,78 s | 7 | 0 (404 no FSHD — correto, sem erro) |
+| BB 1x1 repetido (cache quente) | 4,09 s | 12 | 1 × 720p Dublado (fresco, fora do cache) |
+
+Os ~33–35 s da 1ª vez são o teto do timeout de 30 s do MovieBox na VM
+(artefato conhecido); o FSHD em si resolve em 1,3–4,9 s.
+
+### Provas ponta a ponta (VM, fora do addon)
+
+- **BB 1x1:** master `https://112234152.xyz/hls/<vhash>/master.txt` →
+  HTTP 200, `#EXTM3U`, variante 1280x720 → variante com **436 segmentos** →
+  segmento 200, `video/MP2T`, 1.020.088 bytes. Cadeia completa provada.
+- **A Odisseia:** Dublado e Legendado, ambos HTTP **206**, 65.536 bytes,
+  `application/octet-stream`, **MP4 válido após o decrypt do 1º bloco**
+  (seed = nome do arquivo). URLs diretas em `*.sssrr.org`.
+- **CdD:** 0 streams do FSHD, sem erro (o título dá 404 no FSHD).
+- **Sem `imdbId`:** `[]` (o provider não resolve sem IMDb id).
+
+### Exemplo real do cartão (BB 1x1, FSHD)
+
+```
+👑 King Cine
+720p
+🎬 Breaking Bad (2008)
+T01•E01
+🎞️ Série · Dublado
+⚡ Servidor: FSHD
+```
+
+Headers: `User-Agent` de navegador + `Referer` da página do player
+(`https://112234152.xyz/player/index.php?data=...` para séries;
+`https://abyssplayer.com/...` para filmes).
+
+### Regressão
+
+- BB 1x1: 11 → **12** (+1 FSHD, nada caiu). CdD: 7 → **7** (igual à
+  v0.4.0). Ordem Dublado → Legendado mantida. Landing `/` intacta.
+
+### Pendente de teste no servidor/celular
+
+- Playback no celular do Davi: só ele prova que o HLS das séries e o
+  MP4 dos filmes tocam no Nuvio (Referer nos segmentos + áudio dublado
+  PT-BR de verdade) e que a legenda `.srt` aparece.
+- O FilmeFlix fica **NA FILA** (depois do FSHD) — não implementado aqui.
+
+
 ## Rebrand King Cine — v0.2.0 (2026-12-06, local — a subir ao GitHub, deploy pelo Davi)
 
 Nome novo **King Cine**, `id` novo **`org.ivadz.kingcine`** (era

@@ -6,14 +6,17 @@
 // paralelo e devolve as streams no formato do protocolo Stremio.
 //
 // Providers (ordem de prioridade na resposta): MovieBox, PrimeFlix, BRFlix,
-// Kairou, CineAgora, EmbedMovies, RedeFlix, WatchPlay (por último, fallback).
+// Kairou, CineAgora, EmbedMovies, RedeFlix, WatchPlay (por último, fallback),
+// FSHD (séries + filmes, v0.5.0 — fresco, como o WatchPlay).
 // O VenoPlay saiu na v0.3.0 (nunca devolveu nada do servidor — mgeb.lat
 // inalcançável). O WatchPlay entrou na v0.4.0, aprovado pelo Davi: 1 stream
-// 720p Dublado por título, do site público watchplay.shop. Cada um roda com
-// timeout de 30s; quem falha ou estoura o tempo devolve [] e não derruba os
-// outros. Cache em memória de 10 minutos por id — EXCETO o WatchPlay: a URL
-// assinada dele expira em 10 min, então ele é re-resolvido fresco a cada
-// request, fora do cache compartilhado (ver defineStreamHandler).
+// 720p Dublado por título, do site público watchplay.shop. O FSHD entrou na
+// v0.5.0, aprovado pelo Davi: séries 720p (HLS) + filmes via Abyss (MP4
+// 720p, decrypt em lib/abyss.js). Cada um roda com timeout de 30s; quem
+// falha ou estoura o tempo devolve [] e não derruba os outros. Cache em
+// memória de 10 minutos por id — EXCETO WatchPlay e FSHD: as URLs deles
+// são tokens de vida curta, então são re-resolvidos frescos a cada request,
+// fora do cache compartilhado (ver defineStreamHandler).
 // 30s (era 8s): 8s cortava o VenoPlay (~11s só p/ falhar) e o MovieBox
 // (60-86s na VM); 30s dá chance real aos providers sem esperar para sempre.
 // É também o motivo de o deploy ser BeamUp e não Vercel Hobby (~10s).
@@ -45,6 +48,7 @@ const cineagora = require('./providers/cineagora');
 const embedmovies = require('./providers/embedmovies');
 const redeflix = require('./providers/redeflix');
 const watchplay = require('./providers/watchplay');
+const fshd = require('./providers/fshd');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
 // quando a chave vem de variável de ambiente — nunca embutida no código.
@@ -52,7 +56,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.4.1',
+  version: '0.5.0',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -90,10 +94,11 @@ function buildAddon() {
     const started = Date.now();
 
     // Cache compartilhado (10 min) guarda SÓ os providers de URL estável.
-    // O WatchPlay fica fora: a URL assinada dele expira em 10 min, então
+    // WatchPlay e FSHD ficam fora: as URLs deles são tokens de vida curta
+    // (assinatura de 10 min no WatchPlay, video_url cifrado no FSHD), então
     // uma URL guardada no cache pode expirar antes do uso (403 no play).
     // Por isso o cache guarda também tmdbId/display — no acerto de cache
-    // o WatchPlay roda fresco sem precisar resolver o meta de novo.
+    // os dois rodam frescos sem precisar resolver o meta de novo.
     const cached = cache.get(cacheKey);
     let baseStreams;
     let tmdbId;
@@ -154,22 +159,29 @@ function buildAddon() {
       cache.set(cacheKey, { at: Date.now(), streams: baseStreams, tmdbId, display });
     }
 
-    // WatchPlay: sempre fresco, fora do cache (URL assinada de 10 min).
-    // Roda a cada request e entra por último, como fallback.
-    let freshStreams = [];
-    try {
+    // WatchPlay e FSHD: sempre frescos, fora do cache (URLs com token de
+    // vida curta — WatchPlay: assinatura de 10 min; FSHD: video_url cifrado
+    // que expira). Rodam a cada request, em paralelo, e entram por último.
+    // O FSHD resolve por IMDb id, que chega no 5º argumento (info.imdbId).
+    const freshJobs = [
+      { name: 'WatchPlay', run: () => watchplay.getStreams(tmdbId, mediaType, season, episode) },
+      { name: 'FSHD', run: () => fshd.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
+    ];
+    const freshResults = await Promise.all(freshJobs.map(async (job) => {
       const t0 = Date.now();
-      const list = await withTimeout(
-        Promise.resolve().then(() => watchplay.getStreams(tmdbId, mediaType, season, episode)),
-        PROVIDER_TIMEOUT_MS, 'WatchPlay');
-      const arr = Array.isArray(list) ? list : [];
-      console.log('[stream] ' + cacheKey + ' WatchPlay (fresco): ' + arr.length +
-        ' streams em ' + (Date.now() - t0) + 'ms');
-      freshStreams = arr.map((s) => toStremioStream(s, 'WatchPlay', imdbId, display)).filter(Boolean);
-    } catch (err) {
-      console.error('[stream] ' + cacheKey + ' WatchPlay falhou: ' +
-        (err && err.message ? err.message : err));
-    }
+      try {
+        const list = await withTimeout(Promise.resolve().then(job.run), PROVIDER_TIMEOUT_MS, job.name);
+        const arr = Array.isArray(list) ? list : [];
+        console.log('[stream] ' + cacheKey + ' ' + job.name + ' (fresco): ' + arr.length +
+          ' streams em ' + (Date.now() - t0) + 'ms');
+        return arr.map((s) => toStremioStream(s, job.name, imdbId, display)).filter(Boolean);
+      } catch (err) {
+        console.error('[stream] ' + cacheKey + ' ' + job.name + ' falhou: ' +
+          (err && err.message ? err.message : err));
+        return [];
+      }
+    }));
+    const freshStreams = freshResults.flat();
 
     // v0.4.1 (ideia do Davi): Dublado primeiro, depois Legendado, depois
     // Original, por último outros idiomas — sem tocar no cache nem no

@@ -26,7 +26,8 @@
 // nunca hardcodados. Título sem fonte no FSHD (ex.: Cidade de Deus,
 // 404) devolve [], sem quebrar o pedido.
 
-const { resolveAbyssMedia, buildAbyssMediaUrl } = require('../lib/abyss');
+const { resolveAbyssMedia, buildAbyssMediaUrls } = require('../lib/abyss');
+const { proxyHlsMasterUrl, proxyMp4Url } = require('../lib/proxy');
 
 const BASE = 'https://fshd.link';
 const UA =
@@ -180,7 +181,10 @@ async function getSeriesStreams(imdbId, season, episode) {
       streams.push({
         name: 'FSHD',
         title: audio,
-        url: masterUrl,
+        // v0.6.0: o master vai pelo proxy do addon (lib/proxy.js) — o
+        // host dos segmentos exige Referer e o player do celular não o
+        // manda; pelo proxy, o Referer é resolvido no servidor.
+        url: proxyHlsMasterUrl(masterUrl, playerUrl),
         quality,
         headers: { 'User-Agent': UA, Referer: playerUrl },
       });
@@ -207,14 +211,14 @@ async function resolveMoviePlayer(contentInfo, contentType, pageUrl, option) {
   const ab = await fetchText(playerUrl, { Referer: videoUrl });
   if (ab.status !== 200 || ab.text.length < 1000) throw new Error(`página Abyss HTTP ${ab.status}`);
   const { data, media } = resolveAbyssMedia(ab.text);
-  const mediaUrl = buildAbyssMediaUrl(media, data);
+  const urls = buildAbyssMediaUrls(media, data);
   // Legenda: o redirect do FSHD carrega o .srt (?sub=...&lang=...).
   let subtitles;
   try {
     const sub = new URL(redir).searchParams.get('sub');
     if (sub) subtitles = [{ url: sub, lang: 'pt' }];
   } catch (_) { /* sem legenda */ }
-  return { mediaUrl, playerUrl, subtitles };
+  return { urls, playerUrl, subtitles };
 }
 
 async function getMovieStreams(imdbId) {
@@ -242,12 +246,17 @@ async function getMovieStreams(imdbId) {
   await Promise.all(options.map(async (option) => {
     try {
       const audio = audioLabel(option.lang);
-      const { mediaUrl, playerUrl, subtitles } = await resolveMoviePlayer(Number(ci), Number(ct), pageUrl, option);
+      const { urls, playerUrl, subtitles } = await resolveMoviePlayer(Number(ci), Number(ct), pageUrl, option);
       const stream = {
         name: 'FSHD',
         title: audio,
-        url: mediaUrl.url,
-        quality: mediaUrl.quality || '720p',
+        // v0.6.0: o MP4 vai pelo proxy do addon (lib/proxy.js) — tenta
+        // a legacy (MP4 puro) e, se falhar, a direta decifrando o 1º
+        // bloco em streaming. O player nunca toca o host do Abyss.
+        // O seed do proxy é o nome do arquivo da URL direta (urls.seed),
+        // não o `{user_id}:{slug}:{md5_id}` do blob datas (ver lib/abyss.js).
+        url: proxyMp4Url({ legacyUrl: urls.legacy, directUrl: urls.direct, seed: urls.seed, size: urls.size, referer: playerUrl }),
+        quality: urls.quality || '720p',
         headers: { 'User-Agent': UA, Referer: playerUrl },
       };
       if (subtitles) stream.subtitles = subtitles;

@@ -8,6 +8,11 @@
 // Providers (ordem de prioridade na resposta): MovieBox, PrimeFlix, BRFlix,
 // Kairou, CineAgora, EmbedMovies, RedeFlix, WatchPlay (por último, fallback),
 // FSHD (séries + filmes, v0.5.0 — fresco, como o WatchPlay).
+// v0.6.0: o FSHD passou a servir pelo proxy do addon (lib/proxy.js) —
+// HLS (master/variante/segmentos) e MP4 (legacy passthrough ou direta com
+// decrypt do 1º bloco) pelo BeamUp, com o Referer resolvido no servidor.
+// O player do celular não manda Referer nos segmentos e não lê o ftyp
+// cifrado; pelo proxy, os dois problemas somem (ver lib/proxy.js).
 // O VenoPlay saiu na v0.3.0 (nunca devolveu nada do servidor — mgeb.lat
 // inalcançável). O WatchPlay entrou na v0.4.0, aprovado pelo Davi: 1 stream
 // 720p Dublado por título, do site público watchplay.shop. O FSHD entrou na
@@ -49,6 +54,7 @@ const embedmovies = require('./providers/embedmovies');
 const redeflix = require('./providers/redeflix');
 const watchplay = require('./providers/watchplay');
 const fshd = require('./providers/fshd');
+const { proxyRouter } = require('./lib/proxy');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
 // quando a chave vem de variável de ambiente — nunca embutida no código.
@@ -56,7 +62,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.5.2',
+  version: '0.6.0',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -285,6 +291,9 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
+  // Proxy FSHD (v0.6.0) antes do router do SDK: /proxy/fshd/hls/* e
+  // /proxy/fshd/mp4 servem a mídia pelo BeamUp (ver lib/proxy.js).
+  app.use(proxyRouter);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

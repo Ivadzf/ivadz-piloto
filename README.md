@@ -1,6 +1,6 @@
-# Ivadz Piloto — addon Stremio/Nuvio (stream-only)
+# King Cine — addon Stremio/Nuvio (stream-only)
 
-Addon piloto do Davi, para testar se o modelo addon resolve os problemas dos
+Addon do Davi, para testar se o modelo addon resolve os problemas dos
 plugins (nem todos aparecem, instáveis, lentos). Repo público no GitHub:
 **`Ivadz/ivadz-piloto`**. Deploy: **Baby BeamUp** (processo longo, sem o teto
 de ~10s do Vercel Hobby — o pedido pode levar até ~31s com o timeout de 30s
@@ -21,7 +21,7 @@ por provider; ver `TESTE.md`).
 
 Addon no protocolo Stremio, só com o recurso `stream` (sem catálogo):
 
-- `id`: `org.ivadz.nuvio-pilot` · `versão`: `0.1.0` · nome: **Ivadz Piloto**
+- `id`: `org.ivadz.kingcine` · `versão`: `0.2.0` · nome: **King Cine** — o `id` mudou na v0.2.0 (era `org.ivadz.nuvio-pilot`): quem instalou o piloto precisa **reinstalar** o addon pela URL do manifest, pois o Stremio/Nuvio trata o id novo como um addon diferente. O Davi aprovou a troca em 2026-12-06 (o protótipo nunca foi publicado, só ele tinha instalado).
 - Tipos: `movie` e `series` · `idPrefixes`: `["tt"]`
 - Providers, nesta ordem na resposta: **1) VenoPlay, 2) MovieBox, 3) PrimeFlix**
 - Fluxo por pedido: o Stremio/Nuvio pede
@@ -30,6 +30,22 @@ Addon no protocolo Stremio, só com o recurso `stream` (sem catálogo):
   timeout de 30s cada → devolve as streams no formato Stremio.
 - Cache em memória de 10 minutos por id. Provider que falha devolve `[]` e não
   derruba os outros; o erro é logado com o nome do provider.
+
+## Formatador de streams
+
+Cada stream chega ao Nuvio/Stremio com o título em 3 linhas (ver
+`lib/streams.js`) — só com dados que já existem, nada inventado:
+
+```
+MovieBox · 1080p
+🎬 City of God (2002)
+🎞️ Filme · Original Audio
+```
+
+Linha 1 = provider + qualidade; linha 2 = título + ano (+ `— SxE` em séries);
+linha 3 = tipo + áudio. O `name` da stream continua sendo o nome do
+provider. Sem `TMDB_API_KEY`, o título vem em inglês (Cinemeta); com a
+chave, em PT-BR.
 
 ## Regra dura: nenhuma chave embutida
 
@@ -82,7 +98,7 @@ com Referer) e devolve `headers: {}`.
 cd nuvio-addon-pilot
 npm install
 node index.js
-# [ivadz-piloto] rodando em http://localhost:7000/manifest.json
+# [king-cine] rodando em http://localhost:7000/manifest.json
 ```
 
 Com TMDB opcional:
@@ -121,7 +137,9 @@ https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/manifest.json
 
 Depois é só abrir um filme/série: as streams do addon aparecem junto com as
 dos outros addons. Atualizações do addon não pedem reinstalação — é só o
-servidor que muda.
+servidor que muda — **exceto a v0.2.0, que trocou o `id` do manifest
+(`org.ivadz.nuvio-pilot` → `org.ivadz.kingcine`): quem tinha o piloto
+instalado precisa remover o antigo e instalar o King Cine pela URL acima**.
 
 ## Deploy na Baby BeamUp (só o Davi pode fazer — exige a chave SSH dele)
 
@@ -215,7 +233,7 @@ está no GitHub ou o sync não rodou.
 
 ```bash
 curl https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/manifest.json
-# tem que devolver o manifest JSON ("id":"org.ivadz.nuvio-pilot")
+# tem que devolver o manifest JSON ("id":"org.ivadz.kingcine")
 ```
 
 Ou abrir a mesma URL no navegador do celular.

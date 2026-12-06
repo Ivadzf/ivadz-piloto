@@ -1,5 +1,140 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## Rebrand King Cine — v0.2.0 (2026-12-06, local — a subir ao GitHub, deploy pelo Davi)
+
+Nome novo **King Cine**, `id` novo **`org.ivadz.kingcine`** (era
+`org.ivadz.nuvio-pilot` — troca aprovada pelo Davi: o protótipo nunca foi
+publicado e só ele tinha instalado). **Quem tinha o piloto instalado
+precisa reinstalar o addon pela URL do manifest.** Logo nova
+(`logo.png`, 512x512, coroa dourada + claquete + "KING CINE", texto
+legível) e `logo` no manifest apontando para
+`https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png`.
+**WatchPlay NÃO entrou** (decisão do Davi: "ainda não porta") — só os 3
+providers: VenoPlay, MovieBox, PrimeFlix. Formatador de streams em 3
+linhas (`lib/streams.js`), só com dados que já existem.
+
+### Resultados (servidor local, porta 7000, sem TMDB_API_KEY)
+
+- **Manifest:** HTTP **200** em 0,009 s —
+  `{"id":"org.ivadz.kingcine","version":"0.2.0","name":"King Cine",
+  "description":"King Cine — filmes e séries em PT-BR, dublado e
+  legendado, com fontes de qualidade, direto no Nuvio e no Stremio.",
+  "logo":"https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png",
+  "resources":["stream"],"types":["movie","series"],"idPrefixes":["tt"],"catalogs":[]}`.
+- **CdD** (`/stream/movie/tt0317248.json`): HTTP **200** · 30,61 s ·
+  **0 streams** — artefatos conhecidos da VM, sem mudança: PrimeFlix 0
+  (título em inglês), VenoPlay 0 em 11,44 s (`mgeb.lat` inalcançável),
+  MovieBox timeout de 30 s (403 de região). No celular o MovieBox tocou.
+- **BB 1x1** (`/stream/series/tt0903747:1:1.json`): HTTP **200** · 30,76 s ·
+  **1 stream — PrimeFlix 720p · Dublado**, com o título formatado em 3
+  linhas, ao vivo:
+  ```
+  PrimeFlix · 720p
+  🎬 Breaking Bad (2008) — 1x1
+  🎞️ Série · Dublado
+  ```
+  (mesmo `v_id` 2797 dos testes anteriores; VenoPlay 0 em 11,50 s,
+  MovieBox timeout de 30 s — mesmos artefatos da VM.)
+- **Formato de filme** (sem stream real na VM para CdD, verificado com
+  chamada direta a `toStremioStream`):
+  ```
+  MovieBox · 1080p
+  🎬 City of God (2004)
+  🎞️ Filme · Dublado
+  ```
+- `name` da stream continua sendo o nome do provider (o que o Nuvio usa
+  no cartão). Nada inventado: sem tamanho, sem servidor com nome próprio,
+  sem codec.
+
+### O que falta
+
+1. Subir ao GitHub (`Ivadzf/ivadz-piloto` — `index.js`, `lib/streams.js`,
+   `package.json`, `README.md`, `TESTE.md` + `logo.png`, que é binário e
+   pode não subir pelo snapshot).
+2. No Termux do Davi: `git pull origin main` + `git push beamup main`.
+3. No Nuvio/Stremio: **remover o addon piloto antigo e instalar o King
+   Cine** pela URL do manifest (id novo = addon diferente).
+4. Testar no celular: CdD e BB 1x1, confirmar o cartão em 3 linhas e a
+   logo do King Cine.
+
+## WatchPlay — provider novo, testado SÓ LOCAL, NÃO entrou na v0.2.0 (arquivado)
+
+> **SUPERSEDED 2026-12-06:** o Davi decidiu "ainda não porta" — o WatchPlay
+> NÃO está no `index.js` nem no deploy. A v0.2.0 é o rebrand King Cine com
+> os 3 providers (VenoPlay, MovieBox, PrimeFlix). O texto abaixo fica como
+> registro do teste local feito na época, não como estado atual do código.
+
+Implementação seguindo `WATCHPLAY-INVESTIGACAO.md`: novo `providers/watchplay.js`
+(`getStreams` busca a página do título em `v2.watchplay.shop` por IMDb id e
+extrai a URL assinada do `createMyPlayer` + o áudio de `window.MyPlayerAudio`),
+registrado no `index.js` DEPOIS dos 3 atuais (fallback) e manifest em `0.2.0`
+(descrição agora inclui o WatchPlay).
+
+**Mitigação do cache (ressalva §6 item 1 do relatório):** o WatchPlay NÃO
+entra no cache compartilhado de 10 min. O `index.js` guarda no cache só as
+streams dos 3 providers estáveis + um contexto `wp` (tmdbId, mediaType,
+season, episode, imdbId); em todo request — com ou sem cache — o WatchPlay
+é re-resolvido fresco (`resolveWatchPlayFresh`, ~1,5 s) e somado ao resto.
+O `at` original do cache é mantido. Se o re-resolve falhar, as streams
+antigas dele são descartadas (URL guardada = 403), as dos outros ficam.
+
+**Correção ao relatório:** o token NÃO é gerado novo a cada load da página,
+como o §3 afirmava. A página tem `Cache-Control: s-maxage=45` e 3 loads
+com 3 s de intervalo devolveram md5 e expires idênticos (`cf-cache-status:
+HIT`, `Age: 20`). A mitigação continua válida — re-resolver por request
+entrega um token gerado há no máximo 45 s, com ~555 s de vida útil restante
+— mas o "fresco" significa "gerado nos últimos 45 s", não "gerado agora".
+
+**Caveat do ambiente (não é bug do código):** nesta sessão da VM o egress
+cancelou o `fetch` do Node para `v3-cinemeta.strem.io` e `primeflix.sh`
+("Request was cancelled", `backgroundEgressRestrictions`), enquanto o curl
+para os mesmos hosts dá 200 e o fetch para `watchplay.shop` funciona.
+Por isso os testes de servidor abaixo rodaram com um harness local
+(`/tmp`, apagado depois) que "stubava" SÓ o fetch do Cinemeta, devolvendo
+exatamente o que o Cinemeta real devolve para esses títulos (conferido com
+curl: CdD moviedb_id 598, BB 1396). Providers, cache e WatchPlay usaram o
+fetch real. O PrimeFlix voltou 0 streams nesses testes por causa desse
+bloqueio do egress — não por falha do provider.
+
+### Resultados
+
+- **Manifest:** HTTP **200** em 0,023 s, versão **0.2.0**.
+- **Provider direto (Node, sem servidor):**
+  - CdD (`tt0317248`): **1 stream, 720p · Dublado, em 1.342 ms** — URL
+    `https://vid7102402.hclod.qzz.io/st/_s3_/v01/598/playlist.m3u8?md5=…&expires=…`,
+    headers `User-Agent` Chrome + `Referer: https://v2.watchplay.shop/movie/tt0317248`.
+  - BB 1x1 (`tt0903747:1:1`): **1 stream, 720p · Dublado, em 967 ms**.
+  - Título inexistente (`tt0000001`): **`[]` em 771 ms** (HTTP 404 da página).
+  - Sem `imdbId` no info: **`[]` em 0 ms**.
+- **Servidor local (porta 7001, harness):**
+  - CdD (`/stream/movie/tt0317248.json`): HTTP **200** · total **30,01 s**
+    (o total é o timeout de 30 s do MovieBox na VM, artefato conhecido) ·
+    **1 stream — WatchPlay 720p · Dublado**, WatchPlay em 2.578 ms.
+    PrimeFlix 0 (bloqueio do egress, ver caveat); VenoPlay 0 em 11.914 ms.
+  - BB 1x1 (`/stream/series/tt0903747:1:1.json`): HTTP **200** · total
+    **30,01 s** · **1 stream — WatchPlay 720p · Dublado**, WatchPlay em 2.604 ms.
+  - Título inexistente (`/stream/movie/tt0000001.json`): HTTP **200** ·
+    0,003 s · **`{"streams":[]}`** — o addon não quebra.
+- **Cache / frescor (o teste que decide a mitigação):** repetir CdD com o
+  cache quente levou **~1,1–1,4 s** (só o re-resolve do WatchPlay) e devolveu
+  1 stream. Duas chamadas com 61 s de intervalo: a 1ª entregou URL com
+  **601 s de validade restante** e a 2ª entregou URL NOVA, também com
+  **601 s restantes** — ou seja, nenhuma URL expirada sai do cache. (Duas
+  chamadas com 2 s de intervalo deram o mesmo `expires` — efeito do cache
+  de 45 s do CDN, ver correção acima.)
+- **Não testado aqui:** playback no celular do Davi (Referer nos segmentos
+  + áudio dublado de verdade) — é o passo que decide se o port vale.
+
+### O que falta para o Davi aprovar (arquivado — decisão 2026-12-06: não portar ainda)
+
+Nada a subir: o WatchPlay não entra na v0.2.0. Quando o Davi aprovar, os
+passos seriam: subir ao GitHub (`Ivadzf/ivadz-piloto`, arquivos
+`providers/watchplay.js`, `index.js`, `TESTE.md`); no Termux dele:
+`git pull origin main` + `git push beamup main`; testar no celular: CdD e
+BB 1x1 no Nuvio, confirmar que o stream do WatchPlay toca e que o áudio é
+dublado PT-BR.
+
+
 ## Correção 2026-12-06 — BeamUp antigo morreu, deploy é na Baby BeamUp
 
 - `beamup.stremio.com` não resolve DNS (confirmado no navegador em nuvem,

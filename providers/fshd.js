@@ -94,7 +94,13 @@ function extractMasterPath(playerHtml, playerUrl) {
   if (m) {
     try {
       const dict = m[4].split('|');
-      const unpacked = unpackPacker(m[1], Number(m[2]), Number(m[3]), dict).replace(/\\\//g, '/');
+      // O packer traz a URL com `\/` escapado — e às vezes `\\/` (barra
+      // escapada duas vezes). Um único replace deixava `\/` no meio da
+      // URL (`https://112234152.xyz\/hls\/...`): o fetch do Node
+      // normaliza `\` p/ `/` e validava, mas o player do celular resolve
+      // o host como `112234152.xyz\` e o DNS falha. Colapsar qualquer
+      // sequência de barras invertidas antes de uma `/` p/ uma `/` só.
+      const unpacked = unpackPacker(m[1], Number(m[2]), Number(m[3]), dict).replace(/\\+\//g, '/').replace(/\\/g, '');
       const v = unpacked.match(/"videoUrl"\s*:\s*"([^"]+)"/);
       if (v && v[1]) return v[1];
     } catch (_) { /* cai no fallback abaixo */ }
@@ -141,7 +147,10 @@ async function resolveSeriesPlayer(contentId, pageUrl, option) {
   const masterPath = extractMasterPath(playerPage.text, redir);
   if (!masterPath) throw new Error('videoUrl não achado na página do player');
   const origin = new URL(redir).origin;
-  const masterUrl = masterPath.startsWith('http') ? masterPath : origin + masterPath;
+  const rawUrl = masterPath.startsWith('http') ? masterPath : origin + masterPath;
+  // Segunda barreira: nenhuma `\` pode sobreviver na URL do master —
+  // o player do celular não normaliza como o Node e o DNS falha.
+  const masterUrl = new URL(rawUrl.replace(/\\/g, '/')).href;
   return { masterUrl, playerUrl: redir };
 }
 

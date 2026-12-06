@@ -1,5 +1,22 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.5.1 — FSHD séries: URL do master sem a barra invertida (2026-12-06)
+
+**Bug do celular:** no Nuvio, BB 1x1 (FSHD) falhava com `loading failed /
+tcp: Failed to resolve hostname 112234152.xyz%5C`. Causa: o packer do
+player traz a URL do `videoUrl` com `\/` escapado (às vezes `\\/`), e o
+`extractMasterPath` só removia uma barra — a URL devolvida era
+`https://112234152.xyz\/hls\/<vhash>\/master.txt`. O `fetch` do Node
+normaliza `\` p/ `/` e a validação passava (200, `#EXTM3U`, 436
+segmentos), mas o player do celular resolve o host como
+`112234152.xyz\` e o DNS falha. Fix em `providers/fshd.js`: colapsar
+`\\+/` p/ `/` no unpack e re-serializar a URL com `new URL()` (nenhuma
+`\` sobrevive). URL devolvida agora:
+`https://112234152.xyz/hls/364327110ed4b7533a36a73ce45755d4/master.txt`,
+master 200, variante limpa (sem `\`). Versão `0.5.1`. Os filmes via
+Abyss continuam com o problema do 1º bloco cifrado (ver abaixo) —
+o fix do filme ainda aguarda a decisão do Davi (rota legacy × proxy).
+
 ## v0.5.0 — FSHD (séries + filmes) (2026-12-06, VM, sem TMDB_API_KEY)
 
 Provider novo, aprovado pelo Davi. `providers/fshd.js` + `lib/abyss.js`

@@ -1,5 +1,29 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.5.2 — Filmes do FSHD: rota legacy primeiro (2026-12-06)
+
+**Bug do celular:** A Odisseia falhava nos dois players — AOTV
+`ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED`, Nuvio "conteúdo inválido".
+Causa: o provider devolvia a URL **direta** do Abyss, cujos primeiros
+64 KB são cifrados (AES-CTR) — o player recebe lixo onde devia estar o
+`ftyp`. Fix em `lib/abyss.js` (`buildAbyssMediaUrl`): tentar a rota
+**legacy** (`https://<dominio>/sora/<size>/<token>`) primeiro, sempre
+que computável (`domains` + `sub` + `res_id` + `size` + `md5_id` +
+`slug`); a direta fica só como fallback. A legacy serve o MP4 puro,
+sem cifra no 1º bloco (probe no BeamUp 2026-12-06: 206, `ftyp` cru).
+Versão `0.5.2`. **Teste local:** A Odisseia Dublado e Legendado agora
+saem como `legacy-sora` (`https://zo92nqf4y28.sssrr.org/sora/1970628243/...`
+e `https://sj1ahp5h20.sssrr.org/sora/1950120760/...`); o fetch da legacy
+**da VM dá 403** (artefato conhecido — o probe já provou 206 + `ftyp`
+cru a partir do BeamUp), então o `ftyp` cru só será confirmado pelo
+teste no celular. Regressão: BB 1x1 = 12 (URL do FSHD limpa, sem `\`),
+CdD = 7; A Odisseia total 5 nesta rodada (MovieBox e BRFlix com timeout
+de 30 s da VM + Kairou 403 — artefatos conhecidos, fora da mudança;
+o FSHD devolveu os 2 streams). **Ressalva:** no AOTV a legacy ainda
+pode falhar se o `proxyHeaders` (UA + Referer) for ignorado — se falhar
+só no AOTV, o próximo passo é o proxy com decrypt, não outra troca
+de rota.
+
 ## v0.5.1 — FSHD séries: URL do master sem a barra invertida (2026-12-06)
 
 **Bug do celular:** no Nuvio, BB 1x1 (FSHD) falhava com `loading failed /

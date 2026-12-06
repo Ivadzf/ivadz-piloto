@@ -6,11 +6,14 @@
 // paralelo e devolve as streams no formato do protocolo Stremio.
 //
 // Providers (ordem de prioridade na resposta): MovieBox, PrimeFlix, BRFlix,
-// Kairou, CineAgora, EmbedMovies, RedeFlix. O VenoPlay saiu na v0.3.0 (nunca
-// devolveu nada do servidor — mgeb.lat inalcançável) e o WatchPlay continua
-// fora (não aprovado pelo Davi). Cada um roda com timeout de 30s; quem falha
-// ou estoura o tempo devolve [] e não derruba os outros. Cache em memória de
-// 10 minutos por id.
+// Kairou, CineAgora, EmbedMovies, RedeFlix, WatchPlay (por último, fallback).
+// O VenoPlay saiu na v0.3.0 (nunca devolveu nada do servidor — mgeb.lat
+// inalcançável). O WatchPlay entrou na v0.4.0, aprovado pelo Davi: 1 stream
+// 720p Dublado por título, do site público watchplay.shop. Cada um roda com
+// timeout de 30s; quem falha ou estoura o tempo devolve [] e não derruba os
+// outros. Cache em memória de 10 minutos por id — EXCETO o WatchPlay: a URL
+// assinada dele expira em 10 min, então ele é re-resolvido fresco a cada
+// request, fora do cache compartilhado (ver defineStreamHandler).
 // 30s (era 8s): 8s cortava o VenoPlay (~11s só p/ falhar) e o MovieBox
 // (60-86s na VM); 30s dá chance real aos providers sem esperar para sempre.
 // É também o motivo de o deploy ser BeamUp e não Vercel Hobby (~10s).
@@ -40,6 +43,7 @@ const kairou = require('./providers/kairou');
 const cineagora = require('./providers/cineagora');
 const embedmovies = require('./providers/embedmovies');
 const redeflix = require('./providers/redeflix');
+const watchplay = require('./providers/watchplay');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
 // quando a chave vem de variável de ambiente — nunca embutida no código.
@@ -47,7 +51,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.3.0',
+  version: '0.4.0',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -82,61 +86,91 @@ function buildAddon() {
     const mediaType = type === 'series' ? 'tv' : 'movie';
     const cacheKey = type + ':' + id;
 
-    const cached = cache.get(cacheKey);
-    if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
-      console.log('[stream] ' + cacheKey + ': cache (' + cached.streams.length + ' streams)');
-      return { streams: cached.streams };
-    }
-
     const started = Date.now();
-    let info;
-    try {
-      info = await resolveInfo(imdbId, type);
-    } catch (err) {
-      console.error('[stream] ' + cacheKey + ': meta falhou: ' + (err && err.message ? err.message : err));
-      return { streams: [] };
-    }
-    const tmdbId = info.tmdbId;
-    console.log('[stream] ' + cacheKey + ': tmdb=' + tmdbId + ' titulo="' + info.title +
-      '" ano=' + info.year + ' fonte=' + info.source);
 
-    // O que o formatador de streams precisa para montar o título em 3 linhas
-    // (ver lib/streams.js): título, ano, tipo e, p/ séries, temporada/episódio.
-    const display = {
-      title: info.title,
-      year: info.year,
-      type: type,
-      season: season,
-      episode: episode,
-    };
-
-    const jobs = [
-      { name: 'MovieBox', run: () => moviebox.getStreams(tmdbId, mediaType, season, episode, info) },
-      { name: 'PrimeFlix', run: () => primeflix.getStreams(tmdbId, mediaType, season, episode, info) },
-      { name: 'BRFlix', run: () => brflix.getStreams(tmdbId, mediaType, season, episode, info) },
-      { name: 'Kairou', run: () => kairou.getStreams(tmdbId, mediaType, season, episode, info) },
-      { name: 'CineAgora', run: () => cineagora.getStreams(tmdbId, mediaType, season, episode, info) },
-      { name: 'EmbedMovies', run: () => embedmovies.getStreams(tmdbId, mediaType, season, episode, info) },
-      { name: 'RedeFlix', run: () => redeflix.getStreams(tmdbId, mediaType, season, episode, info) },
-    ];
-
-    const results = await Promise.all(jobs.map(async (job) => {
-      const t0 = Date.now();
+    // Cache compartilhado (10 min) guarda SÓ os providers de URL estável.
+    // O WatchPlay fica fora: a URL assinada dele expira em 10 min, então
+    // uma URL guardada no cache pode expirar antes do uso (403 no play).
+    // Por isso o cache guarda também tmdbId/display — no acerto de cache
+    // o WatchPlay roda fresco sem precisar resolver o meta de novo.
+    const cached = cache.get(cacheKey);
+    let baseStreams;
+    let tmdbId;
+    let display;
+    if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+      baseStreams = cached.streams;
+      tmdbId = cached.tmdbId;
+      display = cached.display;
+      console.log('[stream] ' + cacheKey + ': cache (' + baseStreams.length + ' streams)');
+    } else {
+      let info;
       try {
-        const list = await withTimeout(Promise.resolve().then(job.run), PROVIDER_TIMEOUT_MS, job.name);
-        const arr = Array.isArray(list) ? list : [];
-        console.log('[stream] ' + cacheKey + ' ' + job.name + ': ' + arr.length +
-          ' streams em ' + (Date.now() - t0) + 'ms');
-        return arr.map((s) => toStremioStream(s, job.name, imdbId, display)).filter(Boolean);
+        info = await resolveInfo(imdbId, type);
       } catch (err) {
-        console.error('[stream] ' + cacheKey + ' ' + job.name + ' falhou em ' + (Date.now() - t0) +
-          'ms: ' + (err && err.message ? err.message : err));
-        return [];
+        console.error('[stream] ' + cacheKey + ': meta falhou: ' + (err && err.message ? err.message : err));
+        return { streams: [] };
       }
-    }));
+      tmdbId = info.tmdbId;
+      console.log('[stream] ' + cacheKey + ': tmdb=' + tmdbId + ' titulo="' + info.title +
+        '" ano=' + info.year + ' fonte=' + info.source);
 
-    const streams = results.flat();
-    cache.set(cacheKey, { at: Date.now(), streams });
+      // O que o formatador de streams precisa para montar o título em 3 linhas
+      // (ver lib/streams.js): título, ano, tipo e, p/ séries, temporada/episódio.
+      display = {
+        title: info.title,
+        year: info.year,
+        type: type,
+        season: season,
+        episode: episode,
+      };
+
+      const jobs = [
+        { name: 'MovieBox', run: () => moviebox.getStreams(tmdbId, mediaType, season, episode, info) },
+        { name: 'PrimeFlix', run: () => primeflix.getStreams(tmdbId, mediaType, season, episode, info) },
+        { name: 'BRFlix', run: () => brflix.getStreams(tmdbId, mediaType, season, episode, info) },
+        { name: 'Kairou', run: () => kairou.getStreams(tmdbId, mediaType, season, episode, info) },
+        { name: 'CineAgora', run: () => cineagora.getStreams(tmdbId, mediaType, season, episode, info) },
+        { name: 'EmbedMovies', run: () => embedmovies.getStreams(tmdbId, mediaType, season, episode, info) },
+        { name: 'RedeFlix', run: () => redeflix.getStreams(tmdbId, mediaType, season, episode, info) },
+      ];
+
+      const results = await Promise.all(jobs.map(async (job) => {
+        const t0 = Date.now();
+        try {
+          const list = await withTimeout(Promise.resolve().then(job.run), PROVIDER_TIMEOUT_MS, job.name);
+          const arr = Array.isArray(list) ? list : [];
+          console.log('[stream] ' + cacheKey + ' ' + job.name + ': ' + arr.length +
+            ' streams em ' + (Date.now() - t0) + 'ms');
+          return arr.map((s) => toStremioStream(s, job.name, imdbId, display)).filter(Boolean);
+        } catch (err) {
+          console.error('[stream] ' + cacheKey + ' ' + job.name + ' falhou em ' + (Date.now() - t0) +
+            'ms: ' + (err && err.message ? err.message : err));
+          return [];
+        }
+      }));
+
+      baseStreams = results.flat();
+      cache.set(cacheKey, { at: Date.now(), streams: baseStreams, tmdbId, display });
+    }
+
+    // WatchPlay: sempre fresco, fora do cache (URL assinada de 10 min).
+    // Roda a cada request e entra por último, como fallback.
+    let freshStreams = [];
+    try {
+      const t0 = Date.now();
+      const list = await withTimeout(
+        Promise.resolve().then(() => watchplay.getStreams(tmdbId, mediaType, season, episode)),
+        PROVIDER_TIMEOUT_MS, 'WatchPlay');
+      const arr = Array.isArray(list) ? list : [];
+      console.log('[stream] ' + cacheKey + ' WatchPlay (fresco): ' + arr.length +
+        ' streams em ' + (Date.now() - t0) + 'ms');
+      freshStreams = arr.map((s) => toStremioStream(s, 'WatchPlay', imdbId, display)).filter(Boolean);
+    } catch (err) {
+      console.error('[stream] ' + cacheKey + ' WatchPlay falhou: ' +
+        (err && err.message ? err.message : err));
+    }
+
+    const streams = baseStreams.concat(freshStreams);
     console.log('[stream] ' + cacheKey + ': total ' + streams.length +
       ' streams em ' + (Date.now() - started) + 'ms');
     return { streams };

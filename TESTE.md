@@ -349,3 +349,59 @@ por teste unitário (`Dublado`, `Russian Dub` limpos).
 - MovieBox continua timeout na VM (403 de região) e tocou no celular.
 - Título em inglês no cartão sem TMDB_API_KEY (Cinemeta) — com a chave já
   definida no servidor pelo Davi (`config:set`), o título chega em PT-BR.
+
+## v0.4.0 — WatchPlay (2026-12-06, VM, sem TMDB_API_KEY)
+
+Provider novo, aprovado pelo Davi: `providers/watchplay.js` — busca a
+página do título em `v2.watchplay.shop` (filme `/movie/<tmdbId>`, série
+`/tvshow/<tmdbId>/<s>/<e>/`), extrai a URL assinada fresca do HTML
+(`createMyPlayer({..., url: "...playlist.m3u8?md5=...&expires=..."})`) e
+o áudio (`window.MyPlayerAudio="Dublado"`). 1 stream 720p Dublado por
+título, por último na ordem (fallback). Nada do KingVod foi copiado —
+só o site público. Sem credencial embutida.
+
+**Cache:** o WatchPlay NÃO entra no cache compartilhado de 10 min —
+a URL assinada expira em 10 min. Ele é re-resolvido fresco a cada
+request (o cache guarda `tmdbId`/`display` junto com as streams, para o
+acerto de cache não precisar resolver o meta de novo). O resto dos
+providers continua no cache normal.
+
+### Resultados (servidor local, porta 7001)
+
+| Pedido | Tempo | Total | WatchPlay |
+|---|---|---|---|
+| `GET /manifest.json` | ~0,01 s | — | v0.4.0, `org.ivadz.kingcine` |
+| `GET /` (landing) | — | 200 | intacta |
+| CdD (`tt0317248`) | 32,55 s | 7 | 1 × 720p Dublado, URL fresca |
+| BB 1x1 (`tt0903747:1:1`) | 32,18 s | 11 | 1 × 720p Dublado, URL fresca |
+| CdD repetido (cache quente) | 0,72 s | 7 | URL NOVA (md5 e expires diferentes da 1ª vez) |
+| Título inexistente (`tt0000001`) | 0,62 s | 0 | sem WatchPlay, sem erro |
+| `getStreams(99999999, 'movie')` direto | 1,60 s | 0 | 404 do site → `[]` |
+
+O tempo de ~32 s na 1ª vez é o teto do timeout de 30 s do MovieBox na
+VM (artefato conhecido); o WatchPlay em si resolve em ~0,7–1,5 s.
+
+### Exemplo real do cartão novo (CdD, WatchPlay)
+
+```
+👑 King Cine
+720p
+🎬 City of God (2004)
+🎞️ Filme · Dublado
+⚡ Servidor: WatchPlay
+```
+
+Headers da stream: `User-Agent` de navegador + `Referer:
+https://v2.watchplay.shop/movie/598` em `behaviorHints.proxyHeaders`.
+
+### Pendente de teste no servidor/celular
+
+- Playback no celular do Davi: só ele prova que o vídeo toca (o
+  Referer precisa chegar aos segmentos no ExoPlayer) e que o áudio é
+  dublado PT-BR.
+- CdD no teste local: BRFlix 5 + EmbedMovies 1 + WatchPlay 1 = 7
+  (MovieBox timeout na VM, Kairou 403, RedeFlix 0, PrimeFlix 0 por
+  título em inglês, CineAgora 0 correto).
+- BB 1x1 no teste local: PrimeFlix 1 + BRFlix 7 + CineAgora 1 +
+  EmbedMovies 1 + WatchPlay 1 = 11 (MovieBox timeout, Kairou 403,
+  RedeFlix 0).

@@ -2,9 +2,19 @@
 
 Addon piloto do Davi, para testar se o modelo addon resolve os problemas dos
 plugins (nem todos aparecem, instáveis, lentos). Repo público no GitHub:
-**`Ivadz/ivadz-piloto`**. Deploy: **BeamUp** (processo longo, sem o teto de
-~10s do Vercel Hobby — o pedido pode levar até ~31s com o timeout de 30s por
-provider; ver `TESTE.md`).
+**`Ivadz/ivadz-piloto`**. Deploy: **Baby BeamUp** (processo longo, sem o teto
+de ~10s do Vercel Hobby — o pedido pode levar até ~31s com o timeout de 30s
+por provider; ver `TESTE.md`).
+
+> **Correção 2026-12-06:** o BeamUp antigo morreu — `beamup.stremio.com`
+> não resolve DNS (confirmado no navegador em nuvem, `DNS_PROBE_STARTED`) e
+> `*.beamup.dev` também não. O BeamUp atual é a **Baby BeamUp**, painel em
+> https://baby-beamup.club (HTTP 200) e addons em
+> `https://<hash12>-<nome>.baby-beamup.club`. A URL final esperada deste
+> piloto é `https://467c68b7c9c9-ivadz-piloto.baby-beamup.club/manifest.json`
+> (`467c68b7c9c9` = primeiros 12 caracteres do sha256 de `Ivadzf`, como o
+> script beamup calcula). Nada com `beamup.dev` ou `beamup.stremio.com`
+> funciona mais — as referências antigas foram removidas deste README.
 
 ## O que é
 
@@ -16,7 +26,7 @@ Addon no protocolo Stremio, só com o recurso `stream` (sem catálogo):
 - Fluxo por pedido: o Stremio/Nuvio pede
   `/stream/<movie|series>/<tt-id>[:temporada:episódio>].json` → o addon busca
   o título/ano no Cinemeta (sem chave) → roda os 3 providers em paralelo com
-  timeout de 8s cada → devolve as streams no formato Stremio.
+  timeout de 30s cada → devolve as streams no formato Stremio.
 - Cache em memória de 10 minutos por id. Provider que falha devolve `[]` e não
   derruba os outros; o erro é logado com o nome do provider.
 
@@ -54,7 +64,8 @@ ele busca pelo título em inglês, como o app oficial.
 | `providers/primeflix.js` | Cópia do repo + 1 adaptação: `getStreams(..., infoOverride)` |
 | `providers/moviebox.js` | Baixado do repo (`raw.githubusercontent.com/Ivadzf/ivadz-nuvio-repo/main/providers/moviebox.js`, 1067 linhas, bytes do remoto) + 1 adaptação: `getStreams(..., infoOverride)` |
 | `vercel.json` | Reescreve tudo p/ `api/index.js` (alternativa não usada — ver "Por que não Vercel") |
-| `beamup.json` | `{"projectName": "ivadz-piloto"}` (deploy BeamUp) |
+| `beamup.json` | `{"projectName": "ivadz-piloto", "lastCommit": ""}` (deploy Baby BeamUp; `lastCommit` é atualizado no deploy, como no exemplo do WebStreamr) |
+| `beamup-host.json` | `{"host": "467c68b7c9c9-ivadz-piloto.baby-beamup.club"}` (domínio público do app na Baby BeamUp — gerado no deploy nos addons de exemplo; aqui já vai commitado para o push incluir) |
 | `.env.example` | `TMDB_API_KEY` opcional |
 | `TESTE.md` | Resultado dos testes locais (números reais) |
 
@@ -96,10 +107,10 @@ Resultado dos testes feitos nesta VM: ver **`TESTE.md`**.
 
 ## Instalar no Stremio / Nuvio
 
-URL do manifest (depois do deploy no BeamUp):
+URL do manifest (depois do deploy na Baby BeamUp):
 
 ```
-https://ivadz-piloto.beamup.dev/manifest.json
+https://467c68b7c9c9-ivadz-piloto.baby-beamup.club/manifest.json
 ```
 
 1. No Stremio: Addons → colar a URL do manifest na busca → Instalar.
@@ -111,45 +122,128 @@ Depois é só abrir um filme/série: as streams do addon aparecem junto com as
 dos outros addons. Atualizações do addon não pedem reinstalação — é só o
 servidor que muda.
 
-## Deploy no BeamUp (passo a passo — o deploy em si é um clique do Davi)
+## Deploy na Baby BeamUp (só o Davi pode fazer — exige a chave SSH dele)
+
+O deploy da Baby BeamUp é por **git push via SSH para o deployer**, não por
+botão num painel. Painel web existe (https://baby-beamup.club, "BeamUp Dev
+Panel", login com GitHub), mas o deploy em si é o push abaixo.
+
+Como funciona (confirmado no repo Stremio/stremio-beamup, no gist do script
+beamup e no workflow de deploy do WebStreamr, addon vivo na Baby BeamUp):
+
+- **Deployer (host SSH):** `a.baby-beamup.club` (SSH na porta 22, usuário
+  `dokku` — `ssh-keyscan` respondeu da VM em 2026-12-06).
+- **Slug do app:** `467c68b7c9c9/ivadz-piloto` — `467c68b7c9c9` são os 12
+  primeiros caracteres do sha256 de `Ivadzf` (com quebra de linha, como o
+  script beamup calcula com `echo Ivadzf | shasum -a 256 | cut -c1-12`).
+- **Remote git:** `dokku@a.baby-beamup.club:467c68b7c9c9/ivadz-piloto`
+- **Push:** `git push beamup main` — o Dokku compila com o buildpack
+  Herokuish a partir do `package.json` e roda `npm start`. O linter do
+  BeamUp confere que o app serve um manifest Stremio válido e recusa o
+  deploy se não servir.
+- **Domínio público:** `467c68b7c9c9-ivadz-piloto.baby-beamup.club`
+  (em `beamup-host.json`, já commitado neste repo).
+- **Variáveis de ambiente e logs:** por SSH, com a mesma chave:
+  `ssh dokku@a.baby-beamup.club config:set 467c68b7c9c9/ivadz-piloto TMDB_API_KEY=<chave>`
+  e `ssh dokku@a.baby-beamup.club logs 467c68b7c9c9/ivadz-piloto`.
 
 Pré-requisitos já prontos neste repo: `package.json` com
 `"start": "node index.js"`, servidor ouvindo `process.env.PORT`
-(`index.js`), `beamup.json` com `{"projectName": "ivadz-piloto"}`. O BeamUp
-é Dokku/Herokuish: só o `package.json` basta para Node, sem Dockerfile e
-sem NGINX custom. O BeamUp roda `npm start`.
+(`index.js`), `beamup.json` e `beamup-host.json`.
 
-1. Abrir **https://beamup.stremio.com** no navegador e entrar com a conta
-   GitHub do Davi (OAuth do GitHub — é o login do painel).
-2. No painel, criar um app novo apontando para o repo
-   **`Ivadz/ivadz-piloto`** (branch `main`). O nome do app fica
-   `ivadz-piloto`, como no `beamup.json`.
-3. **Deploy** (botão Deploy / primeira implantação). Acompanhar os logs no
-   painel: o log deve mostrar `[ivadz-piloto] rodando em
-   http://localhost:<porta>/manifest.json`.
-4. Conferir a URL pública: abrir no navegador
-   `https://ivadz-piloto.beamup.dev/manifest.json` — tem que devolver o
-   manifest JSON (`"id":"org.ivadz.nuvio-pilot"`, `"version":"0.1.0"`).
-5. **Opcional — TMDB_API_KEY:** no painel do app, em variáveis de ambiente,
-   definir `TMDB_API_KEY` com a chave TMDB do Davi. Sem ela o addon funciona
-   só com o Cinemeta (título em inglês); com ela, o PrimeFlix acerta títulos
-   cujo nome PT-BR difere do original (ex.: Cidade de Deus). A chave NUNCA
-   vai para o código nem para o repo — só na variável de ambiente do painel.
-   Depois de definir, fazer redeploy (ou reiniciar o app).
-6. Testar no celular (ver abaixo) e instalar o manifest no Nuvio/Stremio.
+### Passo a passo no Termux (comandos prontos, na ordem)
+
+**1. Criar a chave SSH (se ainda não tiver uma) e subir a pública no GitHub.**
+Em 2026-12-06 o Davi tinha **zero chaves SSH públicas** na conta
+(`api.github.com/users/Ivadzf/keys` vazio) — sem isso o push não autentica.
+
+```bash
+pkg install git openssh
+ssh-keygen -t ed25519 -C "Ivadzf"
+# apertar Enter 3 vezes (sem senha, para o push não pedir nada)
+cat ~/.ssh/id_ed25519.pub
+```
+
+Copiar a linha que o `cat` mostrou (começa com `ssh-ed25519`) e colar em
+https://github.com/settings/keys → **New SSH key** → colar → **Add SSH key**.
+A chave **privada** (`id_ed25519`, sem `.pub`) nunca sai do celular, nunca
+vai para o GitHub nem para o chat.
+
+**2. Baixar o script beamup (do Stremio, chave de controle pública dele) e
+sincronizar as chaves do GitHub no deployer.**
+
+```bash
+cd ~
+curl -s -o beamup https://gist.githubusercontent.com/Ivshti/ead827b3b853a63e84a4ef821e96258a/raw/beamup
+chmod +x beamup
+./beamup a.baby-beamup.club sync-github-keys Ivadzf
+```
+
+O script usa uma chave de controle do próprio Stremio (publicada no gist
+de propósito) só para pedir ao deployer que baixe as chaves públicas do
+GitHub do Davi. Tem que mostrar algo como chaves sincronizadas, sem erro.
+Se der erro de conexão, tentar de novo (o Termux às vezes cai no meio).
+
+**3. Clonar o repo e apontar o remote do BeamUp.**
+
+```bash
+git clone https://github.com/Ivadzf/ivadz-piloto.git
+cd ivadz-piloto
+./beamup a.baby-beamup.club add-remote Ivadzf ivadz-piloto
+# ou, sem o script:
+# git remote add beamup dokku@a.baby-beamup.club:467c68b7c9c9/ivadz-piloto
+git remote -v
+# tem que listar origin (github) e beamup (dokku@a.baby-beamup.club)
+```
+
+(O `add-remote` também roda o `sync-github-keys` de novo.)
+
+**4. Deploy — o push.**
+
+```bash
+git push beamup main
+```
+
+O primeiro push demora (build: `npm install` + linter do manifest). O log
+tem que terminar com o app no ar. Se o push pedir senha ou der
+`Permission denied (publickey)`, voltar ao passo 1/2: a chave pública não
+está no GitHub ou o sync não rodou.
+
+**5. Conferir.**
+
+```bash
+curl https://467c68b7c9c9-ivadz-piloto.baby-beamup.club/manifest.json
+# tem que devolver o manifest JSON ("id":"org.ivadz.nuvio-pilot")
+```
+
+Ou abrir a mesma URL no navegador do celular.
+
+**6. Opcional — TMDB_API_KEY:** depois do deploy, com a chave SSH
+funcionando:
+
+```bash
+ssh dokku@a.baby-beamup.club config:set 467c68b7c9c9/ivadz-piloto TMDB_API_KEY=<sua-chave>
+```
+
+Sem ela o addon funciona só com o Cinemeta (título em inglês); com ela, o
+PrimeFlix acerta títulos cujo nome PT-BR difere do original (ex.: Cidade
+de Deus). A chave NUNCA vai para o código nem para o repo — só na variável
+de ambiente do servidor. Depois de definir, o Dokku reinicia o app
+sozinho. Logs, se precisar: `ssh dokku@a.baby-beamup.club logs
+467c68b7c9c9/ivadz-piloto`.
 
 ### Por que não Vercel
 
 O `vercel.json` + `api/index.js` continuam no repo, mas o plano Hobby da
 Vercel limita a função serverless a ~10s e tem cold start. O piloto usa
 timeout de 30s por provider (pedido até ~31s) — na prática, a Vercel não
-serve para este piloto. BeamUp (processo longo) é o caminho. Ver `TESTE.md`
-para os tempos medidos.
+serve para este piloto. Baby BeamUp (processo longo) é o caminho. Ver
+`TESTE.md` para os tempos medidos.
 
 ## Testar no celular (depois do deploy)
 
 1. Abrir no navegador do celular:
-   `https://ivadz-piloto.beamup.dev/manifest.json` — tem que mostrar o manifest.
+   `https://467c68b7c9c9-ivadz-piloto.baby-beamup.club/manifest.json` — tem que mostrar o manifest.
 2. Instalar o addon no Nuvio (Addons → colar a URL) e no Stremio, se quiser.
 3. **Cidade de Deus** (filme, `tt0317248`): esperar até ~30s na primeira
    abertura. Esperado: MovieBox com fontes PT-BR (na VM deu 0 por 403 de

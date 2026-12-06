@@ -1,5 +1,29 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## Correção 2026-12-06 — BeamUp antigo morreu, deploy é na Baby BeamUp
+
+- `beamup.stremio.com` não resolve DNS (confirmado no navegador em nuvem,
+  `DNS_PROBE_STARTED`) e `*.beamup.dev` também não. As URLs antigas do
+  README foram corrigidas.
+- Baby BeamUp confirmada: painel https://baby-beamup.club (HTTP 200, "BeamUp
+  Dev Panel - Log In", login com GitHub), deployer SSH `a.baby-beamup.club`
+  (porta 22 responde, `ssh-keyscan` OK), addons vivos em
+  `<hash12>-<nome>.baby-beamup.club` (ex.: WebStreamr, Orion). Fluxo de
+  deploy verificado no workflow do WebStreamr: remote
+  `dokku@a.baby-beamup.club:<hash12>/<app>`, `git push beamup main`,
+  `beamup-host.json` com o domínio público, env vars via
+  `ssh dokku@<host> config:set <hash>/<app> VAR=...`.
+- Hash do Davi confirmado: `echo Ivadzf | shasum -a 256 | cut -c1-12` =
+  `467c68b7c9c9`. URL esperada:
+  `https://467c68b7c9c9-ivadz-piloto.baby-beamup.club/manifest.json`
+  — curl em 2026-12-06 devolveu 000 (ainda não deployado, esperado).
+- **Bloqueio do deploy: o Davi tinha ZERO chaves SSH públicas no GitHub**
+  (`api.github.com/users/Ivadzf/keys` vazio em 2026-12-06). O push ao
+  Dokku só autentica com uma chave cuja pública esteja no GitHub dele —
+  sem ela, nem o sync nem o push funcionam. O passo a passo para ele criar
+  a chave no Termux está no README. O deploy NÃO foi feito a partir da VM
+  (não há chave privada dele aqui, e não deve haver).
+
 Ambiente: Node v24.22.1, sem `TMDB_API_KEY` (só Cinemeta), servidor local na
 porta 7000. Nenhum teste foi feito no celular — reteste no celular pendente.
 

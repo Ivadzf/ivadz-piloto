@@ -405,3 +405,79 @@ https://v2.watchplay.shop/movie/598` em `behaviorHints.proxyHeaders`.
 - BB 1x1 no teste local: PrimeFlix 1 + BRFlix 7 + CineAgora 1 +
   EmbedMovies 1 + WatchPlay 1 = 11 (MovieBox timeout, Kairou 403,
   RedeFlix 0).
+
+## v0.4.1 — fix do erro do AOTV (BRFlix sem UA) + dublado primeiro (2026-12-06, VM, sem TMDB_API_KEY)
+
+**O erro (Davi, no celular):** Dexter: Resurrection T2E3, fonte dublada
+falhou no AOTV com `ERROR_CODE_PARSING_MANIFEST_MALFORMED — Input does
+not start with the #EXTM3U header`. Reproduzido na VM contra o addon no
+ar (v0.4.0): as URLs `.m3u8` do BRFlix (`brflix.lat/dynamic-proxy/...`)
+devolvem **HTTP 403 + página HTML "Attention Required! | Cloudflare"**
+quando pedidas sem User-Agent (curl sem UA) — o player recebe HTML onde
+esperava `#EXTM3U`. A mesma URL com UA de navegador devolve **HTTP 200
++ `#EXTM3U` válido (15.297 bytes)**. Causa raiz: o BRFlix não mandava
+`behaviorHints.proxyHeaders`, então o player buscava com o UA padrão do
+ExoPlayer e o Cloudflare bloqueava.
+
+**Correção:**
+- `providers/brflix.js`: TODA stream sai com `User-Agent` de navegador
+  (`Mozilla/5.0 (Linux; Android 15; Pixel 9) ... Chrome/154.0.0.0 Mobile
+  Safari/537.36`, o mesmo do MovieBox H5) + `Referer: https://brflix.lat/`.
+  Headers do candidate, se houver, entram por cima sem nunca tirar o UA.
+- `providers/kairou.js`: streams ganham `'User-Agent': UA` junto com o
+  Referer que já tinham (só Referer, sem UA, antes).
+- `lib/streams.js`: fallback central — qualquer stream sem headers ganha
+  o UA de navegador em `proxyHeaders` (cobre RedeFlix e qualquer outro
+  que venha sem headers; MovieBox, PrimeFlix, CineAgora, EmbedMovies e
+  WatchPlay já mandavam UA próprio e não mudaram). Toda stream agora sai
+  com `proxyHeaders`, sem exceção.
+- Auditoria (Dexter T2E3, antes do fix): BRFlix 4 streams sem
+  `proxyHeaders`; EmbedMovies e WatchPlay com UA — confirmado no log
+  local da v0.4.0.
+
+**Ordenação (ideia do Davi):** `lib/streams.js` exporta `audioRank` +
+`sortStreamsByAudio`; `index.js` ordena o resultado final a cada
+request: **1º Dublado, 2º Legendado, 3º Original, 4º outros idiomas**
+("Hindi Dub"/"Russian Dub" vão para o fim — "Dub" sozinho não conta
+como Dublado). Dentro de cada grupo a ordem atual é mantida (sort
+estável). A ordenação acontece na saída — não toca no cache nem no
+formato do cartão.
+
+### Resultados (servidor local, porta 7000)
+
+| Pedido | Tempo | Total | Ordem / headers |
+|---|---|---|---|
+| Dexter T2E3 (`tt33043892:2:3`) | 32,08 s | 6 | BRFlix Dub, BRFlix Dub, EmbedMovies Dub, WatchPlay Dub, BRFlix Leg, BRFlix Leg — todas com UA |
+| Dexter T2E3 repetido (cache quente) | 1,26 s | 6 | mesma ordem; WatchPlay fresco |
+| BB 1x1 (`tt0903747:1:1`) | 32,10 s | 4 | PrimeFlix Dub, CineAgora Dub, EmbedMovies Dub, WatchPlay Dub — todas com `proxyHeaders` |
+| `audioRank` unitário | — | — | Dublado 0, Legendado 1, Original Audio 2, Hindi Dub 3, Russian Dub 3 — OK; ordem mista sai Dublado, Dublado, Legendado, Original, Hindi Dub |
+
+### Teste de confirmação do BRFlix (URL real do Dexter T2E3)
+
+- `brflix.getStreams(259909, 'tv', 2, 3)` direto: 4 streams em 1,8 s,
+  todas com UA + Referer em `proxyHeaders`.
+- `curl` sem UA na URL `.m3u8`: **HTTP 403** (o erro do AOTV).
+- `curl` com o UA do fix: **HTTP 200 + `#EXTM3U`** (15.297 bytes).
+- `fetch` com o UA do fix: **HTTP 200 + `#EXTM3U`**, 15.297 bytes.
+
+Os ~32 s da 1ª vez são o teto do timeout de 30 s do MovieBox na VM
+(artefato conhecido). O BRFlix estourou o timeout de 30 s em 2 das 3
+rodadas via addon (resolver lento sob carga paralela na VM), mas
+direto resolve em 1,8–4,8 s — flutuação da VM, não do fix.
+
+### Exemplo real do cartão (Dexter T2E3, 1ª stream, após o fix)
+
+```
+720p
+🎬 Dexter: Resurrection (2025)
+T02•E03
+🎞️ Série · Dublado
+⚡ Servidor: BRFlix
+```
+
+### Pendente de teste no servidor/celular
+
+- Playback no celular do Davi: só ele prova que a fonte dublada do
+  Dexter T2E3 agora toca no AOTV (o UA precisa chegar ao manifest e
+  aos segmentos no ExoPlayer).
+- Kairou 403 só na VM; RedeFlix 0 na VM (host incerto, ver v0.3.0).

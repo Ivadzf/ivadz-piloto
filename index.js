@@ -35,7 +35,7 @@
 const express = require('express');
 const { addonBuilder, getRouter } = require('stremio-addon-sdk');
 const { resolveInfo } = require('./lib/meta');
-const { toStremioStream } = require('./lib/streams');
+const { toStremioStream, sortStreamsByAudio } = require('./lib/streams');
 const moviebox = require('./providers/moviebox');
 const primeflix = require('./providers/primeflix');
 const brflix = require('./providers/brflix');
@@ -51,7 +51,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.4.0',
+  version: '0.4.1',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -170,7 +170,10 @@ function buildAddon() {
         (err && err.message ? err.message : err));
     }
 
-    const streams = baseStreams.concat(freshStreams);
+    // v0.4.1 (ideia do Davi): Dublado primeiro, depois Legendado, depois
+    // Original, por último outros idiomas — sem tocar no cache nem no
+    // formato do cartão (a ordenação acontece na saída, a cada request).
+    const streams = sortStreamsByAudio(baseStreams.concat(freshStreams));
     console.log('[stream] ' + cacheKey + ': total ' + streams.length +
       ' streams em ' + (Date.now() - started) + 'ms');
     return { streams };

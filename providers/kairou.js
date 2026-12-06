@@ -105,7 +105,10 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
           title: String(st.providerName || (st.isDub ? 'Dublado' : 'Legendado')).trim(),
           url: fullUrl,
           quality: normalizeQuality(st.quality),
-          headers: { Referer: MAIN_URL + '/' },
+          // v0.4.1: UA de navegador junto com o Referer — sem UA o player
+          // busca com o UA padrão do ExoPlayer e hosts com proteção de bot
+          // podem devolver HTML 403 no lugar do manifest (caso BRFlix).
+          headers: { 'User-Agent': UA, Referer: MAIN_URL + '/' },
           _alive: st.alive === true,
           _status: Number(st.status) || 0,
         };

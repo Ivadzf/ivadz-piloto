@@ -260,85 +260,6 @@ function landingHTML() {
     '</html>\n';
 }
 
-// TEMPORÁRIO — probe Netcine, remover após o teste (2026-12-06).
-// Rota GET /_probe-netcine: testa se o IP do servidor (BeamUp) passa no gate
-// de IP do player do Netcine. O teste do Davi no Termux (curl com o cookie
-// XCRF=XCRF, do IP do celular dele) voltou HTTP 200 com 3302 bytes — a página
-// real do player, com o link "Assistir Online" para hls/hls.php (token `apr`
-// dentro da página). Da VM, a mesma página volta 200 com 0 bytes: o gate é
-// o IP, não o JS do navegador. Sem nenhum parâmetro do usuário — a lista de
-// URLs é fixa no código (allowlist); o token `apr` é extraído da página que
-// o próprio probe buscou, nunca aceito de fora nem reutilizado de outra
-// sessão. Será removida logo após lermos o resultado.
-const PROBE_NETCINE_URLS = [
-  'https://netcine.bid/media-player/hlsarchive.php?n=COGOD2002DUB&p=zorel',
-  'https://netcine.bid/media-player/hlsarchive.php?n=BAPCAGOTHAM2023LEG&p=zorel',
-];
-const PROBE_NETCINE_TIMEOUT_MS = 8000;
-const PROBE_NETCINE_HEADERS = {
-  'User-Agent': BROWSER_UA,
-  Referer: 'https://netcine.bid/',
-  Cookie: 'XCRF=XCRF',
-  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-};
-
-async function probeNetcineFetch(url) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), PROBE_NETCINE_TIMEOUT_MS);
-  try {
-    const res = await fetch(url, { signal: controller.signal, headers: PROBE_NETCINE_HEADERS });
-    const text = await res.text();
-    return { status: res.status, text };
-  } catch (err) {
-    return {
-      status: 0,
-      text: '',
-      error: err && err.name === 'AbortError'
-        ? 'timeout de ' + PROBE_NETCINE_TIMEOUT_MS + 'ms'
-        : (err && err.message ? err.message : String(err)),
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function probeNetcineOne(url) {
-  const page = await probeNetcineFetch(url);
-  const text = page.text || '';
-  const bytes = Buffer.byteLength(text);
-  const hasPlayerLink = text.includes('hls/hls.php') && text.includes('Assistir Online');
-  let hls = null;
-  if (hasPlayerLink) {
-    // Extrai o href do hls.php da página que o próprio probe buscou.
-    const m = text.match(/href="([^"]*hls\/hls\.php[^"]*)"/i);
-    if (m) {
-      let hlsUrl = m[1].replace(/&amp;/g, '&');
-      if (hlsUrl.startsWith('/')) hlsUrl = 'https://netcine.bid' + hlsUrl;
-      const hlsRes = await probeNetcineFetch(hlsUrl);
-      const hlsText = hlsRes.text || '';
-      hls = {
-        url: hlsUrl,
-        status: hlsRes.status,
-        bytes: Buffer.byteLength(hlsText),
-        isPlaylist: hlsText.startsWith('#EXTM3U') || hlsText.includes('m3u8'),
-      };
-      if (hlsRes.error) hls.error = hlsRes.error;
-    }
-  }
-  const result = { url, status: page.status, bytes, hasPlayerLink, hls };
-  if (page.error) result.error = page.error;
-  return result;
-}
-
-async function serveProbeNetcine(req, res) {
-  // Em paralelo: o probe sequencial anterior estourava o timeout do proxy na
-  // frente do BeamUp (~13 s — 504 antes de terminar). Com 2 x 8 s em
-  // paralelo o pior caso é ~8 s (+ o fetch do hls, se houver link).
-  const results = await Promise.all(PROBE_NETCINE_URLS.map((url) => probeNetcineOne(url)));
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.end(JSON.stringify({ probedAt: new Date().toISOString(), results }, null, 2));
-}
-
 if (require.main === module) {
   const port = Number(process.env.PORT) || 7000;
   const builder = buildAddon();
@@ -351,7 +272,6 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
-  app.get('/_probe-netcine', serveProbeNetcine);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

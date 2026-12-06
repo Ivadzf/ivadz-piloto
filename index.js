@@ -273,7 +273,7 @@ const PROBE_URLS = [
   'https://redecanais.by/',
   'https://redecanaistv.by/',
 ];
-const PROBE_TIMEOUT_MS = 15000;
+const PROBE_TIMEOUT_MS = 6000;
 const PROBE_CHALLENGE_MARKERS = [
   'Just a moment',
   'Attention Required',
@@ -321,10 +321,10 @@ async function probeOne(url) {
 }
 
 async function serveProbe(req, res) {
-  const results = [];
-  for (const url of PROBE_URLS) {
-    results.push(await probeOne(url));
-  }
+  // Em paralelo: o probe sequencial estourava o timeout do proxy na frente
+  // do BeamUp (~13 s — 504 antes de terminar). Com 4 x 6 s em paralelo o
+  // pior caso é ~6 s no total.
+  const results = await Promise.all(PROBE_URLS.map((url) => probeOne(url)));
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify({ probedAt: new Date().toISOString(), results }, null, 2));
 }

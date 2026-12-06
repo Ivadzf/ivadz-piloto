@@ -1,5 +1,39 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.7.0 — FilmeFlix (filmes via Abyss + proxy) (2026-12-06)
+
+**Provider novo** (`providers/filmeflix.js`, filmes só — séries sem
+prova): busca `?s=<titulo>` no `filmeflix.boats` (`filmeflix.space`
+redireciona p/ cá, verificado ao vivo), casa título + ano (o resultado
+traz `<span class="year">`), lê as `.dooplay_player_option` da página
+(`data-post`/`data-nume`/`data-type`, pula o trailer), POST
+`admin-ajax.php` (`doo_player_ajax`) -> `embed_url` -> Abyss
+(`player.abyssplayer.com/<id>`; VidMoly é ignorado — o `.m3u8` dele
+dá 403 nginx no master). O embed do FilmeFlix já É o player Abyss
+(diferente do FSHD, não há página intermediária com redirect). O media
+decifrado NÃO traz `path`/`url` nas sources — a direta vive no
+`fristDatas` (`.fd` em `sssrr.org`); `lib/abyss.js` (`pickAbyssSource`)
+agora usa o entry de `fristDatas` do mesmo `res_id` como direta (com
+o nome do arquivo `.fd` como seed) quando não há `path`/`url`. O MP4
+vai pelo proxy (`lib/proxy.js`, como o FSHD-filmes): legacy primeiro,
+senão a direta (`.fd`) com decrypt do 1º bloco. **Teste local:**
+CdD (título PT-BR) = 1 stream FilmeFlix 720p Dublado, URL
+`/proxy/fshd/mp4?...`; HEAD 200 (`Content-Length: 1465142611`);
+Range 0-99 -> 206 com `ftyp` real (legacy 403 da VM -> fallback p/
+a `.fd`, decrypt provado). Avatar (título igual em EN/PT) = 1 stream
+FilmeFlix 720p Dublado via addon (E2E local, porta 7012), mesmo
+resultado no proxy (HEAD 200, Range 0-99 `ftyp`). Título ausente = 0
+streams, sem erro; séries = 0 (filmes só). **Artefato da VM (não é
+bug):** sem `TMDB_API_KEY` o título vem em inglês do Cinemeta
+("City of God") e a busca do FilmeFlix não acha nada — no BeamUp a
+chave está setada e o título chega em PT-BR (mesma limitação conhecida
+do PrimeFlix, ver `lib/meta.js`). Regressão: manifest 0.7.0; BB 1x1 =
+12 (FSHD proxy presente, FilmeFlix 0); A Odisseia = 12 (FSHD proxy 2,
+BRFlix 7); MovieBox com timeout de 30 s nas 3 rodadas (artefato da VM).
+**Pendente:** playback no celular do Davi (CdD no Nuvio — o FilmeFlix
+tem que aparecer e tocar; o GET completo do filme só se prova no
+BeamUp/celular, como na v0.6.0).
+
 ## v0.5.2 — Filmes do FSHD: rota legacy primeiro (2026-12-06)
 
 **Bug do celular:** A Odisseia falhava nos dois players — AOTV

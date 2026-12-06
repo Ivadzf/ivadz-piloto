@@ -11,9 +11,10 @@ por provider; ver `TESTE.md`).
 > `*.beamup.dev` também não. O BeamUp atual é a **Baby BeamUp**, painel em
 > https://baby-beamup.club (HTTP 200) e addons em
 > `https://<hash12>-<nome>.baby-beamup.club`. A URL final esperada deste
-> piloto é `https://467c68b7c9c9-ivadz-piloto.baby-beamup.club/manifest.json`
-> (`467c68b7c9c9` = primeiros 12 caracteres do sha256 de `Ivadzf`, como o
-> script beamup calcula). Nada com `beamup.dev` ou `beamup.stremio.com`
+> piloto é `https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/manifest.json`
+> (`cf2d369ae40b` = primeiros 12 caracteres do sha256 de `ivadzf`, em
+> minúsculo — o script beamup faz tolower no username antes do hash).
+> Nada com `beamup.dev` ou `beamup.stremio.com`
 > funciona mais — as referências antigas foram removidas deste README.
 
 ## O que é
@@ -65,7 +66,7 @@ ele busca pelo título em inglês, como o app oficial.
 | `providers/moviebox.js` | Baixado do repo (`raw.githubusercontent.com/Ivadzf/ivadz-nuvio-repo/main/providers/moviebox.js`, 1067 linhas, bytes do remoto) + 1 adaptação: `getStreams(..., infoOverride)` |
 | `vercel.json` | Reescreve tudo p/ `api/index.js` (alternativa não usada — ver "Por que não Vercel") |
 | `beamup.json` | `{"projectName": "ivadz-piloto", "lastCommit": ""}` (deploy Baby BeamUp; `lastCommit` é atualizado no deploy, como no exemplo do WebStreamr) |
-| `beamup-host.json` | `{"host": "467c68b7c9c9-ivadz-piloto.baby-beamup.club"}` (domínio público do app na Baby BeamUp — gerado no deploy nos addons de exemplo; aqui já vai commitado para o push incluir) |
+| `beamup-host.json` | `{"host": "cf2d369ae40b-ivadz-piloto.baby-beamup.club"}` (domínio público do app na Baby BeamUp — gerado no deploy nos addons de exemplo; aqui já vai commitado para o push incluir) |
 | `.env.example` | `TMDB_API_KEY` opcional |
 | `TESTE.md` | Resultado dos testes locais (números reais) |
 
@@ -110,7 +111,7 @@ Resultado dos testes feitos nesta VM: ver **`TESTE.md`**.
 URL do manifest (depois do deploy na Baby BeamUp):
 
 ```
-https://467c68b7c9c9-ivadz-piloto.baby-beamup.club/manifest.json
+https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/manifest.json
 ```
 
 1. No Stremio: Addons → colar a URL do manifest na busca → Instalar.
@@ -133,19 +134,20 @@ beamup e no workflow de deploy do WebStreamr, addon vivo na Baby BeamUp):
 
 - **Deployer (host SSH):** `a.baby-beamup.club` (SSH na porta 22, usuário
   `dokku` — `ssh-keyscan` respondeu da VM em 2026-12-06).
-- **Slug do app:** `467c68b7c9c9/ivadz-piloto` — `467c68b7c9c9` são os 12
-  primeiros caracteres do sha256 de `Ivadzf` (com quebra de linha, como o
-  script beamup calcula com `echo Ivadzf | shasum -a 256 | cut -c1-12`).
-- **Remote git:** `dokku@a.baby-beamup.club:467c68b7c9c9/ivadz-piloto`
+- **Slug do app:** `cf2d369ae40b/ivadz-piloto` — `cf2d369ae40b` são os 12
+  primeiros caracteres do sha256 de `ivadzf` (minúsculo, com quebra de
+  linha — o script beamup faz tolower no username antes do hash, então
+  `echo ivadzf | shasum -a 256 | cut -c1-12`).
+- **Remote git:** `dokku@a.baby-beamup.club:cf2d369ae40b/ivadz-piloto`
 - **Push:** `git push beamup main` — o Dokku compila com o buildpack
   Herokuish a partir do `package.json` e roda `npm start`. O linter do
   BeamUp confere que o app serve um manifest Stremio válido e recusa o
   deploy se não servir.
-- **Domínio público:** `467c68b7c9c9-ivadz-piloto.baby-beamup.club`
+- **Domínio público:** `cf2d369ae40b-ivadz-piloto.baby-beamup.club`
   (em `beamup-host.json`, já commitado neste repo).
 - **Variáveis de ambiente e logs:** por SSH, com a mesma chave:
-  `ssh dokku@a.baby-beamup.club config:set 467c68b7c9c9/ivadz-piloto TMDB_API_KEY=<chave>`
-  e `ssh dokku@a.baby-beamup.club logs 467c68b7c9c9/ivadz-piloto`.
+  `ssh dokku@a.baby-beamup.club config:set cf2d369ae40b/ivadz-piloto TMDB_API_KEY=<chave>`
+  e `ssh dokku@a.baby-beamup.club logs cf2d369ae40b/ivadz-piloto`.
 
 Pré-requisitos já prontos neste repo: `package.json` com
 `"start": "node index.js"`, servidor ouvindo `process.env.PORT`
@@ -191,7 +193,7 @@ git clone https://github.com/Ivadzf/ivadz-piloto.git
 cd ivadz-piloto
 ./beamup a.baby-beamup.club add-remote Ivadzf ivadz-piloto
 # ou, sem o script:
-# git remote add beamup dokku@a.baby-beamup.club:467c68b7c9c9/ivadz-piloto
+# git remote add beamup dokku@a.baby-beamup.club:cf2d369ae40b/ivadz-piloto
 git remote -v
 # tem que listar origin (github) e beamup (dokku@a.baby-beamup.club)
 ```
@@ -212,7 +214,7 @@ está no GitHub ou o sync não rodou.
 **5. Conferir.**
 
 ```bash
-curl https://467c68b7c9c9-ivadz-piloto.baby-beamup.club/manifest.json
+curl https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/manifest.json
 # tem que devolver o manifest JSON ("id":"org.ivadz.nuvio-pilot")
 ```
 
@@ -222,7 +224,7 @@ Ou abrir a mesma URL no navegador do celular.
 funcionando:
 
 ```bash
-ssh dokku@a.baby-beamup.club config:set 467c68b7c9c9/ivadz-piloto TMDB_API_KEY=<sua-chave>
+ssh dokku@a.baby-beamup.club config:set cf2d369ae40b/ivadz-piloto TMDB_API_KEY=<sua-chave>
 ```
 
 Sem ela o addon funciona só com o Cinemeta (título em inglês); com ela, o
@@ -230,7 +232,7 @@ PrimeFlix acerta títulos cujo nome PT-BR difere do original (ex.: Cidade
 de Deus). A chave NUNCA vai para o código nem para o repo — só na variável
 de ambiente do servidor. Depois de definir, o Dokku reinicia o app
 sozinho. Logs, se precisar: `ssh dokku@a.baby-beamup.club logs
-467c68b7c9c9/ivadz-piloto`.
+cf2d369ae40b/ivadz-piloto`.
 
 ### Por que não Vercel
 
@@ -243,7 +245,7 @@ serve para este piloto. Baby BeamUp (processo longo) é o caminho. Ver
 ## Testar no celular (depois do deploy)
 
 1. Abrir no navegador do celular:
-   `https://467c68b7c9c9-ivadz-piloto.baby-beamup.club/manifest.json` — tem que mostrar o manifest.
+   `https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/manifest.json` — tem que mostrar o manifest.
 2. Instalar o addon no Nuvio (Addons → colar a URL) e no Stremio, se quiser.
 3. **Cidade de Deus** (filme, `tt0317248`): esperar até ~30s na primeira
    abertura. Esperado: MovieBox com fontes PT-BR (na VM deu 0 por 403 de

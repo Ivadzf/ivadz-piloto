@@ -13,9 +13,14 @@
   `dokku@a.baby-beamup.club:<hash12>/<app>`, `git push beamup main`,
   `beamup-host.json` com o domínio público, env vars via
   `ssh dokku@<host> config:set <hash>/<app> VAR=...`.
-- Hash do Davi confirmado: `echo Ivadzf | shasum -a 256 | cut -c1-12` =
-  `467c68b7c9c9`. URL esperada:
-  `https://467c68b7c9c9-ivadz-piloto.baby-beamup.club/manifest.json`
+- Hash do Davi confirmado: `echo ivadzf | shasum -a 256 | cut -c1-12` =
+  `cf2d369ae40b`. **Correção 2026-12-06:** o hash usado antes era o sha256
+  de `Ivadzf` (com maiúscula), errado — o script beamup (`cli/beamup`,
+  linha 114) faz `tolower` no username antes de calcular o hash, então o
+  certo é o sha256 de `ivadzf` (minúsculo). Foi por isso que o primeiro
+  `git push beamup main` falhou com "Could not read from remote
+  repository": o remote apontava para um app que não existe. URL esperada:
+  `https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/manifest.json`
   — curl em 2026-12-06 devolveu 000 (ainda não deployado, esperado).
 - **Bloqueio do deploy: o Davi tinha ZERO chaves SSH públicas no GitHub**
   (`api.github.com/users/Ivadzf/keys` vazio em 2026-12-06). O push ao

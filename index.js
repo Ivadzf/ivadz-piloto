@@ -18,6 +18,11 @@
 // v0.8.0: Pomfy (filmes + séries 1080p PT via Byse — challenge, attest
 // ECDSA, captcha com PoW e playback AES-GCM em lib/byse.js — HLS pelo
 // proxy do addon, como o FSHD-séries; fresco, como o FSHD).
+// v0.8.1: as URLs do proxy ganharam extensão (.m3u8 no HLS, .mp4 no
+// filme) — o player do AOTV decide o tipo do stream pela extensão da
+// URL e, sem ela, tentava ler a playlist como arquivo progressivo
+// (ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED no Pomfy e no FSHD; no
+// Nuvio tocava). Rotas antigas sem sufixo continuam valendo.
 // O VenoPlay saiu na v0.3.0 (nunca devolveu nada do servidor — mgeb.lat
 // inalcançável). O WatchPlay entrou na v0.4.0, aprovado pelo Davi: 1 stream
 // 720p Dublado por título, do site público watchplay.shop. O FSHD entrou na
@@ -69,7 +74,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.8.0',
+  version: '0.8.1',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',

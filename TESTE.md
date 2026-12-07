@@ -1,5 +1,38 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.8.1 — sufixos .m3u8/.mp4 nas URLs do proxy (fix AOTV) (2026-12-06)
+
+**Motivo:** no celular, Pomfy (BB 1x1, Nuvio) e FSHD-séries tocavam no
+Nuvio mas falhavam no AOTV com `ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED`
+("None of the available extractors could read the stream"). Checagem ao
+vivo: a cadeia inteira pelo proxy estava 200 (master/variante/segmento,
+qualquer UA) — o servidor estava certo. A assinatura do erro (extractors
+progressivos tentando ler o stream) indica que o player do AOTV decide o
+tipo do stream pela extensão da URL e, sem `.m3u8`, tratava a playlist
+como arquivo progressivo. O Nuvio fareja o content-type e por isso
+tocava.
+
+**Mudança** (`lib/proxy.js`, só URLs + rotas): master/variant saem como
+`/proxy/<provider>/hls/master.m3u8` e
+`/proxy/<provider>/hls/variant.m3u8`; o MP4 como `/proxy/fshd/mp4.mp4`.
+As rotas antigas sem sufixo continuam registradas (compat com URLs já
+cacheadas no app). `seg` e `file` não mudam (o HLS busca eles
+internamente depois que o master é lido como HLS). Versão 0.8.1 em
+`index.js` + `package.json`.
+
+**Testes locais (servidor na porta 7100):** manifest 0.8.1; BB 1x1 = 14
+streams (FSHD 1 + Pomfy 1, ambos com `.m3u8` na URL); master FSHD e
+Pomfy com sufixo 200 `#EXTM3U` (1415 e 5090 bytes) e sem sufixo 200
+(compat); variant `.m3u8` 200 `#EXTM3U` (207029 bytes), sem sufixo 200;
+segmento 200 com `0x47`; MP4 (payload do FilmeFlix ao vivo): HEAD
+`mp4.mp4` 200 `video/mp4` + `Content-Length` + `Accept-Ranges`, HEAD
+sem sufixo 200, Range 0-99 → 206 com `ftypmp42` real. CdD local = 8
+(artefatos conhecidos da VM: MovieBox timeout, Kairou 403, FSHD/FilmeFlix
+0 com título em inglês sem TMDB_API_KEY).
+
+**Pendente do Davi:** `git pull` + `git push beamup main` e testar no
+AOTV (FSHD-séries BB 1x2 primeiro, depois Pomfy BB 1x1).
+
 ## v0.8.0 — Pomfy (filmes + séries 1080p PT via Byse + proxy HLS) (2026-12-06)
 
 **Provider novo** (`providers/pomfy.js` + `lib/byse.js`, filmes e séries):

@@ -1,5 +1,55 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.9.0 — TopFlix (topflix.actor, filmes + séries Dublado/Legendado) (2026-12-07)
+
+**Provider novo** (`providers/topflix.js` + `lib/h264.js`, 12º provider):
+busca `POST /index.php?do=search` (`do=search`, `story=<título>`) ->
+cartão do título (`/filmes/` ou `/series/`, com ano) -> página do
+título (`itemId`) -> CDN lido de `/templates/common/localcdn.js`
+(`topflixfilm.live`, extraído em runtime) ->
+`GET {cdn}/json?id={itemId}&version={0=Dublado,1=Leg}[&season&series]`
+-> `video_url` (.m3u8) + `video_subs` (.vtt) + árvore de
+temporadas/episódios. **NÃO é o topflix2.cyou encerrado** (fontes
+Superflix/WarezCDN, 419) — outro site, mesmo nome; a reversão do
+NÃO PODE ("SuperFlixAPI/TopFlix") foi explícita do Davi em
+2026-12-07, SÓ para o `topflix.actor`. Sem login, sem WebView, sem
+credencial. **Fresco por request** (fora do cache de 10 min, como
+WatchPlay/FSHD/FilmeFlix/Pomfy): os segmentos são assinados
+(`md5` + `expires`) e expiram em ~3 h. **Stream DIRETA, sem proxy:**
+o master volta 200 até sem Referer e com UA padrão, e o segmento 0
+volta 200 `video/mp2t` com UA padrão e sem Referer — a assinatura vai
+na própria URL, então o player não precisa de headers especiais. A
+qualidade é lida do SPS H.264 do 1º segmento (`lib/h264.js`, Range de
+64 KB — o master é playlist única, sem variantes; `ffprobe` não
+existe no BeamUp) e cai para `Auto` se o parse falhar. Retry nos 502
+intermitentes do JSON (BB legendado deu 502 em 3 de 4 tentativas na
+investigação). Se as duas versões devolverem o MESMO `video_url` (só
+Dublado no título, caso do CdD), sai 1 stream só. Episódio fora da
+árvore (ex.: BB 1x8, a T1 só tem 7) devolve [].
+
+**Testes locais (VM, 2026-12-07, cadeia re-provada do zero):**
+- CdD (direto, título PT-BR): 1 stream Dublado **720p** (h264
+  1324×720 no ffprobe), master 200 `#EXTM3U` 143 KB, **777 segmentos**,
+  seg0 200 `video/mp2t` 290 KB com sync `0x47`, em 9,7 s.
+- BB 1x1 (direto): 2 streams — Dublado **360p** (640×360, 349 segs)
+  + Legendado **720p** (1280×720, 349 segs) com legenda PT `.vtt`
+  (200, WEBVTT real), em ~10,7 s.
+- BB 1x2 (direto): 2 streams — Dublado 360p + Legendado 720p +
+  legenda PT (290 segs).
+- Título inexistente: [] sem erro. BB 1x8: [] (fora da árvore).
+- **E2E no servidor local (porta 7101):** manifest 0.9.0; BB 1x1 =
+  20 streams, com os 2 TopFlix no cartão certo (360p Dublado, 720p
+  Legendado + legenda PT, `proxyHeaders` com UA + Referer); CdD via
+  addon = 8 streams, TopFlix 0 — **artefato da VM, não regressão:**
+  sem `TMDB_API_KEY` o título chega em inglês pelo Cinemeta
+  ("City of God") e a busca PT-BR não acha (mesma limitação do
+  FilmeFlix/PrimeFlix; com a chave no servidor, funciona).
+
+**Pendente do Davi:** `git pull` + `git push beamup main` e testar no
+celular (CdD e BB 1x1 no Nuvio — com a `TMDB_API_KEY` já no servidor,
+o CdD tem que aparecer; conferir se a legenda PT do BB legendado
+carrega no player).
+
 ## v0.8.1 — sufixos .m3u8/.mp4 nas URLs do proxy (fix AOTV) (2026-12-06)
 
 **Motivo:** no celular, Pomfy (BB 1x1, Nuvio) e FSHD-séries tocavam no
@@ -30,8 +80,16 @@ sem sufixo 200, Range 0-99 → 206 com `ftypmp42` real. CdD local = 8
 (artefatos conhecidos da VM: MovieBox timeout, Kairou 403, FSHD/FilmeFlix
 0 com título em inglês sem TMDB_API_KEY).
 
-**Pendente do Davi:** `git pull` + `git push beamup main` e testar no
-AOTV (FSHD-séries BB 1x2 primeiro, depois Pomfy BB 1x1).
+**Pendente do Davi:** ~~`git pull` + `git push beamup main` e testar no
+AOTV (FSHD-séries BB 1x2 primeiro, depois Pomfy BB 1x1).~~ **CONFIRMADO
+FUNCIONANDO NO AOTV (2026-12-06 21:32):** a extensão era a causa — a
+falha das 21:24 (FSHD + Pomfy, mesmo erro) era o cache de streams do
+AOTV com as URLs velhas sem `.m3u8`; com lista fresca, toca. Detalhe
+(21:33): BB 1x3 (nunca aberto) TOCA no AOTV; BB 1x1 CONTINUA falhando —
+o cache do AOTV segura a lista velha do 1x1 (mesmo comportamento do
+Nuvio: sobrevive a reinstalação/limpeza). Filme Homem-Aranha: Um Novo
+Dia testado por ele (resultado a confirmar — se tocou, a rota `.mp4`
+também está provada no AOTV).
 
 ## v0.8.0 — Pomfy (filmes + séries 1080p PT via Byse + proxy HLS) (2026-12-06)
 

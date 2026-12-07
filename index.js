@@ -2,12 +2,16 @@
 //
 // Manifest: resources ["stream"], types ["movie","series"], idPrefixes ["tt"],
 // sem catálogo. O Stremio/Nuvio pede /stream/<movie|series>/<tt-id>[:S:E].json
-// e o addon resolve o título no Cinemeta (sem chave), roda os 11 providers em
+// e o addon resolve o título no Cinemeta (sem chave), roda os 12 providers em
 // paralelo e devolve as streams no formato do protocolo Stremio.
 //
 // Providers (ordem de prioridade na resposta): MovieBox, PrimeFlix, BRFlix,
 // Kairou, CineAgora, EmbedMovies, RedeFlix, WatchPlay (por último, fallback),
 // FSHD (séries + filmes, v0.5.0 — fresco, como o WatchPlay).
+// v0.9.0: TopFlix (topflix.actor — NÃO o topflix2.cyou encerrado —
+// filmes + séries Dublado/Legendado via API JSON direta, fresco como o
+// FSHD; reversão do NÃO PODE aprovada pelo Davi em 2026-12-07, só
+// para o topflix.actor).
 // v0.6.0: o FSHD passou a servir pelo proxy do addon (lib/proxy.js) —
 // HLS (master/variante/segmentos) e MP4 (legacy passthrough ou direta com
 // decrypt do 1º bloco) pelo BeamUp, com o Referer resolvido no servidor.
@@ -66,6 +70,7 @@ const watchplay = require('./providers/watchplay');
 const fshd = require('./providers/fshd');
 const filmeflix = require('./providers/filmeflix');
 const pomfy = require('./providers/pomfy');
+const topflix = require('./providers/topflix');
 const { proxyRouter } = require('./lib/proxy');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
@@ -74,7 +79,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.8.1',
+  version: '0.9.0',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -112,11 +117,11 @@ function buildAddon() {
     const started = Date.now();
 
     // Cache compartilhado (10 min) guarda SÓ os providers de URL estável.
-    // WatchPlay, FSHD, FilmeFlix e Pomfy ficam fora: as URLs deles são
+    // WatchPlay, FSHD, FilmeFlix, Pomfy e TopFlix ficam fora: as URLs deles são
     // tokens de vida curta (assinatura de 10 min no WatchPlay, video_url
     // cifrado no FSHD, URLs Abyss no FilmeFlix, master com 15 min de vida
-    // no Pomfy), então uma URL guardada no cache pode expirar antes do
-    // uso (403 no play).
+    // no Pomfy, segmentos assinados com ~3 h no TopFlix), então uma URL
+    // guardada no cache pode expirar antes do uso (403 no play).
     // Por isso o cache guarda também tmdbId/display — no acerto de cache
     // os dois rodam frescos sem precisar resolver o meta de novo.
     const cached = cache.get(cacheKey);
@@ -179,20 +184,22 @@ function buildAddon() {
       cache.set(cacheKey, { at: Date.now(), streams: baseStreams, tmdbId, display });
     }
 
-    // WatchPlay, FSHD, FilmeFlix e Pomfy: sempre frescos, fora do cache
+    // WatchPlay, FSHD, FilmeFlix, Pomfy e TopFlix: sempre frescos, fora do cache
     // (URLs com token de vida curta — WatchPlay: assinatura de 10 min;
     // FSHD: video_url cifrado que expira; FilmeFlix: URLs Abyss; Pomfy:
-    // master com 15 min de vida). Rodam a cada request, em paralelo, e
-    // entram por último.
+    // master com 15 min de vida; TopFlix: segmentos assinados com ~3 h).
+    // Rodam a cada request, em paralelo, e entram por último.
     // O FSHD resolve por IMDb id, que chega no 5º argumento (info.imdbId).
     // O FilmeFlix busca por título+ano — chegam no 5º argumento via
     // `display` (title/year do meta), que existe nos dois ramos (cache
     // quente ou frio). O Pomfy resolve por TMDB id (1º argumento).
+    // O TopFlix busca por título+ano, como o FilmeFlix.
     const freshJobs = [
       { name: 'WatchPlay', run: () => watchplay.getStreams(tmdbId, mediaType, season, episode) },
       { name: 'FSHD', run: () => fshd.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
       { name: 'FilmeFlix', run: () => filmeflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'Pomfy', run: () => pomfy.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'TopFlix', run: () => topflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
     ];
     const freshResults = await Promise.all(freshJobs.map(async (job) => {
       const t0 = Date.now();

@@ -191,69 +191,6 @@ Termux do Davi) + teste no celular (CdD no Nuvio: o cartão
 aparecer e tocar; se não aparecer, ver se a busca do vip casa ou
 se só o slug resolve — o log do BeamUp mostra o caminho).
 
-## Probe temporária — RedeCanais .in (2026-12-08, sem bump de versão)
-
-**Aprovado pelo Davi em 2026-12-08.** Rota temporária de diagnóstico,
-p/ testar se o IP do BeamUp passa no `www18.redecanais.in`, onde da
-VM dá Cloudflare managed challenge 403 em tudo — homepage, busca,
-ficha e player (ver `REDECANAIS-VARIANTES-NETMOVIES-ANALISE.md` §1).
-Outro site com o mesmo nome do RedeCanais principal, NÃO é espelho
-dele (o principal, `www.redecanais.is`, nem existe mais — 301 p/
-outro domínio). Kit provável WordPress/DooPlay (via Wayback, snapshot
-do `www9` de 2025-09); o kit atual do `www18` e o host do embed são
-desconhecidos — é o embed que decide o port. A versão do manifest
-continua **0.9.4**.
-
-- `GET /_probe-redecanaisin` — a cadeia do `.in` em sequência:
-  `homepage` (`GET https://www18.redecanais.in/`, status, bytes,
-  `challenge`, `hasDooplay`), `search` (`GET /?s=cidade+de+deus`
-  com os cookies da homepage: status, bytes, `challenge`, `found` +
-  host/path da ficha do CdD), `title` (GET da ficha com `Referer` da
-  busca + cookies: status, bytes, `dataPost`, nº de opções do player
-  DooPlay, `nonceFound`), `player` (POST
-  `/wp-admin/admin-ajax.php`, `action=doo_player_ajax` + `post`/`nume`/
-  `type` da ficha, + nonce se houver: status, bytes, `hasEmbedUrl` +
-  host/path do embed — nunca o corpo) e `video` (GET do embed, 1 hop,
-  com `Referer` da ficha + cookies: status, bytes, `challenge`,
-  `isParked`, `hasExtM3u`/`hasMp4`, `kind` — `hls`/`mp4`/`page` — e
-  `segment` com status/bytes do segmento 0 quando o master HLS vem
-  direto; MP4 direto é medido com Range 0-1023, 206 `video/mp4` +
-  `ftyp`). Se o embed for de terceiro já barrado (myembed, superflix,
-  warezcdn), a probe registra o host e para. Devolve JSON com
-  `failedAt` (null se todos os passos rodaram; o nome do passo que
-  travou por erro de rede/timeout — um 403/challenge NÃO é `failedAt`,
-  é resultado medido) e `totalMs`. Timeout de 4 s por passo + teto
-  global de ~9,5 s (o front-proxy do BeamUp mata a resposta com ~13 s
-  sem primeiro byte); passo que estoura o timeout fica com
-  `timeout: true` e os dependentes com `skipped: true`.
-
-**NÃO é proxy aberto:** URLs fixas em `lib/probe.js`, sem parâmetro de
-URL livre; a rota devolve só status/bytes/flags (e host+caminho do
-player/vídeo, sem query), nunca o corpo da resposta nem URLs assinadas.
-
-**Como ler o resultado do BeamUp:** se a `homepage` seguir 403
-challenge → **NÃO PORTÁVEL** (mesmo muro do principal, fechar no §3
-do `LISTA-PORTAR.md`). Se passar (200 + `hasDooplay: true`), o port
-depende do host do embed no passo `player`: myembed/superflixapi/
-warezcdn → duplicata de backend do NÃO PODE; outro host aberto →
-candidato a provider novo (aí o passo `video` diz se a mídia é HLS
-direto, MP4 direto ou página de player).
-
-**Teste local (VM, porta 7105, antes do commit):** `/_probe-redecanaisin`
-→ 200 em ~1–2,8 s; homepage **403, ~5.300 bytes, `challenge: true`**
-(como esperado da VM), passos seguintes `skipped`, `failedAt: null`;
-manifest **0.9.4**, landing 200. Detalhe: o egress da VM corta o
-stream do corpo do challenge de vez em quando (`fetch failed` ou
-`terminated` na leitura — medido 2026-12-08: ~1 de 3 tentativas);
-o `measure` tem 1 retry na leitura do corpo, e 3 rodadas seguidas
-passaram limpas (403, 5.299–5.302 bytes, `challenge: true`). É
-artefato da VM, não do código — no BeamUp as probes anteriores leram
-o corpo sem corte.
-
-**Resultado do BeamUp:** pendente (deploy + `GET
-/_probe-redecanaisin` no vivo, depois do `git pull` + `git push
-beamup main`).
-
 ## v0.9.3 — fix do 504 (1 leva em paralelo + timeout 12 s + cache de meta 24 h) + FilmeFlix `.digital` (2026-12-08)
 
 **Aprovado pelo Davi em 2026-12-08.** Causa do 504 (ver

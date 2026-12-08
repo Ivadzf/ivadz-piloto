@@ -1,5 +1,88 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.9.3 — fix do 504 (1 leva em paralelo + timeout 12 s + cache de meta 24 h) + FilmeFlix `.digital` (2026-12-08)
+
+**Aprovado pelo Davi em 2026-12-08.** Causa do 504 (ver
+`504-INVESTIGACAO.md`): o handler frio era sequencial em 3 fases
+(`resolveInfo` → 6 jobs de cache → 9 `freshJobs`), ~13–20 s no vivo
+contra o corte de ~13,5 s do front-proxy do BeamUp. **O que mudou
+(`index.js` + `providers/filmeflix.js` + `package.json`):**
+(a) no ramo frio, os 6 jobs de cache + os 9 frescos rodam num ÚNICO
+`Promise.all` (15 de uma vez; `runJobs` com marca `fresh` p/ o log
+`(fresco)`); o cache de 10 min continua guardando SÓ os 6 de cache
+(separação por índice); o ramo quente não muda (base do cache, só os
+9 frescos). (b) `PROVIDER_TIMEOUT_MS` de 30 s → **12 s** (rede de
+segurança: nenhum provider sozinho estoura o corte). (d) cache de meta
+separado, TTL **24 h**, por `type:imdbId`, guardando só o `info` do
+`resolveInfo` (sem URLs de stream); no acerto pula o Cinemeta/TMDB.
+FilmeFlix: 1 linha — `BASE` de `https://filmeflix.boats` (301 p/ tudo)
+p/ `https://filmeflix.digital`. Ordenação v0.9.2 e formatador
+(`lib/streams.js`) NÃO mexidos. Sem rota de probe, sem mudar README.
+
+**Frio ANTES (v0.9.2, servidor local porta 7106):** Pulp Fiction
+(`tt0110912`) **42,1 s** (17 streams) e Matrix (`tt0133093`) **43,3 s**
+(17 streams) — fase de cache travada no timeout de 30 s do MovieBox +
+~12 s da fase fresh, igual ao relatório.
+
+**Frio DEPOIS (v0.9.3, mesmo servidor local, mesmos títulos — restart
+limpa os caches em memória, então são frios de novo):** Pulp Fiction
+**12,7 s** (9 streams) e Matrix **13,1 s** (15 streams). CdD **12,8 s**,
+Tropa **14,1 s**, Wednesday 1x1 **17,0 s**, Wednesday 1x2 **12,0 s**
+(meta em cache — ver abaixo). **Leitura honesta:** na VM, 3 dos 6
+frios ficaram acima de 13 s (Matrix 13,1 s; Tropa 14,1 s; Wednesday
+1x1 17,0 s). Por quê: (1) o teto de 12 s por provider virou o piso do
+total quando vários providers batem no teto na VM — Pulp teve 6
+providers no teto de 12 s (MovieBox, PrimeFlix, EmbedMovies,
+RedeFlix, Pomfy, Kairou) e Matrix 4 (MovieBox, EmbedMovies, RedeFlix,
+Pomfy); (2) o `resolveInfo` varia: no Wednesday 1x1 o total foi
+17,0 s com a fase de providers travada em 12,0 s — ~5 s foram
+Cinemeta lento naquela hora. A VM é mais lenta que o BeamUp (TopFilmes:
+7–8 s na VM contra 4,6 s no BeamUp, medido na probe; CdD fresco no
+vivo com o código ANTIGO sequencial já era 9,4 s) — os números locais
+são um TETO, não a medida do vivo. Com a leva única, o frio no vivo
+vira `resolveInfo + max(um provider)`, e o teto de 12 s impede que um
+provider sozinho (MovieBox é o suspeito nº 1) estoure o corte. **O
+vivo é que decide:** depois do deploy, olhar os logs do BeamUp
+(`[stream] ... em NNNms`) e ver se algum frio ainda dá 504. Efeito
+colateral medido na VM: providers que na VM levam 11–15 s somem da
+lista (cortados aos 12 s) — ex.: Pulp caiu de 17 p/ 9 streams
+(PrimeFlix, EmbedMovies, Kairou e Pomfy cortados); no BeamUp eles são
+mais rápidos e devem voltar. Wednesday 1x1 deu **0 streams** na VM
+(todos os 15 no teto/~10 s interno) — artefato da VM, não do addon:
+o mesmo título deu 27 streams no vivo antes.
+
+**FilmeFlix — prova (arquivo real, CdD TMDB 598, "Cidade de Deus",
+2002):** `getStreams` direto → **1 stream Dublado 720p em 4,8 s**
+(via proxy `.mp4`). O `.boats` devolvia 301; o `.digital` resolve a
+cadeia inteira (busca → ficha → ajax → Abyss).
+
+**Cache de meta — prova:** Wednesday 1x1 (frio) → 1x2 (frio nos
+streams, mesmo IMDb id): o log mostra `meta em cache (tmdb=119051)`
+no 1x2, ou seja, o 2º pedido pulou o `resolveInfo` (total 12,0 s
+contra 17,0 s do 1x1 — a diferença maior é o Cinemeta lento do 1x1,
+não só o cache).
+
+**Regressão (servidor local v0.9.3):** Matrix frio 15 streams —
+**Kairou 5, FSHD 1**, formatador novo (`👑 King Cine 1080p`,
+`🇧🇷 Dublado`) e Dublado 1080p no topo. CdD frio local só 6 streams
+(BRFlix + WatchPlay) porque SEM `TMDB_API_KEY` o título chega em
+inglês ("City of God") e os providers de busca PT-BR não acham — a
+mesma limitação já documentada; por isso TopFilmes e Kairou foram
+provados direto com título PT-BR: **TopFilmes CdD 1 stream Dublado
+720p em 11,4 s** (VM lenta; 4,6 s no BeamUp) e **Kairou CdD 4 streams
+em 6,2 s**. Ordenação v0.9.2 conferida em `lib/streams.js` (não
+mexido) com cartões formatados: CdD (original `pt`) →
+`Legendado 1080p > Original 1080p > Dublado 720p` (mesmo idioma
+efetivo, qualidade decide — Original 1080p acima do Dublado 720p,
+como especificado); Matrix (original `en`) → `Dublado 720p >
+Legendado 1080p > Original 1080p`. **Quente:** CdD 2ª vez **12,0 s**,
+10 streams (6 da base em cache + 4 frescos do Kairou) — o ramo quente
+funciona (base do cache + frescos), mas na VM continua travado no
+teto de 12 s pelo Pomfy; no vivo o quente era 4,5–5 s.
+
+**`node --check` OK em `index.js` e `providers/filmeflix.js`;
+manifest 0.9.3 conferido no `/manifest.json` local.**
+
 ## v0.9.1 — TopFilmes + Seudorama + DoramaOnline + fix do Kairou (2026-12-08)
 
 **O que entrou** (`index.js` + `lib/proxy.js` + `package.json`, 15 providers):

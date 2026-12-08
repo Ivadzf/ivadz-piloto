@@ -39,14 +39,19 @@
 // inalcançável). O WatchPlay entrou na v0.4.0, aprovado pelo Davi: 1 stream
 // 720p Dublado por título, do site público watchplay.shop. O FSHD entrou na
 // v0.5.0, aprovado pelo Davi: séries 720p (HLS) + filmes via Abyss (MP4
-// 720p, decrypt em lib/abyss.js). Cada um roda com timeout de 30s; quem
-// falha ou estoura o tempo devolve [] e não derruba os outros. Cache em
-// memória de 10 minutos por id — EXCETO WatchPlay, FSHD, FilmeFlix, Pomfy,
-// TopFlix, TopFilmes, Seudorama, DoramaOnline e Kairou: as URLs deles são
-// tokens de vida curta, então são re-resolvidos frescos
-// a cada request, fora do cache compartilhado (ver defineStreamHandler).
-// 30s (era 8s): 8s cortava o VenoPlay (~11s só p/ falhar) e o MovieBox
-// (60-86s na VM); 30s dá chance real aos providers sem esperar para sempre.
+// 720p, decrypt em lib/abyss.js).
+// v0.9.3: os 15 providers rodam numa ÚNICA leva em paralelo no caminho
+// frio (antes: 6 de cache, depois 9 frescos — as fases se somavam e o
+// frio estourava o corte de ~13,5 s do front-proxy do BeamUp com 504).
+// Cada um roda com timeout de 12s; quem falha ou estoura o tempo devolve
+// [] e não derruba os outros. Cache em memória de 10 minutos por id —
+// EXCETO WatchPlay, FSHD, FilmeFlix, Pomfy, TopFlix, TopFilmes, Seudorama,
+// DoramaOnline e Kairou: as URLs deles são tokens de vida curta, então
+// são re-resolvidos frescos a cada request, fora do cache compartilhado
+// (ver defineStreamHandler). 12s (era 30s): 30s cortava o VenoPlay
+// (~11s só p/ falhar) e o MovieBox (60-86s na VM); com a leva única, o
+// pior caso frio vira resolveInfo + max(um provider), então 12s é a rede
+// de segurança para nenhum provider sozinho estourar o corte de ~13,5s.
 // É também o motivo de o deploy ser BeamUp e não Vercel Hobby (~10s).
 //
 // Sem nenhuma chave embutida: TMDB_API_KEY só é lida de variável de ambiente
@@ -91,7 +96,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.2',
+  version: '0.9.3',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -101,10 +106,17 @@ const MANIFEST = {
   catalogs: [], // stream-only: sem catálogo (o linter do SDK exige o array)
 };
 
-const PROVIDER_TIMEOUT_MS = 30000;
+const PROVIDER_TIMEOUT_MS = 12000;
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutos, igual ao cache do MovieBox
 // "<type>:<id>" -> { at, streams }
 const cache = new Map();
+// v0.9.3 (fix do 504): cache de meta separado, TTL 24 h — guarda SÓ o
+// `info` do resolveInfo (tmdbId/título/ano/idioma), nunca URLs de stream.
+// O cache de streams de 10 min já guarda o display junto; o de meta só
+// ajuda títulos fora dos 10 min (economiza ~0,5–2 s de Cinemeta+TMDB).
+// "<type>:<imdbId>" -> { at, info }
+const META_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
+const metaCache = new Map();
 
 function withTimeout(promise, ms, name) {
   let timer;
@@ -144,64 +156,24 @@ function buildAddon() {
     let baseStreams;
     let tmdbId;
     let display;
-    if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
-      baseStreams = cached.streams;
-      tmdbId = cached.tmdbId;
-      display = cached.display;
-      console.log('[stream] ' + cacheKey + ': cache (' + baseStreams.length + ' streams)');
-    } else {
-      let info;
+    let freshStreams;
+    // Roda uma lista de jobs em paralelo, cada um com o teto de
+    // PROVIDER_TIMEOUT_MS; `job.fresh` marca os frescos (log "(fresco)").
+    // Devolve um array de streams por job, na mesma ordem da lista.
+    const runJobs = (jobs) => Promise.all(jobs.map(async (job) => {
+      const t0 = Date.now();
       try {
-        info = await resolveInfo(imdbId, type);
+        const list = await withTimeout(Promise.resolve().then(job.run), PROVIDER_TIMEOUT_MS, job.name);
+        const arr = Array.isArray(list) ? list : [];
+        console.log('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ': ' + arr.length +
+          ' streams em ' + (Date.now() - t0) + 'ms');
+        return arr.map((s) => toStremioStream(s, job.name, imdbId, display)).filter(Boolean);
       } catch (err) {
-        console.error('[stream] ' + cacheKey + ': meta falhou: ' + (err && err.message ? err.message : err));
-        return { streams: [] };
+        console.error('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ' falhou em ' + (Date.now() - t0) +
+          'ms: ' + (err && err.message ? err.message : err));
+        return [];
       }
-      tmdbId = info.tmdbId;
-      console.log('[stream] ' + cacheKey + ': tmdb=' + tmdbId + ' titulo="' + info.title +
-        '" ano=' + info.year + ' fonte=' + info.source);
-
-      // O que o formatador de streams precisa para montar o título em 3 linhas
-      // (ver lib/streams.js): título, ano, tipo e, p/ séries, temporada/episódio.
-      // originalLanguage alimenta a bandeira do idioma original no cartão
-      // (Legendado/Original — v0.9.1); vem do TMDB quando a chave existe.
-      display = {
-        title: info.title,
-        year: info.year,
-        type: type,
-        season: season,
-        episode: episode,
-        originalLanguage: info.originalLanguage || null,
-      };
-
-      const jobs = [
-        { name: 'MovieBox', run: () => moviebox.getStreams(tmdbId, mediaType, season, episode, info) },
-        { name: 'PrimeFlix', run: () => primeflix.getStreams(tmdbId, mediaType, season, episode, info) },
-        { name: 'BRFlix', run: () => brflix.getStreams(tmdbId, mediaType, season, episode, info) },
-        { name: 'CineAgora', run: () => cineagora.getStreams(tmdbId, mediaType, season, episode, info) },
-        { name: 'EmbedMovies', run: () => embedmovies.getStreams(tmdbId, mediaType, season, episode, info) },
-        { name: 'RedeFlix', run: () => redeflix.getStreams(tmdbId, mediaType, season, episode, info) },
-      ];
-
-      const results = await Promise.all(jobs.map(async (job) => {
-        const t0 = Date.now();
-        try {
-          const list = await withTimeout(Promise.resolve().then(job.run), PROVIDER_TIMEOUT_MS, job.name);
-          const arr = Array.isArray(list) ? list : [];
-          console.log('[stream] ' + cacheKey + ' ' + job.name + ': ' + arr.length +
-            ' streams em ' + (Date.now() - t0) + 'ms');
-          return arr.map((s) => toStremioStream(s, job.name, imdbId, display)).filter(Boolean);
-        } catch (err) {
-          console.error('[stream] ' + cacheKey + ' ' + job.name + ' falhou em ' + (Date.now() - t0) +
-            'ms: ' + (err && err.message ? err.message : err));
-          return [];
-        }
-      }));
-
-      baseStreams = results.flat();
-      cache.set(cacheKey, { at: Date.now(), streams: baseStreams, tmdbId, display });
-    }
-
+    }));
     // WatchPlay, FSHD, FilmeFlix, Pomfy, TopFlix, TopFilmes, Seudorama,
     // DoramaOnline e Kairou: sempre frescos, fora do cache
     // (URLs com token de vida curta — WatchPlay: assinatura de 10 min;
@@ -222,32 +194,83 @@ function buildAddon() {
     // 5º argumento p/ o título (`{ title: display.title }` — o `info`
     // do resolveInfo só existe no ramo de cache frio; o `display`
     // existe nos dois ramos, e o provider só lê `.title` dele).
-    const freshJobs = [
-      { name: 'WatchPlay', run: () => watchplay.getStreams(tmdbId, mediaType, season, episode) },
-      { name: 'FSHD', run: () => fshd.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
-      { name: 'FilmeFlix', run: () => filmeflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
-      { name: 'Pomfy', run: () => pomfy.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
-      { name: 'TopFlix', run: () => topflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
-      { name: 'TopFilmes', run: () => topfilmes.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
-      { name: 'Seudorama', run: () => seudorama.getStreams(tmdbId, mediaType, season, episode) },
-      { name: 'DoramaOnline', run: () => doramasonline.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
-      { name: 'Kairou', run: () => kairou.getStreams(tmdbId, mediaType, season, episode, { title: display.title }) },
+    const makeFreshJobs = () => [
+      { name: 'WatchPlay', fresh: true, run: () => watchplay.getStreams(tmdbId, mediaType, season, episode) },
+      { name: 'FSHD', fresh: true, run: () => fshd.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
+      { name: 'FilmeFlix', fresh: true, run: () => filmeflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'Pomfy', fresh: true, run: () => pomfy.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'TopFlix', fresh: true, run: () => topflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'TopFilmes', fresh: true, run: () => topfilmes.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'Seudorama', fresh: true, run: () => seudorama.getStreams(tmdbId, mediaType, season, episode) },
+      { name: 'DoramaOnline', fresh: true, run: () => doramasonline.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'Kairou', fresh: true, run: () => kairou.getStreams(tmdbId, mediaType, season, episode, { title: display.title }) },
     ];
-    const freshResults = await Promise.all(freshJobs.map(async (job) => {
-      const t0 = Date.now();
-      try {
-        const list = await withTimeout(Promise.resolve().then(job.run), PROVIDER_TIMEOUT_MS, job.name);
-        const arr = Array.isArray(list) ? list : [];
-        console.log('[stream] ' + cacheKey + ' ' + job.name + ' (fresco): ' + arr.length +
-          ' streams em ' + (Date.now() - t0) + 'ms');
-        return arr.map((s) => toStremioStream(s, job.name, imdbId, display)).filter(Boolean);
-      } catch (err) {
-        console.error('[stream] ' + cacheKey + ' ' + job.name + ' falhou: ' +
-          (err && err.message ? err.message : err));
-        return [];
+    if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+      baseStreams = cached.streams;
+      tmdbId = cached.tmdbId;
+      display = cached.display;
+      console.log('[stream] ' + cacheKey + ': cache (' + baseStreams.length + ' streams)');
+    } else {
+      // v0.9.3 (d): cache de meta (24 h) antes do resolveInfo — guarda
+      // só o `info`, nunca URLs de stream. No acerto, pula o Cinemeta
+      // (+TMDB, quando há chave) e economiza ~0,5–2 s no frio.
+      const metaKey = type + ':' + imdbId;
+      const metaHit = metaCache.get(metaKey);
+      let info;
+      if (metaHit && Date.now() - metaHit.at < META_CACHE_TTL_MS) {
+        info = metaHit.info;
+        console.log('[stream] ' + cacheKey + ': meta em cache (tmdb=' + info.tmdbId + ')');
+      } else {
+        try {
+          info = await resolveInfo(imdbId, type);
+        } catch (err) {
+          console.error('[stream] ' + cacheKey + ': meta falhou: ' + (err && err.message ? err.message : err));
+          return { streams: [] };
+        }
+        metaCache.set(metaKey, { at: Date.now(), info });
       }
-    }));
-    const freshStreams = freshResults.flat();
+      tmdbId = info.tmdbId;
+      console.log('[stream] ' + cacheKey + ': tmdb=' + tmdbId + ' titulo="' + info.title +
+        '" ano=' + info.year + ' fonte=' + info.source);
+
+      // O que o formatador de streams precisa para montar o título em 3 linhas
+      // (ver lib/streams.js): título, ano, tipo e, p/ séries, temporada/episódio.
+      // originalLanguage alimenta a bandeira do idioma original no cartão
+      // (Legendado/Original — v0.9.1); vem do TMDB quando a chave existe.
+      display = {
+        title: info.title,
+        year: info.year,
+        type: type,
+        season: season,
+        episode: episode,
+        originalLanguage: info.originalLanguage || null,
+      };
+
+      const cacheJobs = [
+        { name: 'MovieBox', run: () => moviebox.getStreams(tmdbId, mediaType, season, episode, info) },
+        { name: 'PrimeFlix', run: () => primeflix.getStreams(tmdbId, mediaType, season, episode, info) },
+        { name: 'BRFlix', run: () => brflix.getStreams(tmdbId, mediaType, season, episode, info) },
+        { name: 'CineAgora', run: () => cineagora.getStreams(tmdbId, mediaType, season, episode, info) },
+        { name: 'EmbedMovies', run: () => embedmovies.getStreams(tmdbId, mediaType, season, episode, info) },
+        { name: 'RedeFlix', run: () => redeflix.getStreams(tmdbId, mediaType, season, episode, info) },
+      ];
+
+      // v0.9.3 (a): UMA leva só — os 6 de cache + os 9 frescos no mesmo
+      // Promise.all, em vez de `await` na fase de cache e depois `await`
+      // na fase fresh (as fases se somavam e o frio dava 504). O cache
+      // continua guardando SÓ os 6 de cache (índices 0..5); os frescos
+      // (índices 6..14) nunca entram no cache.
+      const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
+      baseStreams = allResults.slice(0, cacheJobs.length).flat();
+      freshStreams = allResults.slice(cacheJobs.length).flat();
+      cache.set(cacheKey, { at: Date.now(), streams: baseStreams, tmdbId, display });
+    }
+
+    // Ramo quente: a base veio do cache de 10 min; só os 9 frescos rodam.
+    // (No ramo frio eles já rodaram na leva única, junto com os 6 de cache.)
+    if (freshStreams === undefined) {
+      freshStreams = (await runJobs(makeFreshJobs())).flat();
+    }
 
     // v0.4.1 (ideia do Davi): Dublado primeiro, depois Legendado, depois
     // Original, por último outros idiomas — sem tocar no cache nem no

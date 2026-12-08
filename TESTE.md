@@ -1232,20 +1232,28 @@ temporária de diagnóstico, p/ testar se o IP do BeamUp passa no
 blocked.", em todas as rotas, com qualquer UA; só o `/robots.txt`
 passa). O vip é WordPress/DooPlay PT-BR, gratuito, mesmo título do
 `hypeflix.club` (instalações separadas, sem o ad-gate do club); o
-player da rede é o `myembed.biz`, já no NÃO PODE por gate de IP
-(precedente Mega Filmes: página estacionada, 200, 94.951 bytes,
-"Investidor.blog"). A versão do manifest continua **0.9.3**.
+player da rede **não é o `myembed.biz`** (já no NÃO PODE por gate de
+IP — precedente Mega Filmes: página estacionada, 200, 94.951 bytes,
+"Investidor.blog") — a cadeia real, provada no celular do Davi
+(2026-12-08, Termux), é o **`vaiquecol.com`** (player FirePlayer,
+"Pobre Play"), ver a rodada 3 abaixo. A versão do manifest continua
+**0.9.3**.
 
 - `GET /_probe-hypeflixvip` — a cadeia do vip em sequência:
   `homepage` (`GET https://www.hypeflixvip.com/`), `title` (página do
-  Cidade de Deus, `/filmes/cidade-de-deus/`, extrai o `data-post`),
-  `api` (`GET /wp-json/dooplayer/v2/<id>/movie/1`, extrai o
-  `embed_url` — devolve só `embedHost`/`embedPath`, sem query),
-  `embed` (1 salto no embed: status, `challenge`, `isParked`,
-  `hasM3u8`) e `video` (só se o embed trouxer URL direta `.m3u8`/
-  `.mp4`: +1 fetch p/ provar o vídeo final — master 200 + `#EXTM3U`
-  ou MP4 206 com 1 byte-range). Devolve JSON com `failedAt` (null se
-  todos os passos rodaram; o nome do passo que travou por erro de
+  Cidade de Deus, `/filmes/cidade-de-deus/`, extrai o `data-post` só
+  p/ registro + o `src` do iframe `vaiquecol.com/embed2/<imdb>`),
+  `iframe` (registra `embedHost`/`embedPath` do iframe, só host/path),
+  `embed` (GET do iframe com `Referer` da página do título + cookies:
+  status, `challenge`, `isParked`, `fireplayerIdFound`), `getVideo`
+  (POST `/player/index.php?data=<ID>&do=getVideo`, corpo
+  form-urlencoded `hash=<ID>` + `r=<URL do título>`, headers de
+  navegador + `X-Requested-With`: registra `hasSecuredLink`, `hls`,
+  `videoHost` e o `expires` — só o número, nunca a URL assinada nem
+  o token md5) e `master` (GET do `securedLink` com `Referer` do
+  embed: status, `hasExtM3u`, `hasPorAudio` — contém
+  `LANGUAGE="por"`). Devolve JSON com `failedAt` (null se todos os
+  passos rodaram; o nome do passo que travou por erro de
   rede/timeout — um 403/challenge NÃO é `failedAt`, é resultado
   medido) e `totalMs`. Timeout de 4 s por passo + teto global de
   ~9,5 s (o front-proxy do BeamUp mata a resposta com ~13 s sem
@@ -1274,29 +1282,69 @@ quando o POST roda, também `getStatus`/`getBytes` (o GET) e
 timeout de 4 s por passo, teto global ~9,5 s, `failedAt` null se
 todos os passos rodaram, URLs fixas, só status/bytes/flags.
 
+**Rodada 3 — a cadeia vaiquecol (2026-12-08, aprovada pelo Davi):**
+a rodada 2 mediu que a API é caminho morto (ver o resultado
+abaixo), e o `admin-ajax.php` (`doo_player_ajax`) devolve
+`{"embed_url":"","type":false}` — o ajax não resolve player p/ esse
+post. O passo `api` e os helpers `extractDirectVideoUrl`/
+`measureVideo` foram REMOVIDOS; a cadeia nova tem 6 passos
+(`homepage`, `title`, `iframe`, `embed`, `getVideo`, `master`) e
+segue o que foi provado no celular do Davi hoje (2026-12-08,
+Termux), passo a passo:
+1. Homepage `https://www.hypeflixvip.com/` → 200 (95.343 bytes, sem
+   challenge, do BeamUp também).
+2. Título `https://www.hypeflixvip.com/filmes/cidade-de-deus/` →
+   200 (64.182 bytes, `data-post` 78935).
+3. O HTML do título tem um **iframe estático** para
+   `vaiquecol.com/embed2/tt0317248` (IMDb do CdD).
+4. Embed `GET https://vaiquecol.com/embed2/tt0317248` → 200 (16.659
+   bytes, título "Pobre Play", player FirePlayer). O HTML tem um JS
+   empacotado com a chamada `FirePlayer("<ID>", {...})` — p/ o CdD o
+   ID é um hex de 32 caracteres.
+5. `POST https://vaiquecol.com/player/index.php?data=<ID>&do=getVideo`,
+   corpo form-urlencoded `hash=<ID>` + `r=<URL da página do título>`,
+   headers UA de navegador + `Referer` (a URL do embed) +
+   `X-Requested-With: XMLHttpRequest` → 200, JSON 618 bytes com
+   `hls:true` e `securedLink` (master `.m3u8` assinado, com
+   `md5=...&expires=...`).
+6. `GET` do `securedLink` → 200, 1.257 bytes, `#EXTM3U`, faixa de
+   áudio `LANGUAGE="por" NAME="Portuguese"`.
+   NÃO é torrent (HLS; os trackers WebTorrent da config são
+   fallback). O vaiquecol é 403 da VM (datacenter) — o probe no
+   BeamUp é que decide se o addon passa ou se fica só p/ o plugin
+   repo. O `data-post` do título continua extraído e registrado, mas
+   NÃO alimenta mais nenhum passo. URLs assinadas e tokens nunca vão
+   p/ a resposta da probe (só host, `hls`, `expires` e flags).
+
 **NÃO é proxy aberto:** URLs fixas em `lib/probe.js`, sem parâmetro de
 URL livre; a rota devolve só status/bytes/flags (e host+caminho do
 player/vídeo, sem query), nunca o corpo da resposta nem URLs
 assinadas.
 
 **Teste local (VM, porta 7105, antes do commit — re-rodado após a
-rodada 2):** `/_probe-hypeflixvip` → 200 em 1,2 s (`totalMs: 1178`);
-homepage 403, 25 bytes, `challenge: false` (como esperado da VM — o
-bloqueio de datacenter); `title`/`api`/`embed`/`video` skipped
-(homepage HTTP 403 / sem página do título / sem embed_url / sem
-embed); `failedAt: null`. Manifest 0.9.3. O passo novo da API não é
-alcançável da VM (a cadeia para na homepage, como na rodada 1) — o
-teste real é no BeamUp depois do deploy.
+rodada 3, já com o arquivo mesclado com a probe do Vizer):**
+`/_probe-hypeflixvip` → 200 em 0,9 s (`totalMs: 880`); homepage 403,
+25 bytes, `challenge: false` (como esperado da VM — o bloqueio de
+datacenter); `title`/`iframe`/`embed`/`getVideo`/`master` skipped
+(homepage HTTP 403 / sem página do título / sem iframe / sem embed /
+sem getVideo); `failedAt: null`. Manifest 0.9.3. A cadeia nova não é
+alcançável da VM (a cadeia para na homepage, como nas rodadas 1 e 2)
+— o teste real é no BeamUp depois do deploy. A `/_probe-vizer`
+(também no mesmo `lib/probe.js`, outro agente, em paralelo)
+respondeu 200 no mesmo servidor. `node --check` OK em
+`lib/probe.js` e `index.js`.
 
 **Como ler o resultado do BeamUp:** `GET
 https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/_probe-hypeflixvip`
 — se a homepage der **200 sem challenge**, o bloqueio caiu p/ o
-BeamUp e a cadeia passa a ser mensurável (`title` → `data-post`,
-`api` → `embed_url`, `embed` → myembed, `video` → prova final); se
-der **403 igual à VM**, o bloqueio continua e o HypeFlix VIP segue
-**NÃO PORTÁVEL** do BeamUp; e se o BeamUp passar no site mas o
-myembed devolver a página estacionada (`isParked: true`), o port
-morre aí.
+BeamUp e a cadeia passa a ser mensurável (`title` → iframe do
+vaiquecol, `embed` → FirePlayer ID, `getVideo` → `securedLink`,
+`master` → `#EXTM3U` + áudio `por`); se der **403 igual à VM**, o
+bloqueio continua e o HypeFlix VIP segue **NÃO PORTÁVEL** do BeamUp;
+e se o BeamUp passar no site mas o vaiquecol der 403 ou o embed
+devolver página estacionada (`isParked: true`), o port morre aí — e
+o HypeFlix VIP fica só p/ o plugin repo (o celular toca, o servidor
+não).
 
 **Resultado do BeamUp — 1ª rodada (2026-12-08):** homepage **200
 (95.343 bytes)** + título **200 (data-post 78935)** — o bloqueio
@@ -1306,7 +1354,110 @@ JSON inválido, sem `embed_url`)**; `embed` e `video` ficaram
 BeamUp, mas a cadeia para na API — motivo da rodada 2 acima
 (GET com headers + cookies, depois POST de corpo vazio).
 
-**Resultado do BeamUp — 2ª rodada (2026-12-08):** _pendente —
+**Resultado do BeamUp — 2ª rodada (2026-12-08):** homepage 200 +
+título 200 (como na 1ª); API DooPlayer **GET 200 com corpo vazio
+(0 bytes, sem `embed_url`)** de novo e **POST 404 (153 bytes)** —
+a API é caminho morto. O `admin-ajax.php` (`doo_player_ajax`,
+testado no celular) devolve `{"embed_url":"","type":false}`. Motivo
+da rodada 3 acima (cadeia vaiquecol, sem a API).
+
+**Resultado do BeamUp — 3ª rodada (2026-12-08):** _pendente —
+aguardando deploy do Davi._
+
+**Remoção da probe (2026-12-08):** _pendente — remover depois que o
+veredito fechar (`lib/probe.js` apagado do remoto + mount retirado
+do `index.js`, mesmo padrão das remoções Doramogo/Mega Filmes, Rivo,
+TopFilmes e RedeCanais)._
+
+## Probe temporária — Vizer (2026-12-08, sem bump de versão)
+
+**Aprovado pelo Davi em 2026-12-08 ("Pode criar a probe").** Rota
+temporária de diagnóstico, p/ testar se o IP do BeamUp passa no WAF
+do `vizer.courses`, onde da VM dá Cloudflare 403 duro em tudo
+("you have been blocked", 4.557 bytes na homepage, sem challenge —
+ver `POBREFLIX-VIZER-CINEVEO-LEVA.md` §2). **NÃO é o
+`vizer.love`/FSHD** (outro host, outro player; FSHD já está no King
+Cine) **nem o `vizer.makeup`** da leva Telegram (kit white-label com
+backends warezcdn + superflixapi, ambos fechados). A versão do
+manifest continua **0.9.3**.
+
+**Por que probe e não NÃO PORTÁVEL:** o 403 da VM é bloqueio de WAF
+por IP/ASN (datacenter), não fechamento "por desenho" (login,
+Turnstile, token por usuário) — e a cadeia foi **provada no celular
+do Davi em 2026-12-08, via Termux**, passo a passo (o plugin do
+GuiRepo presume-se que funcione em IP residencial/móvel):
+
+1. Homepage `GET https://vizer.courses/` → **200** (do celular; da
+   VM dá 403).
+2. Player `GET https://vizer.courses/player/index.php?id=598&audio=dub`
+   (CdD, TMDB 598) → **403 sem Referer; 200 (41.490 bytes) COM
+   `Referer: https://vizer.courses/` + cookies da homepage**. O HTML
+   do player traz `sourcesToken: "<32 hex>"` — o token **MUDA a cada
+   carregamento do player** (uso único/tempo curto); a probe extrai
+   um token fresco na mesma rodada, nunca usa um fixo.
+3. `GET https://vizer.courses/player/sources.php?token=<token fresco>`
+   (cookies do player + `Referer` = URL do player) → **403 com o
+   token velho; 200 (283 bytes) com token fresco + cookies** — JSON
+   `{"sources":[{"file":"/player/vod-redirect.php?token=<JWT>","label":"VOD DUB","type":"video/mp4"}]}`.
+   O JWT decodifica `{"kind":"movie","id":598,"season":0,"episode":0,"legendado":false,"exp":1796781200}`
+   (expira 2026-12-08 22:53 -03).
+4. `GET https://vizer.courses/player/vod-redirect.php?token=<JWT>`
+   (Referer = URL do player + cookies) → **302 para MP4 assinado no
+   R2**: `https://<hash>.r2.cloudflarestorage.com/cinevods/filmes/598.mp4?X-Amz-...`
+   (expira em 5 h, `Cidade de Deus.mp4`).
+5. `GET` do R2 com `Range: bytes=0-1023` → **206 video/mp4, bytes
+   0-1023/1132620283 (~1,05 GB)**. Tem que ser GET com Range, NÃO
+   HEAD — a URL pré-assinada cobre o método GET e o HEAD dá 403.
+
+- `GET /_probe-vizer` — a cadeia em sequência: `homepage` (`GET
+  https://vizer.courses/`, status/bytes/`challenge`), `player`
+  (CdD dublado, Referer da homepage + cookies dela; extrai o
+  `sourcesToken` fresco — registra só `hasToken`, nunca o token),
+  `sources` (`sources.php` com o token fresco + cookies do player +
+  Referer do player; registra `hasFile`, `label` e `type` — nunca o
+  JWT), `redirect` (`vod-redirect.php`, **sem seguir o redirect**;
+  registra `status` — esperado 302 — `redirectHost` e
+  `redirectPath`, nunca a query assinada) e `video` (GET da URL do
+  redirect com `Range: bytes=0-1023`; registra `status` — esperado
+  206 — `contentType`, `totalBytes` do `Content-Range` e `bytes`
+  baixados). Devolve JSON com `failedAt` (null se todos os passos
+  rodaram; um 403/JSON inválido NÃO é `failedAt`, é resultado
+  medido) e `totalMs`. Timeout de 4 s por passo + teto global de
+  ~9,5 s (o front-proxy do BeamUp mata a resposta com ~13 s sem
+  primeiro byte); passo que estoura o timeout fica com `timeout:
+  true` e os dependentes com `skipped: true`. Jar manual de cookies
+  (nome → valor, o último `Set-Cookie` vence), mesmo padrão da probe
+  do HypeFlix VIP.
+
+**NÃO é proxy aberto:** URLs fixas em `lib/probe.js`, sem parâmetro
+de URL livre; a rota devolve só status/bytes/flags (e host+caminho
+do redirect, sem query), nunca corpo, token, JWT ou URL assinada.
+
+**Teste local (VM, porta 7105, antes do commit):** `/_probe-vizer`
+→ 200 em 0,9 s (`totalMs: 892`); homepage **403, 4.558 bytes**,
+`challenge: true` (a página de bloqueio traz "Attention Required",
+como medido na leva — `POBREFLIX-VIZER-CINEVEO-LEVA.md` §2);
+`player`/`sources`/`redirect`/`video` skipped (homepage HTTP 403 /
+sem página do player / sem file do redirect / sem redirect);
+`failedAt: null`. Manifest 0.9.3. A cadeia não é alcançável da VM
+(a cadeia para na homepage) — o teste real é no BeamUp depois do
+deploy. `node --check` OK em `lib/probe.js` e `index.js`.
+Regressão na mesma rodada: `/_probe-hypeflixvip` (rodada 3,
+vaiquecol) continua respondendo — 200 em 1,0 s, homepage 403, 25
+bytes, resto skipped, `failedAt: null`.
+
+**Como ler o resultado do BeamUp:** `GET
+https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/_probe-vizer`
+— se a homepage der **200 sem challenge**, o WAF caiu p/ o BeamUp
+e a cadeia passa a ser mensurável (player → token fresco, sources
+→ file, redirect → 302 p/ R2, video → 206); se der **403 igual à
+VM**, o bloqueio continua e o Vizer segue **NÃO PORTÁVEL do
+BeamUp** — e o port, se houver, fica só p/ o plugin repo (o celular
+toca, o servidor não). Decisão do port só depois do veredito (ver
+`POBREFLIX-VIZER-CINEVEO-LEVA.md` §2: celular passa + BeamUp passa
+→ addon e plugin; só celular → plugin; os dois 403 → NÃO PORTÁVEL).
+
+**Resultado do BeamUp — 1ª rodada (2026-12-08):** _pendente —
 aguardando deploy do Davi._
 
 **Remoção da probe (2026-12-08):** _pendente — remover depois que o

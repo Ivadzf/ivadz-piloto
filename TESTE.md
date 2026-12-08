@@ -849,9 +849,11 @@ Leva de 5 sites FECHADA 0/5; MovieBox fica. Rotas removidas do repo
 (`lib/probe.js` apagado, mount retirado de `index.js`); a versão do
 manifest continua **0.9.0**.
 
-## Probe temporário — Rivo.st (2026-12-08, sem bump de versão)
+## Probe temporário — Rivo.st (2026-12-08, sem bump de versão) — REMOVIDO
 
 **Aprovado pelo Davi em 2026-12-08 ("Pode fazer a probe do rivo").**
+**REMOVIDO em 2026-12-08** (ver fim da seção): o probe rodou do BeamUp
+e deu 403 nos 5 servidores.
 Rota temporária de diagnóstico, p/ testar se o IP do BeamUp passa no
 `/api/source` do Rivo, onde a VM dá 403 em todos os 5 servidores (ver
 `RIVO-REVISAO.md`). A versão do manifest continua **0.9.0**.
@@ -875,3 +877,11 @@ resposta nem URLs de vídeo.
 200 em 3,4 s; controle `/api/servers` 200, 153 bytes, 5 servidores;
 CdD e BB 1x1: 403, 21 bytes, 0 sources nos 5 servidores (como
 esperado da VM). Manifest 0.9.0.
+
+**Resultado do BeamUp (2026-12-08):** `/_probe-rivo` → `/api/servers`
+200 (5 servidores), mas `/api/source` 403, 21 bytes, 0 sources nos 5
+servidores (Oracle, Phoenix, Kraken, Titan, Zenith) para CdD (filme
+598) e BB 1x1 — o IP do BeamUp NÃO passa no Rivo; Rivo fechado como
+"só IP residencial/móvel" e o MovieBox fica. Rota removida do repo
+(`lib/probe.js` apagado, mount retirado de `index.js`); a versão do
+manifest continua **0.9.0**.

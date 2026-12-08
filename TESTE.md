@@ -848,3 +848,30 @@ bytes, página estacionada — o IP do BeamUp NÃO passa no myembed.biz).
 Leva de 5 sites FECHADA 0/5; MovieBox fica. Rotas removidas do repo
 (`lib/probe.js` apagado, mount retirado de `index.js`); a versão do
 manifest continua **0.9.0**.
+
+## Probe temporário — Rivo.st (2026-12-08, sem bump de versão)
+
+**Aprovado pelo Davi em 2026-12-08 ("Pode fazer a probe do rivo").**
+Rota temporária de diagnóstico, p/ testar se o IP do BeamUp passa no
+`/api/source` do Rivo, onde a VM dá 403 em todos os 5 servidores (ver
+`RIVO-REVISAO.md`). A versão do manifest continua **0.9.0**.
+
+- `GET /_probe-rivo` — CdD (filme 598) e BB 1x1 (série 1396), nos 5
+  servidores (Oracle 1, Phoenix 2, Kraken 3, Titan 4, Zenith 5), com os
+  headers exatos do plugin Rivo do GuiRepo (`Referer:
+  https://f.rivo.st/`, `Origin: https://f.rivo.st`,
+  `X-Requested-With: XMLHttpRequest`). Devolve JSON com: `servers`
+  (controle — `/api/servers?v=7`, deve dar 200) + `movie.results` e
+  `series.results` (por servidor: status, bytes, nº de `sources`,
+  `kinds` hls/mp4, `qualities`). Se algum servidor voltar 200 com
+  sources, o port destrava; se todos derem 403, o Rivo fecha como "só
+  IP residencial/móvel" e o MovieBox fica.
+
+**NÃO é proxy aberto:** URLs fixas em `lib/probe.js`, sem parâmetro de
+URL livre; a rota devolve só status/bytes/flags, nunca o corpo da
+resposta nem URLs de vídeo.
+
+**Teste local (VM, porta 7100, antes do commit):** `/_probe-rivo` →
+200 em 3,4 s; controle `/api/servers` 200, 153 bytes, 5 servidores;
+CdD e BB 1x1: 403, 21 bytes, 0 sources nos 5 servidores (como
+esperado da VM). Manifest 0.9.0.

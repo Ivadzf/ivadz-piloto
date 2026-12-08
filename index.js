@@ -72,6 +72,7 @@ const filmeflix = require('./providers/filmeflix');
 const pomfy = require('./providers/pomfy');
 const topflix = require('./providers/topflix');
 const { proxyRouter } = require('./lib/proxy');
+const { probeRouter } = require('./lib/probe'); // TEMPORÁRIO: probe do Rivo (2026-12-08) — remover depois.
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
 // quando a chave vem de variável de ambiente — nunca embutida no código.
@@ -326,6 +327,10 @@ if (require.main === module) {
   // /proxy/<provider>/hls/* e /proxy/fshd/mp4 servem a mídia pelo
   // BeamUp (ver lib/proxy.js).
   app.use(proxyRouter);
+  // Probe temporário do Rivo (2026-12-08, aprovado pelo Davi): GET
+  // /_probe-rivo testa o /api/source a partir do IP do BeamUp — remover
+  // depois do probe (ver lib/probe.js e TESTE.md).
+  app.use(probeRouter);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

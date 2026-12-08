@@ -1252,17 +1252,41 @@ player da rede é o `myembed.biz`, já no NÃO PODE por gate de IP
   primeiro byte); passo que estoura o timeout fica com `timeout:
   true` e os dependentes com `skipped: true`.
 
+**Rodada 2 — o que mudou no passo da API (2026-12-08, aprovado pelo
+Davi):** a 1ª rodada do BeamUp passou na homepage e no título, mas a
+API devolveu **200 com corpo vazio (0 bytes, sem `embed_url`)** — ver
+o resultado abaixo. O passo da API agora tenta, em ordem, sem
+estourar o teto (cada tentativa usa o `stepTimeout()`, que respeita
+o que resta dos ~9,5 s; se a 1ª devolver `embed_url`, a 2ª nem
+roda): **(1) GET** com headers de navegador (`Referer` da página do
+título, `X-Requested-With: XMLHttpRequest`,
+`Accept: application/json`) **+ cookies** capturados dos
+`Set-Cookie` da homepage e da página do título (o `fetch` do Node
+não tem jar — coleta manual, só `nome=valor`, nunca vai p/ a
+resposta); **(2) se continuar sem `embed_url`, POST** no mesmo
+endpoint, mesmos headers + cookies, **corpo vazio** — o JS do site é
+ilegível da VM (homepage 403, 25 bytes, em tudo), então não há como
+saber o corpo que o endpoint espera; nenhum campo foi inventado. O
+JSON registra qual variante devolveu o `embed_url`
+(`apiMethod: "GET"|"POST"`, `apiBytes`, `embedHost`/`embedPath`) e,
+quando o POST roda, também `getStatus`/`getBytes` (o GET) e
+`postBody: "vazio"`. O resto da cadeia e do formato não muda:
+timeout de 4 s por passo, teto global ~9,5 s, `failedAt` null se
+todos os passos rodaram, URLs fixas, só status/bytes/flags.
+
 **NÃO é proxy aberto:** URLs fixas em `lib/probe.js`, sem parâmetro de
 URL livre; a rota devolve só status/bytes/flags (e host+caminho do
 player/vídeo, sem query), nunca o corpo da resposta nem URLs
 assinadas.
 
-**Teste local (VM, porta 7105, antes do commit):**
-`/_probe-hypeflixvip` → 200 em 1,7 s (`totalMs: 1668`); homepage
-403, 25 bytes, `challenge: false` (como esperado da VM — o bloqueio
-de datacenter); `title`/`api`/`embed`/`video` skipped (homepage HTTP
-403 / sem página do título / sem embed_url / sem embed);
-`failedAt: null`. Manifest 0.9.3.
+**Teste local (VM, porta 7105, antes do commit — re-rodado após a
+rodada 2):** `/_probe-hypeflixvip` → 200 em 1,2 s (`totalMs: 1178`);
+homepage 403, 25 bytes, `challenge: false` (como esperado da VM — o
+bloqueio de datacenter); `title`/`api`/`embed`/`video` skipped
+(homepage HTTP 403 / sem página do título / sem embed_url / sem
+embed); `failedAt: null`. Manifest 0.9.3. O passo novo da API não é
+alcançável da VM (a cadeia para na homepage, como na rodada 1) — o
+teste real é no BeamUp depois do deploy.
 
 **Como ler o resultado do BeamUp:** `GET
 https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/_probe-hypeflixvip`
@@ -1274,8 +1298,16 @@ der **403 igual à VM**, o bloqueio continua e o HypeFlix VIP segue
 myembed devolver a página estacionada (`isParked: true`), o port
 morre aí.
 
-**Resultado do BeamUp (2026-12-08):** _pendente — aguardando deploy
-do Davi._
+**Resultado do BeamUp — 1ª rodada (2026-12-08):** homepage **200
+(95.343 bytes)** + título **200 (data-post 78935)** — o bloqueio
+CAIU p/ o BeamUp; API DooPlayer **200 com corpo vazio (0 bytes,
+JSON inválido, sem `embed_url`)**; `embed` e `video` ficaram
+`skipped`; `failedAt: null`. Ou seja: o site passa no Cloudflare do
+BeamUp, mas a cadeia para na API — motivo da rodada 2 acima
+(GET com headers + cookies, depois POST de corpo vazio).
+
+**Resultado do BeamUp — 2ª rodada (2026-12-08):** _pendente —
+aguardando deploy do Davi._
 
 **Remoção da probe (2026-12-08):** _pendente — remover depois que o
 veredito fechar (`lib/probe.js` apagado do remoto + mount retirado

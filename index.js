@@ -12,9 +12,6 @@
 // filmes + séries Dublado/Legendado via API JSON direta, fresco como o
 // FSHD; reversão do NÃO PODE aprovada pelo Davi em 2026-12-07, só
 // para o topflix.actor).
-// Probe temporário (2026-12-08, SEM bump de versão — continua 0.9.0):
-// rotas /_probe-doramogo e /_probe-megafilmes em lib/probe.js, p/ testar
-// se o IP do BeamUp passa no Doramogo e no myembed.biz; REMOVER após o probe.
 // v0.6.0: o FSHD passou a servir pelo proxy do addon (lib/proxy.js) —
 // HLS (master/variante/segmentos) e MP4 (legacy passthrough ou direta com
 // decrypt do 1º bloco) pelo BeamUp, com o Referer resolvido no servidor.
@@ -75,7 +72,6 @@ const filmeflix = require('./providers/filmeflix');
 const pomfy = require('./providers/pomfy');
 const topflix = require('./providers/topflix');
 const { proxyRouter } = require('./lib/proxy');
-const { probeRouter } = require('./lib/probe');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
 // quando a chave vem de variável de ambiente — nunca embutida no código.
@@ -326,10 +322,6 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
-  // Rotas TEMPORÁRIAS de diagnóstico (probe Doramogo + Mega Filmes HD,
-  // aprovado pelo Davi em 2026-12-08 — ver lib/probe.js): /_probe-doramogo
-  // e /_probe-megafilmes. REMOVER após o probe no BeamUp. Sem bump de versão.
-  app.use(probeRouter);
   // Proxy de mídia (v0.6.0 FSHD, v0.8.0 Pomfy) antes do router do SDK:
   // /proxy/<provider>/hls/* e /proxy/fshd/mp4 servem a mídia pelo
   // BeamUp (ver lib/proxy.js).

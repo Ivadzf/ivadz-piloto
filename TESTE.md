@@ -812,12 +812,13 @@ Novo Dia tocou no AOTV e o filme novo do Street Fighter tocou no Nuvio
 Retomar de 3:40, mostrava cartões BestCine/FenixFlix — este teste é o
 do King Cine.)
 
-## Probe temporário — Doramogo + Mega Filmes HD (2026-12-08, sem bump de versão)
+## Probe temporário — Doramogo + Mega Filmes HD (2026-12-08, sem bump de versão) — REMOVIDO
 
 **Aprovado pelo Davi em 2026-12-08 ("Pode fazer a probe deles").** Rotas
 temporárias de diagnóstico, p/ testar se o IP do BeamUp passa onde a VM
-não passa. **REMOVER após o probe** (como `/_probe`, `/_probe-netcine` e
-`/_probe-abyss`). A versão do manifest continua **0.9.0**.
+não passa. **REMOVIDO em 2026-12-08** (commit de remoção — ver fim da
+seção): o probe rodou do BeamUp e os 2 falharam. A versão do manifest
+continua **0.9.0**.
 
 - `GET /_probe-doramogo` — Doramogo, Conspiração do Amor S01E02.
   Devolve JSON com: `m3u8` (status, bytes, content-type, `#EXTM3U`,
@@ -840,9 +841,10 @@ bytes, md5 `e660ca41…` (`isDecoy: true`, como esperado da VM).
 `/_probe-megafilmes` → 200, 94.951 bytes, `isParked: true` (como
 esperado da VM).
 
-**Depois do deploy, rodar no BeamUp (ex.: no navegador do celular):**
-
-```
-https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/_probe-doramogo
-https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/_probe-megafilmes
-```
+**Resultado do BeamUp (2026-12-08):** `/_probe-doramogo` →
+`isDecoy: true` (md5 `e660ca41…`, o decoy de 2 s — o IP do BeamUp NÃO
+passa no Doramogo); `/_probe-megafilmes` → `isParked: true` (94.951
+bytes, página estacionada — o IP do BeamUp NÃO passa no myembed.biz).
+Leva de 5 sites FECHADA 0/5; MovieBox fica. Rotas removidas do repo
+(`lib/probe.js` apagado, mount retirado de `index.js`); a versão do
+manifest continua **0.9.0**.

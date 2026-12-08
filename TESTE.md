@@ -1,5 +1,104 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.9.4 — HypeFlix VIP (provider novo, filmes) + remoção da probe (2026-12-08)
+
+**Aprovado pelo Davi em 2026-12-08** (o "vai" do port, após a probe
+rodada 4 fechar a cadeia completa no BeamUp). **O que entrou**
+(`providers/hypeflixvip.js` novo + `lib/proxy.js` + `index.js` +
+`package.json` + `TESTE.md` + `LISTA-PORTAR.md`, 16 providers): o
+HypeFlix VIP como provider fresco por request (fora do cache de
+10 min — o master é URL assinada com ~2 h de vida), filmes só, e a
+**remoção da probe** (`lib/probe.js` apagado do remoto + mount do
+`probeRouter` retirado do `index.js`, mesmo padrão das remoções
+Doramogo/Mega Filmes, Rivo, TopFilmes e RedeCanais). Sem mudar
+README. A rota `/_probe-hypeflixvip` passa a dar **404**.
+
+**Cadeia do provider** (`providers/hypeflixvip.js`): busca
+`GET /?s=<título PT-BR>` → cartão `/filmes/<slug>/` (título + ano)
+→ página do título → iframe estático `vaiquecol.com/embed2/<imdb>`
+→ GET do embed (UA navegador + `Referer` da página do título +
+cookies da sessão) → ID do FirePlayer = primeiro hash de 32 hex no
+HTML cru empacotado (mesma extração da probe, rodada 4) → POST
+`/player/index.php?data=<ID>&do=getVideo` (corpo form-urlencoded
+`hash=<ID>` + `r=<URL do título>`, `X-Requested-With:
+XMLHttpRequest`) → JSON `{hls:true, securedLink}` → GET do master
+(UA + `Referer` do embed) → valida `#EXTM3U`, lê áudio/qualidade/
+legenda do master e devolve a stream pelo proxy do addon
+(`/proxy/hypeflixvip/hls/master.m3u8`, sufixo v0.8.1). Áudio: faixa
+`LANGUAGE="por"` no master → **Dublado**; sem faixa por, legenda PT
+→ Legendado, senão Original (nunca inventa idioma). Qualidade:
+maior `RESOLUTION` das variantes do master; sem `RESOLUTION` →
+`Auto`. A URL assinada **nunca** vai p/ log nem p/ cache (o log só
+traz host + `expires`). Séries retornam `[]` — o padrão do embed
+de série não foi provado (follow-up documentado no provider).
+
+**Resolução do título — o que é provado e o que não é:** PROVADO
+(probe rodada 4 + celular): a página do título existe em
+`/filmes/<slug>/` e traz o iframe vaiquecol; e a cadeia
+embed→getVideo→master está provada ponta a ponta. NÃO PROVADO: o
+HTML da **busca** do vip — da VM o site dá Cloudflare 403 total,
+então a página de resultados nunca foi vista. O padrão `/?s=` é o
+da busca padrão do WordPress e foi provado na instalação irmã
+`hypeflix.club` (mesmo tema DooPlay: `/?s=cidade+de+deus` acha
+`/filmes/cidade-de-deus/`), e o parser é tolerante (qualquer âncora
+p/ `/filmes/<slug>/`, título dentro da âncora ou num `<h3>` logo
+depois, ano no trecho seguinte). Se a busca não devolver cartão
+usável, cai no **fallback de slug**: slugify do título PT-BR →
+`GET /filmes/<slug>/` direto, validado pelo iframe (página 404 do
+WordPress sem iframe → `[]`). Mesma limitação do TopFlix/FilmeFlix/
+DoramaOnline: sem `TMDB_API_KEY` o título chega em inglês pelo
+Cinemeta ("City of God") e a busca não acha; com a chave, funciona.
+**O teste no celular/BeamUp depois do deploy é que decide se a
+busca do vip casa** — se a busca vier com outro markup e o slug
+não existir p/ algum título, o provider devolve `[]` p/ ele (não
+quebra os outros).
+
+**Proxy** (`lib/proxy.js`): `hypeflixvip` na allowlist HLS — host
+fixo `vaiquecol.com`, paths `/cdn/hls/` e `/hls/` (o master assinado
+é `/cdn/hls/<hash>/master.m3u8?md5=...&expires=...`). Variantes,
+segmentos e legendas passam pelas rotas `/proxy/hypeflixvip/hls/*`
+(como FSHD/Pomfy/DoramaOnline); qualquer outro host/path → 400.
+
+**Teste local (VM, porta 7107, antes do commit):** `node --check`
+OK em `index.js`, `lib/proxy.js` e `providers/hypeflixvip.js`;
+`package.json` válido; manifest **0.9.4** conferido no
+`/manifest.json` local; `/_probe-hypeflixvip` → **404** (removida),
+`/_probe-vizer` → 404, landing 200. **Fixtures** (`/tmp/
+test-hypeflixvip.js`, 17 testes, todos passaram): `parseSearchResults`
+(título na âncora e pôster+`<h3>`, menu ignorado, vazio),
+`extractEmbedIframe` (absoluto e protocol-relative), `extractFireplayerId`
+(ID `900245b439fc98341ca28d3323241e7d` na tabela do packer,
+`hex32Count: 1`; sem hash → `null`), `parseMaster`+áudio+qualidade
+(por+720p → Dublado 720p; só legenda PT → Legendado 1080p; só eng →
+Original 480p), allowlist do proxy (vaiquecol `/cdn/hls/` e `/hls/`
+servíveis, outro path/host e outro provider não), URL do proxy
+(`master.m3u8` + base64url do master) e `getStreams` fim a fim com
+`fetch` stubado (busca → título → embed → getVideo → master:
+**1 stream HypeFlixVIP Dublado 720p**, URL do proxy, `Referer` do
+embed, corpo do getVideo com `hash` + `r` certos, URL assinada sem
+vazar p/ a stream; série → `[]`; busca vazia → fallback de slug
+funciona; título sem iframe → `[]`).
+
+**Ao vivo da VM (limitação conhecida e esperada):** homepage e
+embed do vaiquecol dão **403, 25 bytes** (Cloudflare bloqueia
+datacenter); `getStreams` direto do CdD → `[]` em 2,5 s (403 na
+busca + 403 no slug). **Nada disso é prova contra o provider** — a
+cadeia já está provada no BeamUp (probe rodada 4) e no celular; o
+teste real é depois do deploy. E2E local (`/stream/movie/
+tt0317248.json`, CdD): 200 em 13,3 s, 1 stream (WatchPlay 720p
+Dublado — sem `TMDB_API_KEY` o título chega em inglês e os
+providers de busca PT-BR não acham, mesma limitação documentada);
+o `HypeFlixVIP (fresco)` bateu no teto de 12 s **naquele run** por
+contenção da VM (16 providers em paralelo + o `getStreams` direto
+rodando junto) — isolado ele falha rápido em 2,5 s, e no BeamUp a
+probe mediu a cadeia inteira em 1.482 ms.
+
+**Pendente:** deploy (`git pull` + `git push beamup main`, no
+Termux do Davi) + teste no celular (CdD no Nuvio: o cartão
+`👑 King Cine 720p` `🇧🇷 Dublado` `⚡ Servidor: HypeFlixVIP` deve
+aparecer e tocar; se não aparecer, ver se a busca do vip casa ou
+se só o slug resolve — o log do BeamUp mostra o caminho).
+
 ## v0.9.3 — fix do 504 (1 leva em paralelo + timeout 12 s + cache de meta 24 h) + FilmeFlix `.digital` (2026-12-08)
 
 **Aprovado pelo Davi em 2026-12-08.** Causa do 504 (ver
@@ -1399,10 +1498,17 @@ aparece depois de desempacotar); `getVideo`/`master` ficaram
 `skipped`; `failedAt: null`. Motivo da rodada 4 acima (busca do
 primeiro hash de 32 hex no HTML cru).
 
-**Resultado do BeamUp — 4ª rodada (2026-12-08):** _pendente —
-aguardando deploy do Davi._
+**Resultado do BeamUp — 4ª rodada (2026-12-08 17:49):** **CADEIA
+COMPLETA em 1.482 ms** — homepage **200 (95.343 bytes)** + título
+**200 (data-post 78935)** + iframe do vaiquecol achado + embed **200
+(16.654 bytes, sem challenge, `fireplayerIdFound: true`, `hex32Count:
+1`)** + getVideo **200 (`hasSecuredLink: true`, `hls: true`)** +
+master **200 (`hasExtM3u: true`, `hasPorAudio: true`)**;
+`failedAt: null`. **HypeFlix VIP PORTÁVEL p/ o addon** — motivo do
+port na v0.9.4 acima.
 
-**Remoção da probe (2026-12-08):** _pendente — remover depois que o
-veredito fechar (`lib/probe.js` apagado do remoto + mount retirado
-do `index.js`, mesmo padrão das remoções Doramogo/Mega Filmes, Rivo,
-TopFilmes e RedeCanais)._
+**Remoção da probe (2026-12-08, v0.9.4):** **FEITA** — veredito
+fechado na rodada 4; rota `/_probe-hypeflixvip` removida
+(`lib/probe.js` apagado do remoto + mount retirado do `index.js`,
+mesmo padrão das remoções Doramogo/Mega Filmes, Rivo, TopFilmes e
+RedeCanais). A rota passa a dar 404.

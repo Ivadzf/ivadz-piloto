@@ -914,6 +914,47 @@ Novo Dia tocou no AOTV e o filme novo do Street Fighter tocou no Nuvio
 Retomar de 3:40, mostrava cartões BestCine/FenixFlix — este teste é o
 do King Cine.)
 
+## v0.9.2 — ordenação por qualidade (2026-12-08)
+
+**Pedido do Davi (2026-12-08, com print da Tropa de Elite):** as
+streams de 720p apareciam antes das de 1080p — colocar por ordem de
+qualidade, igual já tem com o idioma do conteúdo. Decisão dele:
+**áudio primeiro, qualidade dentro** — com a nuance que ele mesmo
+apontou: em conteúdo já em português, "Original" é PT-BR (o mesmo
+idioma que "Dublado"), então um Original 1080p fica acima de um
+Dublado 720p.
+
+**Regra (`lib/streams.js`: `effectiveAudioRank` + `qualityValue`,
+`sortStreamsByAudio(streams, display)` — o `display` com
+`originalLanguage` já chegava ao handler nos dois ramos):**
+1. Idioma efetivo do áudio — rank 0: áudio em PT-BR (Dublado sempre;
+   Original e Legendado quando `originalLanguage` é pt/pt-BR);
+   rank 1: Legendado com idioma original não-pt; rank 2: Original
+   com idioma original não-pt; rank 3: outros áudios (ex.: "Hindi
+   Dub"). `originalLanguage` null → comportamento antigo (Dublado →
+   Legendado → Original).
+2. Qualidade decrescente dentro do grupo (lida do nome do cartão:
+   `4K` → 2160, `NNNp` → NNN; sem qualidade → por último).
+3. Desempate: ordem antiga de áudio, depois a ordem original (sort
+   estável).
+
+**Testes locais (VM, `node /tmp/test-sort-092.js` chamando
+`sortStreamsByAudio` direto — 7 casos, todos PASS):** (a) Tropa (pt):
+720p Dub, 1080p Orig, 1080p Dub, 720p Leg → 1080p Dub, 1080p Orig,
+720p Dub, 720p Leg; (b) CdD (pt): 360p Orig, 720p Dub, 1080p Orig →
+1080p Orig, 720p Dub, 360p Orig; (c) filme en: 720p Dub, 1080p Orig,
+1080p Leg, 720p Leg → 720p Dub, 1080p Leg, 720p Leg, 1080p Orig
+(comportamento atual preservado); (d) lang null: Dub 720p, Leg 1080p,
+Orig 1080p → mesma ordem (antiga); (e) 4K acima de 1080p no mesmo
+grupo; (f) Hindi Dub 1080p fica atrás de Original 720p (en);
+(g) sem qualidade vai p/ o fim do grupo. Servidor local: manifest
+0.9.2; CdD (sem TMDB key, lang null) → 1080p Dublado primeiro, depois
+720p Dublado, 720p Legendado, 1080p Original — ordem nova confirmada
+ponta a ponta.
+
+**Pendente:** deploy + teste no celular (Tropa de Elite: 1080p
+primeiro; CdD: 1080p Original acima do 720p Dublado).
+
 ## Probe temporário — Doramogo + Mega Filmes HD (2026-12-08, sem bump de versão) — REMOVIDO
 
 **Aprovado pelo Davi em 2026-12-08 ("Pode fazer a probe deles").** Rotas

@@ -91,7 +91,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.1',
+  version: '0.9.2',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -252,7 +252,7 @@ function buildAddon() {
     // v0.4.1 (ideia do Davi): Dublado primeiro, depois Legendado, depois
     // Original, por último outros idiomas — sem tocar no cache nem no
     // formato do cartão (a ordenação acontece na saída, a cada request).
-    const streams = sortStreamsByAudio(baseStreams.concat(freshStreams));
+    const streams = sortStreamsByAudio(baseStreams.concat(freshStreams), display);
     console.log('[stream] ' + cacheKey + ': total ' + streams.length +
       ' streams em ' + (Date.now() - started) + 'ms');
     return { streams };

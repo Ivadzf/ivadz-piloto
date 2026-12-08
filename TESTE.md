@@ -1,5 +1,46 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.9.7 — rotação da assinatura do stremio-addons.net (nova `stremioAddonsConfig` no manifest) (2026-12-08)
+
+**Pedido pelo Davi em 2026-12-08** (ele passou a assinatura nova).
+**O que entrou** (`index.js` + `package.json` + `TESTE.md`, sem
+provider novo — continuam 17, sem mudança nos streams): a assinatura
+nova emitida pelo stremio-addons.net no
+`MANIFEST.stremioAddonsConfig`, substituindo a da v0.9.6; o `issuer`
+continua `https://stremio-addons.net`. **Versão 0.9.7**
+(`package.json` + `index.js`, mesmo padrão das v0.9.1–v0.9.6;
+`package-lock.json` continua com a versão antiga, como nas
+anteriores). README.md e LISTA-PORTAR.md NÃO foram tocados. Os
+valores das assinaturas NÃO estão escritos neste arquivo — a antiga
+é a da v0.9.6 e a nova é a da v0.9.7, só no `index.js`.
+
+**Por que o Verify falhava na v0.9.6:** o campo estava presente no
+manifest e era servido verbatim pelo SDK (conferido na v0.9.6), mas
+o site ROTACIONOU a assinatura — a da v0.9.6 deixou de ser válida,
+então o Verify do site falhava mesmo com tudo certo do lado do
+addon. A rotação é do lado do site; do lado do addon a correção é
+só ecoar a assinatura nova. A assinatura continua pública por
+construção e vinculada à URL deste manifest — commitar no repo é o
+uso pretendido.
+
+**Teste local (VM, antes do commit):** `node --check` OK em
+`index.js`; servidor local porta 7109: manifest **0.9.7** com
+`"stremioAddonsConfig"` + `issuer` + assinatura NOVA conferida byte
+a byte contra a do brief. **Regressão CdD (tt0317248):** frio = 1
+stream (👑 King Cine 720p) em 12,9 s; quente = 6 streams em 12,0 s.
+A contagem baixa no frio é contenção da VM na hora (mesmo padrão
+das v0.9.5/v0.9.6 — vários providers batem no teto de 12 s), não da
+mudança: o commit só toca o objeto do manifest, nenhum provider foi
+alterado, e o pipeline de streams funcionou de ponta a ponta nas 2
+rodadas (200 + JSON válido). **Verificar no vivo depois do
+deploy:** `curl -s
+https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/manifest.json |
+grep -o '"signature": "[^"]*"'`.
+
+**Pendente:** deploy (`git pull` + `git push beamup main`, no
+Termux do Davi) + conferência no vivo (comando acima) + checar se o
+addon aparece como registrado no stremio-addons.net.
+
 ## v0.9.6 — registro no stremio-addons.net (campo `stremioAddonsConfig` no manifest) (2026-12-08)
 
 **Pedido pelo Davi em 2026-12-08** (ele passou a assinatura). **O que

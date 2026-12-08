@@ -48,6 +48,12 @@
 // mesmo padrão das remoções Doramogo/Mega Filmes, Rivo, TopFilmes e
 // RedeCanais): o veredito fechou na rodada 4 do BeamUp (cadeia
 // completa em 1.482 ms).
+// v0.9.7: rotação da assinatura do stremio-addons.net — o site
+// rotacionou a assinatura e o Verify da v0.9.6 falhava mesmo com o
+// campo presente no manifest (a assinatura antiga deixou de ser
+// válida). A assinatura nova, emitida pelo site, substitui a antiga
+// no MANIFEST.stremioAddonsConfig; a versão subiu p/ 0.9.7. Nada muda
+// nos providers (17) nem nos streams.
 // v0.9.6: registro no stremio-addons.net — o campo `stremioAddonsConfig`
 // (issuer + assinatura JWE do site) entrou no MANIFEST; a versão subiu
 // p/ 0.9.6. Nada muda nos providers (17) nem nos streams.
@@ -115,7 +121,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.6',
+  version: '0.9.7',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -123,15 +129,13 @@ const MANIFEST = {
   types: ['movie', 'series'],
   idPrefixes: ['tt'],
   catalogs: [], // stream-only: sem catálogo (o linter do SDK exige o array)
-  // v0.9.6: registro no stremio-addons.net — o site emite uma assinatura
-  // JWE p/ o dono do addon ecoar no manifest (fluxo de claim do site).
-  // É pública por construção (vinculada à URL deste manifest) e o SDK
-  // serve o campo verbatim no /manifest.json, sem filtrar campos
-  // desconhecidos (getRouter faz JSON.stringify(manifest) direto; o
-  // linter só valida os campos conhecidos e ignora o resto).
+  // v0.9.7: rotação da assinatura pelo stremio-addons.net — o site
+  // emitiu uma assinatura nova (a da v0.9.6 deixou de ser válida e o
+  // Verify falhava mesmo com o campo presente). A assinatura nova
+  // entra aqui; o issuer continua o mesmo. Ver comentário no topo.
   stremioAddonsConfig: {
     issuer: 'https://stremio-addons.net',
-    signature: 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMTI4Q0JDLUhTMjU2In0..OL8vr8FiAq6I8y2M9t9EHA.yj1j2cbjF9prDpyiXk_nVrbeRpc1duV1LfCnDHUSg3DHGFXfGTys7bZPkzoGSMGfqYBD3mhoUn85AS1nTnGn0765eGB9LS_CUJcn9Qif55RWWVCEss6goK115Uk4Jvmi.4I22v_T-hadLSqaaWKXoPg',
+    signature: 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMTI4Q0JDLUhTMjU2In0..x8PC7YevXQW_FLHE8b-yzw.pdXhJx8N2SfX3IQ2OheUwrs6Hn84jzpiFydvVeaLJJzeJKSIZZp9Qyizs5gV6rqaCDOcBS5hGey8_l_VVy3UdzBpBPYGSMBGurgzZCkmdzNeK8LQ_hDcKFDyh-cDrWC-.71FTzE2_apRjQWRzJonaVQ',
   },
 };
 

@@ -10,34 +10,103 @@
 // Nenhuma credencial embutida.
 // Kairou — provider do Nuvio.
 //
-// Site: https://kairou.space/ (filmes e séries PT-BR, dublado e legendado).
+// Site: https://www.kairou.space/ (filmes e séries PT-BR, dublado e legendado).
 // O site é um front TMDB com proxy próprio; o player busca os vídeos em
 //   GET /api/extract?tmdbId=<id>&type=movie|series&season=<s>&episode=<e>&title=<título>
-// que devolve {ok, streams: [...], subtitles: [...]}. Cada stream tem
-// {id, source, providerName, url, type, quality, rank, isHls, isDub,
-// subtitles, dead, alive, status, server}. As URLs vêm como
-// /api/proxy?url=<upstream codificado>&referer=<...> — o proxy do Kairou
-// repassa o vídeo (e reescreve os segmentos .m3u8 para passarem por ele
-// também). Não precisa de login nem de chave (o login do site é só para
-// perfis/comentários).
+// que devolve {ok, sources: [...], subtitles: [...], errors: [...]}.
+// Cada source tem {id, provider, serverLabel, title, url, proxiedUrl,
+// kind: "mp4"|"hls"|"dash", resolution, height, latencyMs, needsProxy,
+// qualities, audioTracks: [{label, language}], subtitles}. As URLs vêm
+// como /api/proxy?url=<upstream codificado>&referer=<...>&mediaToken=<...>
+// (o proxy do Kairou repassa o vídeo e reescreve os segmentos .m3u8 para
+// passarem por ele também) ou diretas (needsProxy: false). Não precisa de
+// login nem de chave (o login do site é só para perfis/comentários).
 //
-// Validado ao vivo na VM: Breaking Bad 1x1 (kingvod 1080p dublado —
-// playlist real via proxy; zunder dublado — master 1080p via proxy),
-// Inception (4 streams) e Fight Club (2 streams). O campo `status` é só
-// a sonda de saúde do Kairou (200 ok, 429 rate-limit, 504 timeout da
-// sonda) — os streams com 504 foram verificados tocando (playlist
-// 1080p), então o provider inclui todos e ordena os com alive=true ou
-// status 200 primeiro. As legendas PT-BR que o extract devolve (VTT via
-// /api/proxy?format=vtt) não entram no formato de stream do Nuvio, então
-// são ignoradas aqui.
+// Fix 2026-12-08 (ver KAIROU-DIAGNOSTICO.md): o /api/extract passou a
+// exigir um cookie de sessão de playback — sem ele, 403
+// `playback_session_required` — e o schema mudou de `streams[]` para
+// `sources[]`. O fetch do Node não tem cookie jar: o provider cria a
+// sessão com POST /api/playback/session (header X-Kairou-Playback: 1 +
+// Origin), captura o Set-Cookie do 204 e o repassa como header Cookie
+// manual, com retry 1x no 403 (igual ao frontend do site). O cookie fica
+// guardado em módulo e é renovado no próximo 403.
+// As URLs são assinadas e de vida curta (mediaToken no /api/proxy) — o
+// provider deve rodar fresco por request, fora do cache de 10 min
+// (mover para freshJobs em index.js — ver KAIROU-DIAGNOSTICO.md §5.4).
+// kind "dash" (zephyr): mantido como vem — decidir no teste no celular.
+//
+// Validado ao vivo na VM (2026-12-08, após o fix): Cidade de Deus
+// (3 sources: arara 1080p dublado MP4 direto, jade 1080p dublado HLS via
+// proxy, solstice 1080p HLS via proxy) e Breaking Bad 1x1 (4 sources: as
+// 3 acima + zephyr 1080p DASH via proxy). Antes do fix, 0 streams.
 
-const MAIN_URL = 'https://kairou.space';
+const MAIN_URL = 'https://www.kairou.space';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const TMDB_API_URL = 'https://api.themoviedb.org/3';
 
+// Cookie da sessão de playback ("kairou_playback=<valor>") — capturado
+// do Set-Cookie do POST /api/playback/session e reutilizado entre
+// chamadas; renovado no próximo 403 playback_session_required.
+// Max-Age do cookie: 8 h (28800 s).
+let sessionCookie = '';
+
 async function fetchJson(url, options) {
   const res = await fetch(url, options || {});
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' em ' + url);
+  return res.json();
+}
+
+// Cria a sessão de playback: POST /api/playback/session com
+// X-Kairou-Playback: 1 + Origin (sem Origin, 403 playback_origin_denied).
+// Devolve 204 + Set-Cookie; guarda só o par nome=valor.
+async function createPlaybackSession() {
+  const res = await fetch(MAIN_URL + '/api/playback/session', {
+    method: 'POST',
+    headers: {
+      'X-Kairou-Playback': '1',
+      Origin: MAIN_URL,
+      Referer: MAIN_URL + '/',
+      'User-Agent': UA,
+    },
+  });
+  if (!res.ok) {
+    throw new Error('HTTP ' + res.status + ' em ' + MAIN_URL + '/api/playback/session');
+  }
+  const raw = typeof res.headers.getSetCookie === 'function'
+    ? res.headers.getSetCookie()
+    : [res.headers.get('set-cookie') || ''];
+  const pair = String(raw[0] || '').split(';')[0].trim();
+  if (pair) sessionCookie = pair;
+  return sessionCookie;
+}
+
+// GET no /api/extract com retry de sessão (igual ao frontend do site):
+// sem cookie (ou com cookie expirado) o extract devolve 403
+// playback_session_required — aí cria a sessão e repete o request 1x
+// com o Cookie manual. O Origin só é exigido no POST da sessão, não
+// no extract.
+async function fetchExtractJson(url) {
+  const baseHeaders = { 'User-Agent': UA, Referer: MAIN_URL + '/' };
+  const headers = sessionCookie
+    ? { ...baseHeaders, Cookie: sessionCookie }
+    : baseHeaders;
+  let res = await fetch(url, { headers });
+  if (res.status === 403) {
+    let code = '';
+    try {
+      const body = await res.clone().json();
+      code = body && body.code ? String(body.code) : '';
+    } catch (_) {
+      code = '';
+    }
+    if (code === 'playback_session_required') {
+      await createPlaybackSession();
+      res = await fetch(url, {
+        headers: { ...baseHeaders, Cookie: sessionCookie },
+      });
+    }
+  }
   if (!res.ok) throw new Error('HTTP ' + res.status + ' em ' + url);
   return res.json();
 }
@@ -72,6 +141,81 @@ function normalizeQuality(q) {
   return '720p';
 }
 
+// Áudio a partir de serverLabel + audioTracks (novo schema):
+// - "Dub" no rótulo (ex.: serverLabel "Arara (1080p) · PT-BR Dub" ou
+//   audioTrack "PT-BR Dub") -> Dublado.
+// - rótulo "Original" explícito vence a heurística de idioma: o áudio
+//   original de um filme brasileiro também é pt-BR, mas não é dublado.
+// - sem rótulo explícito, faixa pt-BR é dublagem (caso Jade: label
+//   "Português (Brasil)" + language pt-BR, serverLabel com "PT-BR Dub").
+// - resto: Legendado (faixa em outro idioma que não o original rotulado).
+function detectAudio(src) {
+  const labels = [];
+  if (src.serverLabel) labels.push(String(src.serverLabel));
+  const tracks = Array.isArray(src.audioTracks) ? src.audioTracks : [];
+  for (const t of tracks) {
+    if (t && t.label) labels.push(String(t.label));
+  }
+  if (labels.some((l) => /dub/i.test(l))) return 'Dublado';
+  if (labels.some((l) => /original/i.test(l))) return 'Original';
+  const langs = tracks.map((t) => (t && t.language ? String(t.language).toLowerCase() : ''));
+  if (langs.some((l) => l === 'pt-br' || l === 'pt_br' || l === 'pt')) return 'Dublado';
+  return 'Legendado';
+}
+
+// Headers do stream: UA de navegador + Referer (v0.4.1 — sem UA o player
+// busca com o UA padrão do ExoPlayer e hosts com proteção de bot podem
+// devolver HTML 403 no lugar do manifest, caso BRFlix). O Cookie da
+// sessão vai junto SÓ nas URLs do próprio Kairou (/api/proxy) — é o
+// escopo do cookie (Path=/api) e o caso em que o proxy pode exigi-lo no
+// playback; ainda não provado no celular (ver KAIROU-DIAGNOSTICO.md §6).
+function streamHeaders(fullUrl) {
+  const headers = { 'User-Agent': UA, Referer: MAIN_URL + '/' };
+  if (sessionCookie && fullUrl.startsWith(MAIN_URL)) {
+    headers.Cookie = sessionCookie;
+  }
+  return headers;
+}
+
+function absoluteUrl(u) {
+  if (u.startsWith('http')) return u;
+  return MAIN_URL + (u.startsWith('/') ? u : '/' + u);
+}
+
+// Schema novo (sources[]): name = provider, title = serverLabel,
+// quality de resolution (fallback: height), áudio de serverLabel +
+// audioTracks. kind "dash" mantido como vem (decidir no celular).
+function mapSource(src) {
+  const serverLabel = String(src.serverLabel || src.title || src.provider || '').trim();
+  const fullUrl = absoluteUrl(String(src.url));
+  return {
+    name: String(src.provider || 'Kairou').trim(),
+    title: serverLabel,
+    url: fullUrl,
+    quality: normalizeQuality(src.resolution || (src.height ? src.height + 'p' : '')),
+    // lib/streams.js lê s.language como áudio do cartão (antes de s.title).
+    language: detectAudio(src),
+    headers: streamHeaders(fullUrl),
+    _latencyMs: Number(src.latencyMs),
+  };
+}
+
+// Schema antigo (streams[]) — fallback, caso volte. Mantido como era:
+// name Kairou, title providerName ou Dublado/Legendado, ordenação por
+// alive/status.
+function mapLegacyStream(st) {
+  const fullUrl = absoluteUrl(String(st.url));
+  return {
+    name: 'Kairou',
+    title: String(st.providerName || (st.isDub ? 'Dublado' : 'Legendado')).trim(),
+    url: fullUrl,
+    quality: normalizeQuality(st.quality),
+    headers: streamHeaders(fullUrl),
+    _alive: st.alive === true,
+    _status: Number(st.status) || 0,
+  };
+}
+
 async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
   try {
     const isTv = mediaType === 'tv';
@@ -89,39 +233,38 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
       '&type=' + (isTv ? 'series' : 'movie') +
       '&season=' + s + '&episode=' + e +
       '&title=' + encodeURIComponent(title);
-    const data = await fetchJson(url, {
-      headers: { 'User-Agent': UA, Referer: MAIN_URL + '/' },
-    });
-    if (!data || !data.ok || !Array.isArray(data.streams)) return [];
+    const data = await fetchExtractJson(url);
+    if (!data || !data.ok) return [];
 
-    const streams = data.streams
-      .filter((st) => st && typeof st.url === 'string' && st.url)
-      .map((st) => {
-        const fullUrl = st.url.startsWith('http')
-          ? st.url
-          : MAIN_URL + (st.url.startsWith('/') ? st.url : '/' + st.url);
-        return {
-          name: 'Kairou',
-          title: String(st.providerName || (st.isDub ? 'Dublado' : 'Legendado')).trim(),
-          url: fullUrl,
-          quality: normalizeQuality(st.quality),
-          // v0.4.1: UA de navegador junto com o Referer — sem UA o player
-          // busca com o UA padrão do ExoPlayer e hosts com proteção de bot
-          // podem devolver HTML 403 no lugar do manifest (caso BRFlix).
-          headers: { 'User-Agent': UA, Referer: MAIN_URL + '/' },
-          _alive: st.alive === true,
-          _status: Number(st.status) || 0,
-        };
+    // Novo schema: sources[]; fallback para o antigo streams[].
+    if (Array.isArray(data.sources)) {
+      const streams = data.sources
+        .filter((src) => src && typeof src.url === 'string' && src.url)
+        .map(mapSource);
+      // Ordena por latencyMs (menor primeiro); sem latência, mantém a
+      // ordem do backend (sort estável).
+      streams.sort((a, b) => {
+        const la = Number.isFinite(a._latencyMs) ? a._latencyMs : Infinity;
+        const lb = Number.isFinite(b._latencyMs) ? b._latencyMs : Infinity;
+        return la - lb;
       });
+      return streams.map(({ _latencyMs, ...rest }) => rest);
+    }
 
-    // Ordena: vivos (alive=true) e com sonda 200 primeiro, mantendo a
-    // ordem do backend dentro de cada grupo.
-    streams.sort((a, b) => {
-      const rank = (x) => (x._alive ? 0 : x._status === 200 ? 1 : 2);
-      return rank(a) - rank(b);
-    });
+    if (Array.isArray(data.streams)) {
+      const streams = data.streams
+        .filter((st) => st && typeof st.url === 'string' && st.url)
+        .map(mapLegacyStream);
+      // Ordena: vivos (alive=true) e com sonda 200 primeiro, mantendo a
+      // ordem do backend dentro de cada grupo.
+      streams.sort((a, b) => {
+        const rank = (x) => (x._alive ? 0 : x._status === 200 ? 1 : 2);
+        return rank(a) - rank(b);
+      });
+      return streams.map(({ _alive, _status, ...rest }) => rest);
+    }
 
-    return streams.map(({ _alive, _status, ...rest }) => rest);
+    return [];
   } catch (error) {
     console.error('[Kairou] Erro:', error && error.message ? error.message : error);
     return [];
@@ -131,4 +274,4 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
 module.exports = { getStreams };
 
 // Exportado só para testes em Node (não usado pelo Nuvio).
-module.exports._test = { normalizeQuality };
+module.exports._test = { normalizeQuality, detectAudio };

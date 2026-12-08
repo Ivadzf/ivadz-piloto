@@ -2,12 +2,20 @@
 //
 // Manifest: resources ["stream"], types ["movie","series"], idPrefixes ["tt"],
 // sem catálogo. O Stremio/Nuvio pede /stream/<movie|series>/<tt-id>[:S:E].json
-// e o addon resolve o título no Cinemeta (sem chave), roda os 12 providers em
+// e o addon resolve o título no Cinemeta (sem chave), roda os 15 providers em
 // paralelo e devolve as streams no formato do protocolo Stremio.
 //
 // Providers (ordem de prioridade na resposta): MovieBox, PrimeFlix, BRFlix,
 // Kairou, CineAgora, EmbedMovies, RedeFlix, WatchPlay (por último, fallback),
 // FSHD (séries + filmes, v0.5.0 — fresco, como o WatchPlay).
+// v0.9.1: TopFilmes (filmes, MP4 direto via MediaFire), Seudorama
+// (doramas, Google Video progressivo), DoramaOnline (doramas DUB+LEG,
+// HLS pelo proxy) — os 3 frescos, como WatchPlay/FSHD/FilmeFlix/
+// Pomfy/TopFlix; Kairou SAIU do cache de 10 min p/ o freshJobs (as
+// URLs do /api/proxy têm mediaToken de vida curta) depois do fix da
+// sessão de playback (POST /api/playback/session + sources[]).
+// O addon passa a ter 15 providers. O Seekee ficou FORA (qualidade
+// baixa, decisão do Davi em 2026-12-08).
 // v0.9.0: TopFlix (topflix.actor — NÃO o topflix2.cyou encerrado —
 // filmes + séries Dublado/Legendado via API JSON direta, fresco como o
 // FSHD; reversão do NÃO PODE aprovada pelo Davi em 2026-12-07, só
@@ -33,8 +41,9 @@
 // v0.5.0, aprovado pelo Davi: séries 720p (HLS) + filmes via Abyss (MP4
 // 720p, decrypt em lib/abyss.js). Cada um roda com timeout de 30s; quem
 // falha ou estoura o tempo devolve [] e não derruba os outros. Cache em
-// memória de 10 minutos por id — EXCETO WatchPlay, FSHD, FilmeFlix e Pomfy:
-// as URLs deles são tokens de vida curta, então são re-resolvidos frescos
+// memória de 10 minutos por id — EXCETO WatchPlay, FSHD, FilmeFlix, Pomfy,
+// TopFlix, TopFilmes, Seudorama, DoramaOnline e Kairou: as URLs deles são
+// tokens de vida curta, então são re-resolvidos frescos
 // a cada request, fora do cache compartilhado (ver defineStreamHandler).
 // 30s (era 8s): 8s cortava o VenoPlay (~11s só p/ falhar) e o MovieBox
 // (60-86s na VM); 30s dá chance real aos providers sem esperar para sempre.
@@ -71,6 +80,9 @@ const fshd = require('./providers/fshd');
 const filmeflix = require('./providers/filmeflix');
 const pomfy = require('./providers/pomfy');
 const topflix = require('./providers/topflix');
+const topfilmes = require('./providers/topfilmes');
+const seudorama = require('./providers/seudorama');
+const doramasonline = require('./providers/doramasonline');
 const { proxyRouter } = require('./lib/proxy');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
@@ -79,7 +91,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.0',
+  version: '0.9.1',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -117,11 +129,15 @@ function buildAddon() {
     const started = Date.now();
 
     // Cache compartilhado (10 min) guarda SÓ os providers de URL estável.
-    // WatchPlay, FSHD, FilmeFlix, Pomfy e TopFlix ficam fora: as URLs deles são
-    // tokens de vida curta (assinatura de 10 min no WatchPlay, video_url
-    // cifrado no FSHD, URLs Abyss no FilmeFlix, master com 15 min de vida
-    // no Pomfy, segmentos assinados com ~3 h no TopFlix), então uma URL
-    // guardada no cache pode expirar antes do uso (403 no play).
+    // WatchPlay, FSHD, FilmeFlix, Pomfy, TopFlix, TopFilmes, Seudorama,
+    // DoramaOnline e Kairou ficam fora: as URLs deles são tokens de vida
+    // curta (assinatura de 10 min no WatchPlay, video_url cifrado no
+    // FSHD, URLs Abyss no FilmeFlix, master com 15 min de vida no Pomfy,
+    // segmentos assinados com ~3 h no TopFlix, URL direta com ?expires=
+    // no TopFilmes, token do Blogger/Google Video no Seudorama, tokens
+    // assinados por episódio no DoramaOnline, mediaToken de vida curta
+    // no /api/proxy do Kairou), então uma URL guardada no cache pode
+    // expirar antes do uso (403 no play).
     // Por isso o cache guarda também tmdbId/display — no acerto de cache
     // os dois rodam frescos sem precisar resolver o meta de novo.
     const cached = cache.get(cacheKey);
@@ -162,7 +178,6 @@ function buildAddon() {
         { name: 'MovieBox', run: () => moviebox.getStreams(tmdbId, mediaType, season, episode, info) },
         { name: 'PrimeFlix', run: () => primeflix.getStreams(tmdbId, mediaType, season, episode, info) },
         { name: 'BRFlix', run: () => brflix.getStreams(tmdbId, mediaType, season, episode, info) },
-        { name: 'Kairou', run: () => kairou.getStreams(tmdbId, mediaType, season, episode, info) },
         { name: 'CineAgora', run: () => cineagora.getStreams(tmdbId, mediaType, season, episode, info) },
         { name: 'EmbedMovies', run: () => embedmovies.getStreams(tmdbId, mediaType, season, episode, info) },
         { name: 'RedeFlix', run: () => redeflix.getStreams(tmdbId, mediaType, season, episode, info) },
@@ -187,22 +202,36 @@ function buildAddon() {
       cache.set(cacheKey, { at: Date.now(), streams: baseStreams, tmdbId, display });
     }
 
-    // WatchPlay, FSHD, FilmeFlix, Pomfy e TopFlix: sempre frescos, fora do cache
+    // WatchPlay, FSHD, FilmeFlix, Pomfy, TopFlix, TopFilmes, Seudorama,
+    // DoramaOnline e Kairou: sempre frescos, fora do cache
     // (URLs com token de vida curta — WatchPlay: assinatura de 10 min;
     // FSHD: video_url cifrado que expira; FilmeFlix: URLs Abyss; Pomfy:
-    // master com 15 min de vida; TopFlix: segmentos assinados com ~3 h).
+    // master com 15 min de vida; TopFlix: segmentos assinados com ~3 h;
+    // TopFilmes: URL direta com ?expires=; Seudorama: token do Blogger
+    // e URLs do Google Video assinadas por request; DoramaOnline: tokens
+    // assinados por episódio; Kairou: mediaToken de vida curta no
+    // /api/proxy — v0.9.1, saiu do cache de 10 min).
     // Rodam a cada request, em paralelo, e entram por último.
     // O FSHD resolve por IMDb id, que chega no 5º argumento (info.imdbId).
     // O FilmeFlix busca por título+ano — chegam no 5º argumento via
     // `display` (title/year do meta), que existe nos dois ramos (cache
     // quente ou frio). O Pomfy resolve por TMDB id (1º argumento).
-    // O TopFlix busca por título+ano, como o FilmeFlix.
+    // O TopFlix busca por título+ano, como o FilmeFlix. O TopFilmes e o
+    // DoramaOnline buscam por título+ano, como o FilmeFlix. O Seudorama
+    // resolve por TMDB id (1º argumento), como o Pomfy. O Kairou usa o
+    // 5º argumento p/ o título (`{ title: display.title }` — o `info`
+    // do resolveInfo só existe no ramo de cache frio; o `display`
+    // existe nos dois ramos, e o provider só lê `.title` dele).
     const freshJobs = [
       { name: 'WatchPlay', run: () => watchplay.getStreams(tmdbId, mediaType, season, episode) },
       { name: 'FSHD', run: () => fshd.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
       { name: 'FilmeFlix', run: () => filmeflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'Pomfy', run: () => pomfy.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'TopFlix', run: () => topflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'TopFilmes', run: () => topfilmes.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'Seudorama', run: () => seudorama.getStreams(tmdbId, mediaType, season, episode) },
+      { name: 'DoramaOnline', run: () => doramasonline.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'Kairou', run: () => kairou.getStreams(tmdbId, mediaType, season, episode, { title: display.title }) },
     ];
     const freshResults = await Promise.all(freshJobs.map(async (job) => {
       const t0 = Date.now();

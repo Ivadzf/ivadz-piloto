@@ -1,5 +1,107 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.9.1 — TopFilmes + Seudorama + DoramaOnline + fix do Kairou (2026-12-08)
+
+**O que entrou** (`index.js` + `lib/proxy.js` + `package.json`, 15 providers):
+3 providers novos, todos frescos por request (fora do cache de 10 min),
+e o Kairou saiu do cache p/ o `freshJobs` (mediaToken de vida curta no
+`/api/proxy`). O formatador de bandeiras + qualidade no nome (pedido do
+Davi 2026-12-08, já no remoto desde a v0.9.0 — `originalLanguage` em
+`index.js` + lógica em `lib/streams.js`) foi só mantido. **Seekee ficou
+FORA** — qualidade baixa, decisão do Davi em 2026-12-08 (ver
+`LISTA-PORTAR.md` §3).
+
+**TopFilmes** (`providers/topfilmes.js`, filmes só, MP4 direto): busca
+`/busca?q=<título>` -> `/assistir/<slug>` -> `/player/?player=N` ->
+`<source src="//topfilmes.biz/direct/...?expires=...">` (o "MP4 direto"
+é um 302 p/ o MediaFire — o player segue o 302 sozinho). **Prova (VM):**
+CdD (título PT-BR) = **1 stream Dublado 720p**; HEAD com Range na URL
+-> **206 `video/mp4`** (seguindo o redirect). **O teste no celular é
+que decide** se o ExoPlayer/libmpv segue o 302 até o MediaFire sem
+engasgar. Sem `TMDB_API_KEY` o título chega em inglês pelo Cinemeta e
+a busca PT-BR não acha (mesma limitação do FilmeFlix/PrimeFlix).
+
+**Seudorama** (`providers/seudorama.js`, doramas/séries só): API pública
+`serv01.meusdoramas.club/posts/get-video.php` -> `video.g` do Blogger
+-> `streamingData` com itags progressivos (18=360p, 22=720p, 37=1080p),
+cada itag validado com HEAD + Range. **Prova (VM):** Pousando no Amor
+s1e1 (TMDB 94796) = **2 streams Legendado 720p + 360p, 206 `video/mp4`**
+(732.402.218 e 236.478.273 bytes totais); Round 6 s1e1 (TMDB 93405) =
+**2 streams Legendado 720p + 360p, 206 `video/mp4`** (621.711.553 e
+195.973.231 bytes). Detalhe: na 1ª rodada o Round 6 deu 0 — os 2 itags
+abortaram por timeout do fetch da VM ("This operation was aborted");
+no retry isolado, os 2 passaram de primeira (12 s). Latência 5–12 s
+na VM. **Sem legenda separada:** a página do Blogger não publica
+`captionTracks` — a legenda é a embutida no próprio arquivo; **confirmar
+no celular se a legenda aparece no player**.
+
+**DoramaOnline** (`providers/doramasonline.js`, doramas/séries só):
+busca `/?s=<título>` -> ficha -> episódio -> `doo_player_ajax` ->
+`embed_url` do booonceivu (com o `h` a mais, `hhttps://`) -> JSON com
+3 mídias HLS + legendas PT `.vtt`; qualidade lida do SPS H.264 do 1º
+segmento (`lib/h264.js`); HLS pelo proxy do addon. **Prova (VM):**
+Pousando no Amor s1e1 = **6 streams — Dublado/Legendado × 720p/540p/
+360p — + legenda PT `.vtt` (200, WEBVTT, 66.513 B)**. Segmento 0
+Dublado 720p = **200, 733.012 B, `video/mp2t`, 1º byte `0x47`** (o
+mesmo tamanho da prova anterior); LEG 720p = 744.104 B. **O dublado
+ENTROU:** nesta rodada o master + segmento 0 do DUBLADO deram 200 nas
+3 qualidades (na verificação anterior tinha dado 403 Akamai — o host
+rotacionou). **Fiação do proxy (`lib/proxy.js`):** o host da mídia
+MUDA A CADA REQUEST do booonceivu (mesmo path/hash, host diferente) —
+observados nesta rodada: `delivery-limit.c.123pelicula.com`,
+`data-limit-c.solo-latino.com`, `stream-limit-vid.321moviesfree.com`
+(antes: `delivery-limit.cuevana19.com`, `vod-limit-stream.
+dramasfree.com`, `c4-limit.cuevana4br.com`). Allowlist de hosts fixos
+quebraria na próxima rotação — a entrada `doramasonline` usa o regex
+`/^[a-z0-9]+-limit(-[a-z0-9]+)?\.[a-z0-9-]+\.com$/` com `hlsPaths:
+['/']` (o path é `/<32hex>/<hash>-<q>.m3u8`, sem prefixo fixo). O proxy
+NÃO virou aberto: o regex só casa esse padrão de host. **Achado da
+fiação:** o "master" do DoramaOnline é uma **media playlist** (435
+linhas `.ts` diretas, sem variantes) — o reescritor do master mandava
+linha solta p/ variante e quebraria o playback; `hlsMasterMapper`
+agora manda linha `.ts`/`.m4s` p/ a rota `seg` (FSHD/Pomfy não têm
+linha `.ts` no master, nada muda p/ eles). **Prova fim a fim pelo
+proxy local (porta 7102):** master via proxy **200 `#EXTM3U`, 435
+linhas reescritas p/ `seg`, 0 p/ `variant`**; segmento 0 via proxy
+**200 `video/mp2t`, 733.012 B, 1º byte `0x47`** (Referer = página do
+episódio, igual ao direto). Sem a entrada no proxy, o provider
+devolve `[]` por desenho (gate fail-closed). **O teste no celular/
+BeamUp continua sendo o decider p/ o dublado:** se der 403 lá,
+restringir a LEGENDADO depois (um filtro só, em `parsePlayerOptions`).
+
+**Kairou** (`providers/kairou.js`, fix aplicado + movido p/ o
+`freshJobs`): POST `/api/playback/session` -> 204 + Set-Cookie,
+extract com cookie -> 200 com `sources[]`. **Prova (VM):** CdD =
+**4 streams** (solstice 1080p Original HLS via proxy, jade 1080p
+Dublado HLS via proxy, coruja 720p Dublado HLS via proxy — servidor
+novo desde a prova anterior — arara 1080p Dublado MP4 direto) e BB
+1x1 = **4 streams** (os mesmos 4 servidores). **Correção na fiação:**
+a 1ª versão passava `info` no `freshJobs` e o Kairou falhava com
+`info is not defined` — o `info` do `resolveInfo` só existe no ramo
+de cache frio; o fix passa `{ title: display.title }` (o `display`
+existe nos dois ramos e o provider só lê `.title`). Confirmado no
+cache quente também (BB 1x1 repetido: Kairou fresco 4 streams).
+
+**E2E no servidor local (porta 7102, manifest 0.9.1,
+`org.ivadz.kingcine`, landing 200):** CdD = **8 streams** (TopFilmes 0
+— título em inglês sem `TMDB_API_KEY`, artefato conhecido da VM);
+BB 1x1 = **22 streams** (Kairou fresco 4, FSHD 1, TopFlix 1, Pomfy 1,
+WatchPlay 1 + 13 do cache); Round 6 s1e1 (`tt10919420:1:1`) = **11
+streams** (Seudorama fresco 2, Kairou fresco 3). BB 1x1 repetido
+(cache quente) = 22 streams em 13,3 s, Kairou fresco 4. **Artefato da
+VM (não regressão):** Pousando no Amor pelo addon (`tt10887210:1:1`)
+deu 0 — o Cinemeta não tem meta p/ esse IMDb id (`Cinemeta sem meta
+para tt10887210`); o provider direto por TMDB id funciona (prova
+acima). O DoramaOnline/TopFilmes via addon na VM dão 0 pelo título
+em inglês (sem chave) — no BeamUp a chave está setada.
+
+**Pendente do Davi:** `git pull` + `git push beamup main` e testar no
+celular — CdD (TopFilmes: o 302 p/ o MediaFire toca? Kairou: a sessão
+passa do IP do BeamUp? o `/api/proxy` exige o cookie no playback?),
+Round 6 s1e1 (Seudorama: a legenda embutida aparece?), Pousando no
+Amor s1e1 (DoramaOnline: o dublado toca do BeamUp? TopFilmes e
+DoramaOnline com o título em PT-BR pela chave do servidor).
+
 ## v0.9.0 — TopFlix (topflix.actor, filmes + séries Dublado/Legendado) (2026-12-07)
 
 **Provider novo** (`providers/topflix.js` + `lib/h264.js`, 12º provider):

@@ -1162,3 +1162,67 @@ e com o formatador novo.
 **REMOVIDA em 2026-12-08** (ver fim da seção): rota apagada
 (`lib/probe.js` apagado, mount retirado de `index.js`); a versão do
 manifest continua **0.9.1**.
+
+## Probe temporário — RedeCanais, domínio novo (2026-12-08, sem bump de versão)
+
+**Aprovado pelo Davi em 2026-12-08 (mudança de domínio do RedeCanais:
+`www.redecanais.is`).** Rota temporária de diagnóstico, p/ testar se
+o IP do BeamUp passa no domínio novo, onde os espelhos antigos não
+passavam (ver `GUIREPO-REDECANAIS-ANALISE.md`: www10 e .ga davam
+challenge 403, e a probe no BeamUp em 2026-12-06 provou que o IP do
+servidor não passa; os dois `.by` da rota Vulgata deram timeout). O
+RedeCanais é TV ao vivo (canais), não filmes/séries — a probe é SÓ
+diagnóstico de alcançabilidade do BeamUp; não é para portar nada. A
+versão do manifest continua **0.9.3**.
+
+- `GET /_probe-redecanais` — homepage do domínio novo + controles dos
+  antigos em paralelo, depois a cadeia do site novo em sequência:
+  `list` (`/canais-de-tv/`, nº de links de canal + amostra), `channel`
+  (1 página de canal: `hasPlayerApi`/`playerApi`/`option` do DooPlayer
+  e/ou `playerKind` + `playerHost`/`playerPath` do iframe
+  `live.php`/`server.php`/`player3`, `hasSrcVar`, `hasM3u8`), `api`
+  (só no ramo DooPlayer: status da API + `embedHost`/`embedPath`) e
+  `embed` (1 salto no player: status, `challenge`, `hasSrcVar`,
+  `hasM3u8`). Devolve JSON com `failedAt` (null se todos os passos
+  rodaram; o nome do passo que travou por erro de rede/timeout — um
+  403/challenge NÃO é `failedAt`, é resultado medido) e `totalMs`.
+  Timeout de 4 s por passo + teto global de ~9,5 s (o front-proxy do
+  BeamUp mata a resposta com ~13 s sem primeiro byte); passo que
+  estoura o timeout fica com `timeout: true` e os dependentes com
+  `skipped: true`.
+
+**ADAPTAÇÃO — o domínio novo NÃO é o mesmo site dos espelhos
+antigos** (achado do teste local, 2026-12-08): a homepage responde
+200 da VM (sem challenge), mas é um catálogo VOD (filmes/séries/
+animes, links `..._hash.html`, sem `wp-content`, sem
+`dtAjax`/`player_api` e sem nenhum link `/ao-vivo/`); a lista de
+canais vive em `/canais-de-tv/` (mesmo caminho do espelho .ga) e, da
+VM, essa página cai no challenge ("Attention Required!"). O player do
+site novo usa iframe `live.php`/`player3` (um script na homepage
+procura `iframe[src*="live.php"]` / `player3`) — o estilo do player
+da rota Vulgata, não o DooPlayer. Por isso a probe mede a cadeia REAL
+do domínio novo (homepage → `/canais-de-tv/` → canal → 1 salto no
+iframe do player), com o ramo DooPlayer mantido por precaução caso a
+página do canal traga `dtAjax.player_api`.
+
+**NÃO é proxy aberto:** URLs fixas em `lib/probe.js`, sem parâmetro de
+URL livre; a rota devolve só status/bytes/flags (e host+caminho do
+player, sem query), nunca o corpo da resposta nem URLs assinadas.
+
+**Teste local (VM, porta 7103, antes do commit):** `/_probe-redecanais`
+→ 200 em 4,4 s; homepage 200 (215.533 bytes, `challenge: false`,
+`hasCanaisLink: true`); controles: www10 instável (403 challenge numa
+rodada, erro de conexão na outra) e `.ga` 200 (215.533 bytes — o .ga
+hoje é só um alias: 301 → `agenda-cultural-sul.pages.dev` → 302 →
+`www.redecanais.is`, o fetch seguiu os redirects e caiu na homepage
+nova); `list` (`/canais-de-tv/`) 403, 5.672 bytes, `challenge: true`
+(como esperado da VM); `channel`/`api`/`embed` skipped (sem lista de
+canais); `failedAt: null`. Manifest 0.9.3.
+
+**Resultado do BeamUp (2026-12-08):** _pendente — aguardando deploy
+do Davi (`git pull` + `git push beamup main`) e o GET em
+`https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/_probe-redecanais`._
+Se a `list` der 200 sem challenge no BeamUp, o bloqueio caiu p/ o
+domínio novo (e a cadeia do canal passa a ser mensurável); se der 403
+`challenge: true` como na VM, o bloqueio continua e o RedeCanais
+segue NÃO PORTÁVEL do BeamUp.

@@ -1219,10 +1219,6 @@ nova); `list` (`/canais-de-tv/`) 403, 5.672 bytes, `challenge: true`
 (como esperado da VM); `channel`/`api`/`embed` skipped (sem lista de
 canais); `failedAt: null`. Manifest 0.9.3.
 
-**Resultado do BeamUp (2026-12-08):** _pendente — aguardando deploy
-do Davi (`git pull` + `git push beamup main`) e o GET em
-`https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/_probe-redecanais`._
-Se a `list` der 200 sem challenge no BeamUp, o bloqueio caiu p/ o
-domínio novo (e a cadeia do canal passa a ser mensurável); se der 403
-`challenge: true` como na VM, o bloqueio continua e o RedeCanais
-segue NÃO PORTÁVEL do BeamUp.
+**Resultado do BeamUp (2026-12-08):** `/_probe-redecanais` rodou do BeamUp e **fechou o veredito — o bloqueio NÃO caiu**: a `list` (`/canais-de-tv/`) deu 403 com challenge do Cloudflare também do IP do BeamUp. O domínio novo não é o mesmo site (catálogo VOD, player `live.php`/`player3`), mas a página de canais continua barrada — RedeCanais segue **NÃO PORTÁVEL** do servidor.
+
+**Remoção da probe (2026-12-08):** rota `/_probe-redecanais` removida (`lib/probe.js` apagado do remoto + mount retirado do `index.js`, mesmo padrão das remoções Doramogo/Mega Filmes, Rivo e TopFilmes) — a probe cumpriu o papel, veredito fechado.

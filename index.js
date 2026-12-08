@@ -89,7 +89,6 @@ const topfilmes = require('./providers/topfilmes');
 const seudorama = require('./providers/seudorama');
 const doramasonline = require('./providers/doramasonline');
 const { proxyRouter } = require('./lib/proxy');
-const { probeRouter } = require('./lib/probe'); // TEMPORÁRIO: probe do RedeCanais (2026-12-08) — remover depois que rodar do BeamUp
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
 // quando a chave vem de variável de ambiente — nunca embutida no código.
@@ -379,10 +378,6 @@ if (require.main === module) {
   // /proxy/<provider>/hls/* e /proxy/fshd/mp4 servem a mídia pelo
   // BeamUp (ver lib/proxy.js).
   app.use(proxyRouter);
-  // Probe TEMPORÁRIA de diagnóstico do RedeCanais (2026-12-08):
-  // GET /_probe-redecanais — ver lib/probe.js. Remover depois que
-  // rodar do BeamUp (mesmo padrão das probes do Rivo/TopFilmes).
-  app.use(probeRouter);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

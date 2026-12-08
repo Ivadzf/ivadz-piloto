@@ -770,3 +770,79 @@ T02•E03
   Dexter T2E3 agora toca no AOTV (o UA precisa chegar ao manifest e
   aos segmentos no ExoPlayer).
 - Kairou 403 só na VM; RedeFlix 0 na VM (host incerto, ver v0.3.0).
+
+## v0.9.1 (em andamento) — formatador: bandeiras + qualidade no nome
+
+**Pedido do Davi (2026-12-08, com prints do BestCine e do FenixFlix
+p/ Homem-Aranha: Um Novo Dia):** (1) quando o conteúdo é legendado,
+aparece a bandeira do idioma ORIGINAL com um "Legendado" do lado, igual
+ao BestCine (`🇺🇸 Legendado [L]`); (2) a qualidade aparece do lado do
+nome King Cine, igual ao FenixFlix (`FenixFlix 4K`).
+
+**Implementação (`lib/streams.js` + `index.js`, ainda sem bump de versão
+— a v0.9.1 só fecha quando CineJoy/Kairou pousarem):**
+- Nome da stream: `👑 King Cine 720p` / `👑 King Cine 1080p` /
+  `👑 King Cine 4K` (2160p vira "4K", estilo FenixFlix); sem resolução
+  conhecida, só `👑 King Cine`. A 1ª linha do título (qualidade) SAIU —
+  não repete o que já está no nome.
+- Áudio na linha `🎞️`: Dublado → `🇧🇷 Dublado` (o dublado é PT-BR);
+  Legendado/Original → bandeira do idioma ORIGINAL do conteúdo
+  (`display.originalLanguage`, do TMDB quando a chave existe — no
+  BeamUp ela existe): `🇺🇸 Legendado` p/ conteúdo em inglês, `🇧🇷
+  Legendado` p/ Cidade de Deus, `🇰🇷 Original` p/ coreano; sem idioma
+  conhecido, cai em `🇺🇸` (caso mais comum). Outros idiomas pela palavra
+  do rótulo (`Hindi Dub` → `🇮🇳`, `Russian Dub` → `🇷🇺`...).
+- `index.js`: `display` agora carrega `originalLanguage`
+  (`info.originalLanguage || null`).
+
+**Testes locais (VM, `node -e` chamando `toStremioStream` direto —
+8 casos + ordem):** CdD Dublado → nome `👑 King Cine 720p`, `🎞️ Filme ·
+🇧🇷 Dublado`; BB Legendado (en) → `👑 King Cine 1080p`, `🎞️ Série · 🇺🇸
+Legendado` + `T01•E01`; CdD Legendado (pt) → `🇧🇷 Legendado`; Original
+(ko) → `🇰🇷 Original Audio`; 4K Dublado → nome `👑 King Cine 4K`;
+Hindi Dub → `🇮🇳 Hindi Dub`; sem qualidade → nome sem sufixo;
+Legendado sem idioma → `🇺🇸 Legendado` (fallback). Ordem de áudio
+intacta: Dublado → Legendado → Original (as bandeiras não quebram o
+`audioRank`, que lê o texto depois do `·`).
+
+**Pendente:** deploy (só com o resto da v0.9.1) + teste no celular.
+**Rota `.mp4` PROVADA nos dois apps (2026-12-08):** Homem-Aranha: Um
+Novo Dia tocou no AOTV e o filme novo do Street Fighter tocou no Nuvio
+— os dois via King Cine, confirmados por ele. (O print anterior, com
+Retomar de 3:40, mostrava cartões BestCine/FenixFlix — este teste é o
+do King Cine.)
+
+## Probe temporário — Doramogo + Mega Filmes HD (2026-12-08, sem bump de versão)
+
+**Aprovado pelo Davi em 2026-12-08 ("Pode fazer a probe deles").** Rotas
+temporárias de diagnóstico, p/ testar se o IP do BeamUp passa onde a VM
+não passa. **REMOVER após o probe** (como `/_probe`, `/_probe-netcine` e
+`/_probe-abyss`). A versão do manifest continua **0.9.0**.
+
+- `GET /_probe-doramogo` — Doramogo, Conspiração do Amor S01E02.
+  Devolve JSON com: `m3u8` (status, bytes, content-type, `#EXTM3U`,
+  nº de segmentos) + `segment` (status, bytes, content-type, md5,
+  `isDecoy`). Decoy conhecido (VM): 191.572 bytes, md5
+  `e660ca41777183dc9d9b917d8a59d4ed`. Se `isDecoy: true` no BeamUp, o
+  port morre; se vier md5 diferente, o vídeo real passou.
+- `GET /_probe-megafilmes` — Mega Filmes HD, BB 1x1 via
+  `myembed.biz/serie/1396/1/1`. Devolve JSON com `embed` (status,
+  bytes, content-type, `isParked`, `hasM3u8`, `hasMp4`, `hasJwplayer`).
+  Página estacionada "Investidor.blog" na VM: 94.951 bytes. Se no BeamUp
+  `isParked: false` e aparecer `m3u8`/`jwplayer`, o IP passou.
+
+**NÃO é proxy aberto:** URLs fixas em `lib/probe.js`, sem parâmetro de
+URL livre; as rotas devolvem só status/bytes/flags, nunca o corpo do vídeo.
+
+**Teste local (VM, porta 7100, antes do commit):** `/_probe-doramogo` →
+m3u8 200, 10.419 bytes, `#EXTM3U`, 367 segmentos; segmento 200, 191.572
+bytes, md5 `e660ca41…` (`isDecoy: true`, como esperado da VM).
+`/_probe-megafilmes` → 200, 94.951 bytes, `isParked: true` (como
+esperado da VM).
+
+**Depois do deploy, rodar no BeamUp (ex.: no navegador do celular):**
+
+```
+https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/_probe-doramogo
+https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/_probe-megafilmes
+```

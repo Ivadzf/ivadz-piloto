@@ -1222,3 +1222,62 @@ canais); `failedAt: null`. Manifest 0.9.3.
 **Resultado do BeamUp (2026-12-08):** `/_probe-redecanais` rodou do BeamUp e **fechou o veredito — o bloqueio NÃO caiu**: a `list` (`/canais-de-tv/`) deu 403 com challenge do Cloudflare também do IP do BeamUp. O domínio novo não é o mesmo site (catálogo VOD, player `live.php`/`player3`), mas a página de canais continua barrada — RedeCanais segue **NÃO PORTÁVEL** do servidor.
 
 **Remoção da probe (2026-12-08):** rota `/_probe-redecanais` removida (`lib/probe.js` apagado do remoto + mount retirado do `index.js`, mesmo padrão das remoções Doramogo/Mega Filmes, Rivo e TopFilmes) — a probe cumpriu o papel, veredito fechado.
+
+## Probe temporária — HypeFlix VIP (2026-12-08, sem bump de versão)
+
+**Aprovado pelo Davi em 2026-12-08 ("Pode criar a probe").** Rota
+temporária de diagnóstico, p/ testar se o IP do BeamUp passa no
+`hypeflixvip.com`, onde da VM dá Cloudflare 403 total (ver
+`HYPEFLIX-REDEFLIX-LEVA.md` §2: 403, 25 bytes, "Your request was
+blocked.", em todas as rotas, com qualquer UA; só o `/robots.txt`
+passa). O vip é WordPress/DooPlay PT-BR, gratuito, mesmo título do
+`hypeflix.club` (instalações separadas, sem o ad-gate do club); o
+player da rede é o `myembed.biz`, já no NÃO PODE por gate de IP
+(precedente Mega Filmes: página estacionada, 200, 94.951 bytes,
+"Investidor.blog"). A versão do manifest continua **0.9.3**.
+
+- `GET /_probe-hypeflixvip` — a cadeia do vip em sequência:
+  `homepage` (`GET https://www.hypeflixvip.com/`), `title` (página do
+  Cidade de Deus, `/filmes/cidade-de-deus/`, extrai o `data-post`),
+  `api` (`GET /wp-json/dooplayer/v2/<id>/movie/1`, extrai o
+  `embed_url` — devolve só `embedHost`/`embedPath`, sem query),
+  `embed` (1 salto no embed: status, `challenge`, `isParked`,
+  `hasM3u8`) e `video` (só se o embed trouxer URL direta `.m3u8`/
+  `.mp4`: +1 fetch p/ provar o vídeo final — master 200 + `#EXTM3U`
+  ou MP4 206 com 1 byte-range). Devolve JSON com `failedAt` (null se
+  todos os passos rodaram; o nome do passo que travou por erro de
+  rede/timeout — um 403/challenge NÃO é `failedAt`, é resultado
+  medido) e `totalMs`. Timeout de 4 s por passo + teto global de
+  ~9,5 s (o front-proxy do BeamUp mata a resposta com ~13 s sem
+  primeiro byte); passo que estoura o timeout fica com `timeout:
+  true` e os dependentes com `skipped: true`.
+
+**NÃO é proxy aberto:** URLs fixas em `lib/probe.js`, sem parâmetro de
+URL livre; a rota devolve só status/bytes/flags (e host+caminho do
+player/vídeo, sem query), nunca o corpo da resposta nem URLs
+assinadas.
+
+**Teste local (VM, porta 7105, antes do commit):**
+`/_probe-hypeflixvip` → 200 em 1,7 s (`totalMs: 1668`); homepage
+403, 25 bytes, `challenge: false` (como esperado da VM — o bloqueio
+de datacenter); `title`/`api`/`embed`/`video` skipped (homepage HTTP
+403 / sem página do título / sem embed_url / sem embed);
+`failedAt: null`. Manifest 0.9.3.
+
+**Como ler o resultado do BeamUp:** `GET
+https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/_probe-hypeflixvip`
+— se a homepage der **200 sem challenge**, o bloqueio caiu p/ o
+BeamUp e a cadeia passa a ser mensurável (`title` → `data-post`,
+`api` → `embed_url`, `embed` → myembed, `video` → prova final); se
+der **403 igual à VM**, o bloqueio continua e o HypeFlix VIP segue
+**NÃO PORTÁVEL** do BeamUp; e se o BeamUp passar no site mas o
+myembed devolver a página estacionada (`isParked: true`), o port
+morre aí.
+
+**Resultado do BeamUp (2026-12-08):** _pendente — aguardando deploy
+do Davi._
+
+**Remoção da probe (2026-12-08):** _pendente — remover depois que o
+veredito fechar (`lib/probe.js` apagado do remoto + mount retirado
+do `index.js`, mesmo padrão das remoções Doramogo/Mega Filmes, Rivo,
+TopFilmes e RedeCanais)._

@@ -89,6 +89,7 @@ const topfilmes = require('./providers/topfilmes');
 const seudorama = require('./providers/seudorama');
 const doramasonline = require('./providers/doramasonline');
 const { proxyRouter } = require('./lib/proxy');
+const { probeRouter } = require('./lib/probe'); // TEMPORÁRIO: probe do HypeFlix VIP (2026-12-08, remover depois que rodar do BeamUp)
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
 // quando a chave vem de variável de ambiente — nunca embutida no código.
@@ -377,6 +378,9 @@ if (require.main === module) {
   // Proxy de mídia (v0.6.0 FSHD, v0.8.0 Pomfy) antes do router do SDK:
   // /proxy/<provider>/hls/* e /proxy/fshd/mp4 servem a mídia pelo
   // BeamUp (ver lib/proxy.js).
+  // Probe temporária do HypeFlix VIP (2026-12-08, remover depois que
+  // rodar do BeamUp): GET /_probe-hypeflixvip.
+  app.use(probeRouter);
   app.use(proxyRouter);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {

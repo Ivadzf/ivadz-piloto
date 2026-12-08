@@ -1025,3 +1025,16 @@ resposta nem URLs assinadas (só o host final do probe e o slug).
 hit `cidade-de-deus`), ficha 200 (55.672 bytes, 1 link dub, 0 leg),
 player 200 (1 source 720p), probe 206 `video/mp4`
 (`download938.mediafire.com`), provider 1 stream. Manifest 0.9.1.
+
+**Resultado do BeamUp (2026-12-08):** `/_probe-topfilmes` → TUDO
+PASSOU em 4.593 ms: search 200 (1 cartão, `isChallenge: false`),
+ficha 200 (1 link dub), player 200 (1 source 720p), probe HEAD 206
+`video/mp4` no MediaFire, provider `getStreams` real 1 stream,
+`failedAt: null`. **Conclusão: o TopFilmes FUNCIONA do BeamUp.** O
+"0 streams" que o Davi viu no CdD era a lista servida de um cache
+(edge): com `?nocache=1` a lista fresca traz 21 streams COM TopFilmes
+e com o formatador novo.
+
+**REMOVIDA em 2026-12-08** (ver fim da seção): rota apagada
+(`lib/probe.js` apagado, mount retirado de `index.js`); a versão do
+manifest continua **0.9.1**.

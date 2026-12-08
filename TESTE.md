@@ -1,5 +1,97 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.9.5 — RedeCanais Builders (provider novo, filmes + séries VOD) (2026-12-08)
+
+**Aprovado pelo Davi em 2026-12-08** (o "vai" do port + escopo
+**VOD SÓ** — a TV ao vivo, 127 canais via RedeFlix pago/Turnstile,
+fica p/ atualização futura e NÃO entra neste commit: nem rota, nem
+provider de canais, nem menção no código do provider). **O que
+entrou** (`providers/redecanaisbuilders.js` novo + `lib/h264.js` +
+`index.js` + `package.json` + `TESTE.md` + `LISTA-PORTAR.md`, 17
+providers): o RedeCanais Builders como provider fresco por request
+(fora do cache de 10 min — a URL do R2 é assinada e expira em 5 h),
+filmes + séries, MP4 direto, sem proxy. Sem mudar README. **Não
+mexe na probe do `.in`**: `lib/probe.js` + mount + seção de probe
+neste arquivo são do outro agente (em paralelo) e continuam intactos.
+
+**Cadeia do provider** (`providers/redecanaisbuilders.js`): caminho
+principal **vid direto pelo TMDB id** — filme `m<tmdb>.mp4` (CdD =
+`m598.mp4`), série `e<tmdb>-<s>-<e>.mp4` (BB 1x1 = `e1396-1-1.mp4`)
+→ `GET /player3/server.php?action=resolve&vid=<vid>&audio=dub` →
+200 JSON `{ok:true, src}` (R2 assinado, `cinevods/filmes/598.mp4` /
+`cinevods/series/1396/t1/e1.mp4`, `X-Amz-Expires=18000`) → GET com
+Range 0–65535 na URL assinada → **206 `video/mp4` + `ftyp`**. O
+mesmo request já traz o `avcC` (moov faststart no início do arquivo)
+e a qualidade é lida do SPS (mesmo parser de `lib/h264.js` do
+TopFlix — o `parseSps`/`removeEmulationPrevention` passaram a ser
+exportados; 1 linha em `lib/h264.js`). HEAD NÃO serve: a assinatura
+quebra no HEAD (403) — por isso GET com Range. **Áudio:** dub e leg
+resolvem p/ o **mesmo arquivo** (provado nos 2 títulos) — resolve
+`dub` primeiro e só tenta `leg` se o `dub` falhar; resolver o `leg`
+depois de um `dub` OK só devolveria a mesma URL. **1 stream por
+título/episódio**, rotulado pelo áudio que resolveu. **Fallback**
+(se o vid direto não resolver): busca
+`GET /search.php?keywords=<título PT-BR>` → ficha (filme) ou lista
+de episódios → página do episódio (série) → `vid` do iframe
+`/player3/server.php?...vid=<vid>` → resolve. **Qualidade real do
+SPS, não do rótulo do site:** CdD e BB 1x1 são **1280×720** no
+arquivo, apesar de a ficha dizer "1080p" — o cartão mostra 720p.
+Mesma limitação do TopFlix/FilmeFlix: a busca de fallback é por
+título PT-BR — sem `TMDB_API_KEY` o título chega em inglês pelo
+Cinemeta e a busca não acha; com a chave, funciona. O caminho
+direto (vid por TMDB id) não tem essa limitação.
+
+**Dois bugs achados e corrigidos no teste local (antes do commit):**
+1. O `parseSps` espera o SPS **sem** o byte de header do NAL (0x67)
+   — a 1ª versão passava o SPS inteiro e a qualidade saía errada
+   (CdD "32p", BB "2160p"); corrigido p/ `sps.subarray(1)`, mesmo
+   corte do `resolutionFromTs`.
+2. O parse da busca assumia o título no texto da âncora — o markup
+   real é `<span>Cidade de Deus - 2002 - 1080p (Dublado)</span> -
+   <a>Acessar</a>` (e o cartão de série é `Breaking Bad (Dublado)`,
+   sem ano); corrigido p/ ler o `<span>` anterior e tirar o sufixo
+   `(Dublado)/(Legendado)`.
+
+**Teste local (VM, antes do commit):** `node --check` OK em
+`index.js`, `lib/h264.js` e `providers/redecanaisbuilders.js`;
+`package.json` válido. **Fixtures** (markup real da busca, iframe
+da ficha, links de episódios): `buildVid` (m598.mp4, e1396-1-1.mp4,
+série sem s/e → null), `parseSearchResults` (CdD 2002 + BB lista),
+`extractVid` (m598.mp4), `parseEpisodeLinks` (1x1, 1x2),
+`qualityFromHeight` (1080p/720p/Auto). **Ao vivo da VM
+(`getStreams` direto):** CdD = **1 stream Dublado 720p em 2,6–4,3 s**
+(R2 re-checado: 206 `video/mp4`, `ftyp`, 1.024 bytes); BB 1x1 = **1
+stream Dublado 720p em 1,5–3,1 s** (R2 re-checado: 206 `video/mp4`,
+`ftyp`); tmdb inexistente → `[]`; série sem s/e → `[]`.
+**Fallback ao vivo:** `searchVid` CdD → `m598.mp4`, BB 1x1 →
+`e1396-1-1.mp4`, BB 1x2 → `e1396-1-2.mp4`, inexistente → null.
+**E2E no servidor local (porta 7108, manifest 0.9.5,
+`org.ivadz.kingcine`, landing 200, `/_probe-redecanaisin` 200 —
+probe do outro agente intacta):** CdD = 6 streams, com o
+RedeCanaisBuilders no cartão certo (`👑 King Cine 720p`, `🎬 City of
+God (2004)`, `🎞️ Filme · 🇧🇷 Dublado`, `⚡ Servidor:
+RedeCanaisBuilders`, MP4 direto do R2), em **9,4 s**; BB 1x1 = 15
+streams, com o RedeCanaisBuilders (`👑 King Cine 720p`, `🎬 Breaking
+Bad (2008)`, `T01•E01`, `🎞️ Série · 🇧🇷 Dublado`, `⚡ Servidor:
+RedeCanaisBuilders`), em **11,0 s**. **Ressalva honesta:** nas 2
+primeiras rodadas via addon o RedeCanaisBuilders abortou (10 s no
+fetch interno, depois 12 s no teto do job) — contenção da VM com 17
+providers em paralelo: na mesma hora o `resolve` via curl variou de
+1,5 s a 5,8 s e outros 8 providers também bateram no teto de 12 s
+(MovieBox, PrimeFlix, BRFlix, EmbedMovies, RedeFlix, WatchPlay,
+Kairou, HypeFlixVIP). Isolado, o provider resolve em 1,5–4,3 s (5
+medições). No BeamUp (mais rápido que a VM, e sem os 17 em paralelo
+pesando no mesmo egress) ele tem mais folga — mas o vivo é o decider:
+se o RedeCanaisBuilders sumir da lista no frio, olhar o log
+(`[stream] ... RedeCanaisBuilders (fresco) ... em NNNms`).
+
+**Pendente:** deploy (`git pull` + `git push beamup main`, no
+Termux do Davi) + teste no celular (CdD e BB 1x1 no Nuvio: o cartão
+`👑 King Cine 720p` `🇧🇷 Dublado` `⚡ Servidor: RedeCanaisBuilders`
+deve aparecer e tocar — MP4 direto do R2, sem proxy; se não
+aparecer, ver no log do BeamUp se o `resolve` passou do IP do
+servidor — a cadeia está provada da VM, mas o BeamUp é o decider).
+
 ## v0.9.4 — HypeFlix VIP (provider novo, filmes) + remoção da probe (2026-12-08)
 
 **Aprovado pelo Davi em 2026-12-08** (o "vai" do port, após a probe

@@ -987,3 +987,41 @@ servidores (Oracle, Phoenix, Kraken, Titan, Zenith) para CdD (filme
 "só IP residencial/móvel" e o MovieBox fica. Rota removida do repo
 (`lib/probe.js` apagado, mount retirado de `index.js`); a versão do
 manifest continua **0.9.0**.
+
+## Probe temporário — TopFilmes (2026-12-08, sem bump de versão)
+
+**Aprovado pelo Davi em 2026-12-08 ("Pode criar a probe do TopFilmes").**
+Rota temporária de diagnóstico, p/ descobrir por que o TopFilmes dá 0
+streams p/ CdD no servidor vivo (lista do CdD: 18 streams, TopFilmes
+ausente em 2 fetches seguidos), mas funciona da VM (1 stream Dublado
+720p em ~7 s; o `/direct` dá 302 p/ o MediaFire e o HEAD com Range
+volta 206 `video/mp4`). O site está atrás de Cloudflare — a suspeita é
+o IP do BeamUp ser barrado na busca (challenge) ou o MediaFire barrar
+o probe (403 → o provider descarta a stream). A versão do manifest
+continua **0.9.1**.
+
+- `GET /_probe-topfilmes` — CdD (filme 598, título PT-BR "Cidade de
+  Deus", ano 2002), cadeia passo a passo com timeout de 5 s por passo
+  (o front-proxy do BeamUp mata a resposta com ~13 s sem primeiro
+  byte; a chamada real ao provider roda em paralelo com os passos, p/
+  o tempo total ficar no máximo dos dois). Devolve JSON com: `search`
+  (status, bytes, nº de cartões, `isChallenge`, ms), `ficha` (status,
+  bytes, links dub/leg, ms), `player` (status, bytes, nº de `<source>`
+  MP4, qualidade, ms), `probe` (status do HEAD Range no `/direct`
+  seguindo o 302, content-type, host final, ms) e `provider` (resultado
+  da chamada real a `getStreams(598, 'movie', …, {title: 'Cidade de
+  Deus', year: 2002})` — nº de streams, ms). Se um passo falhar, a
+  cadeia aborta ali (`failedAt` + `error`) e os passos seguintes não
+  são tentados. Se o `search` der 200 com 0 cartões e `isChallenge:
+  true`, é o Cloudflare barrando o IP do BeamUp; se o `probe` der 403,
+  é o MediaFire barrando o IP do BeamUp.
+
+**NÃO é proxy aberto:** URLs fixas em `lib/probe.js`, sem parâmetro de
+URL livre; a rota devolve só status/bytes/flags, nunca o corpo da
+resposta nem URLs assinadas (só o host final do probe e o slug).
+
+**Teste local (VM, porta 7101, antes do commit):** `/_probe-topfilmes` →
+200 em 8,1 s; search 200 (39.056 bytes, 1 cartão, `isChallenge: false`,
+hit `cidade-de-deus`), ficha 200 (55.672 bytes, 1 link dub, 0 leg),
+player 200 (1 source 720p), probe 206 `video/mp4`
+(`download938.mediafire.com`), provider 1 stream. Manifest 0.9.1.

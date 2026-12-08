@@ -1,5 +1,47 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.9.6 — registro no stremio-addons.net (campo `stremioAddonsConfig` no manifest) (2026-12-08)
+
+**Pedido pelo Davi em 2026-12-08** (ele passou a assinatura). **O que
+entrou** (`index.js` + `package.json` + `TESTE.md`, sem provider novo
+— continuam 17, sem mudança nos streams): o campo
+`stremioAddonsConfig` no MANIFEST, com `issuer:
+https://stremio-addons.net` e a assinatura JWE emitida pelo site p/
+o dono do addon ecoar no manifest (fluxo documentado de
+registro/claim do stremio-addons.net; vários addons públicos fazem o
+mesmo). A assinatura é pública por construção e vinculada à URL
+deste manifest — commitar no repo é o uso pretendido. **Versão
+0.9.6** (`package.json` + `index.js`, mesmo padrão das v0.9.1–v0.9.5;
+`package-lock.json` continua com a versão antiga, como nas
+anteriores). README.md e LISTA-PORTAR.md NÃO foram tocados.
+
+**Por que o campo passa sem workaround:** o SDK serve o manifest
+verbatim no `/manifest.json` (`getRouter` faz
+`JSON.stringify(manifest)` sem filtrar campos desconhecidos; o
+linter só valida os campos conhecidos e ignora o resto; o
+`AddonInterface` copia o manifest com `Object.assign`) — verificado
+no código do SDK em `node_modules/stremio-addon-sdk/src/` e
+confirmado no manifest servido. O manifest com o campo tem 655
+bytes, longe do teto de 8 KB do SDK.
+
+**Teste local (VM, antes do commit):** `node --check` OK em
+`index.js`; servidor local porta 7109: manifest **0.9.6** com
+`"stremioAddonsConfig"` + `issuer` + assinatura COMPLETA conferida
+byte a byte contra a do brief (`curl -s
+http://localhost:7109/manifest.json | grep -o '"issuer"'` também
+retorna `"issuer"`). **Regressão CdD (tt0317248):** frio = 1 stream
+(WatchPlay) em 13,0 s; quente = 5 streams (Kairou 4 + WatchPlay 1)
+em 12,0 s. A contagem baixa é contenção da VM na hora (10 providers
+bateram no teto de 12 s na 1ª rodada — mesmo padrão da ressalva da
+v0.9.5), não da mudança: o commit só toca o objeto do manifest,
+nenhum provider foi alterado, e o pipeline de streams funcionou de
+ponta a ponta nas 2 rodadas. **Verificar no vivo depois do deploy:**
+`curl -s https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/manifest.json | grep stremioAddonsConfig`.
+
+**Pendente:** deploy (`git pull` + `git push beamup main`, no
+Termux do Davi) + conferência no vivo (comando acima) + checar se o
+addon aparece como registrado no stremio-addons.net.
+
 ## v0.9.5 — RedeCanais Builders (provider novo, filmes + séries VOD) (2026-12-08)
 
 **Aprovado pelo Davi em 2026-12-08** (o "vai" do port + escopo

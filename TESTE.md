@@ -1,5 +1,37 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## Probe temporário — MegaEmbed proxy hls.php no BeamUp (2026-12-09, sem bump de versão)
+
+**Aprovado pelo Davi em 2026-12-09 ("testa o Proxy no beamup antes do
+Megaembed virar provider").** Rota temporária de diagnóstico, p/ testar
+se o IP do BeamUp passa no proxy `hls.php` do MegaEmbed, onde a VM dá
+403. **NÃO remover neste commit** — a remoção vem depois que o Davi
+deployar e a probe for lida no vivo. A versão do manifest continua
+**0.9.9**.
+
+- `GET /_probe-megaembed` — Cidade de Deus (filme 598, fixo). Cadeia:
+  embed `mgeb.lat/embed/598` → `var sources` → entrada do proxy
+  `hls.php` → HEAD + GET da playlist (Referer `embedplayer2.xyz`) →
+  HEAD + GET do 1º segmento (Range 0–65535). A fonte direta uqload NÃO
+  é testada (já provada da VM, ver `MEGAEMBED-ANALISE.md`). Devolve
+  JSON com `verdict`: `proxy-ok` (playlist + segmento 200/206, 1º byte
+  `0x47`) / `proxy-blocked` (403 na playlist ou no segmento) /
+  `embed-failed`, com o status de cada passo.
+
+**NÃO é proxy aberto:** URLs fixas em `lib/probe.js`, sem parâmetro de
+URL livre; a rota devolve só status/bytes/flags, nunca o corpo da mídia
+nem URLs assinadas completas (só host + padrão do path).
+
+**Teste local (VM, antes do commit):** `/_probe-megaembed` → 200 em
+11,7 s, `verdict: proxy-blocked` (esperado da VM): embed 200 (14.914 B,
+2 sources, proxy presente), playlist HEAD 200
+(`application/vnd.apple.mpegurl`) mas GET **404** (1.972 B, HTML — a
+mesma página de erro do `cdd-hp.m3u8` da análise); segmento não
+testado (a playlist falhou). Manifest 0.9.9 conferido no local.
+
+**Resultado do BeamUp:** pendente — deploy (`git pull` + `git push
+beamup main`, no Termux do Davi) + leitura da rota no vivo.
+
 ## v0.9.9 — Cinegratis (.co) + MegaFilmesHD50 (leva lietbr) (2026-12-09)
 
 **Pedido pelo Davi em 2026-12-09** ("Pode portar o Cinegratis e o

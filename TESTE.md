@@ -1953,6 +1953,72 @@ HEAD for 200.
 `failedAt: null`, `blockedAt: "player"`, `verdict:
 "blocked-at-player"` — o esperado da VM. Manifest 0.9.9.
 
+**Resultado do BeamUp (2026-12-09 10:46, executada por curl da VM após o
+deploy do Davi):** `/_probe-rdembed` → 200 em 2,5 s (`totalMs: 2484`);
+embed 200 (12.766 B, `foundPlay: true`, `playParams: 3`), play 200
+(2.115 B, `foundPlayer: true`, `playerHost: "penterosa.lat"`), playerHead
+200 (630 ms), player 200 (214.495 B, 457 ms, `isChallenge: false`,
+`hasM3u8: false`, `hasVideo: false`), m3u8 `skipped`
+(`no-m3u8-in-player`), reuse 200 (214.495 B, `sameStatusAsPlayer: true`
+— token reutilizável); `failedAt: null`, `blockedAt: null`, `verdict:
+"player-ok-no-m3u8"`. **O IP do BeamUp PASSA no `penterosa.lat`** (a VM
+dá 403), mas o "player" devolve a homepage do site: 214.495 B, tamanho
+idêntico ao da `reidosembeds.lat/` confirmado da VM, sem `.m3u8` e sem
+vídeo. O caminho embed → `__play` → penterosa NÃO entrega player de
+vídeo — e a v1 NÃO checava `var sources`. A v2 (abaixo) substitui a
+lógica na MESMA rota, seguindo o caminho do worker do GuiRepo.
+
+## Probe v2 — Rei dos Embeds (TV ao vivo, Premiere 1) (2026-12-09, sem bump de versão)
+
+**Aprovada pelo Davi em 2026-12-09 ("Pode criar a probe v2 do Rei dos
+Embeds").** Mesma rota `/_probe-rdembed`, lógica substituída: em vez de
+procurar um `.m3u8` no HTML do player, a v2 replica EXATAMENTE o caminho
+do worker do GuiRepo TV (`reidosembeds.mjs`, repo público
+guilhermehanti/guirepo, lido em 2026-12-09 — análise de fonte, não se
+copia o addon, só a extração): página do canal → `#play-inner-frame` →
+até 3 saltos de iframe, procurando `var sources = [...]` em cada salto
+(regex idêntica à do worker); achou, JSON.parse e pega o `src` da 1ª
+entrada (ou POST no `ref` p/ obter o `src`, como o worker faz); o `src`
+é a playlist no host de mídia — a v2 valida a playlist (HEAD + Range
+0-2047, `#EXTM3U`, `TARGETDURATION`, URLs dos 2 primeiros segmentos)
+e os 2 primeiros segmentos (HEAD + Range 0-1023, com o Referer exato
+da playlist, sync `0x47` p/ TS). Diferenças p/ o worker: o worker usa
+UA Windows Chrome 131; a probe usa o `BROWSER_UA` do addon (Android
+Chrome 154) — e o worker roda no IP da Cloudflare, a probe no BeamUp.
+
+- `GET /_probe-rdembed` — Premiere 1 (canal fixo `premiere`), passos:
+  `channelPage` (200, bytes, `foundFrame`, `frameHost`) → `chain`
+  (`hops`, `foundAtHop`, `sourcesCount`, `hasSrc`/`hasRef`,
+  `lastHopHost`/`lastHopStatus`, `stopReason`, `srcHost`/`srcExt` —
+  nunca a URL) → `playlist` (`headStatus`, `status`, `hasExtM3u`,
+  `hasTargetDuration`, `segmentCount`, `seg1Host`/`seg1Ext`,
+  `seg2Host`/`seg2Ext`) → `segment1`/`segment2` (`headStatus`,
+  `status`, `contentType`, `isTs`, host/ext). Devolve JSON com
+  `failedAt`, `blockedAt`, `totalMs` e `verdict`:
+  `portable-candidate` (playlist `#EXTM3U` + 1º segmento 200/206 com
+  TS — falta só confirmar playback no celular), `segments-blocked`
+  (playlist OK, segmentos 403/502 — Rei dos Embeds NÃO portável como
+  provider; o próximo passo seria o aberto/FAST),
+  `playlist-blocked` (o `src` não abre), `no-sources` (a cadeia andou
+  sem achar `var sources`), `blocked-at-player` (o salto do
+  `penterosa.lat` barrou, como na v1 — o esperado da VM),
+  `blocked-at-channel`, `inconclusive-<passo>` (timeout/rede).
+  Timeout de 4 s por passo + teto global de ~12 s.
+
+**NÃO é proxy aberto:** URLs fixas em `lib/probe.js`, sem parâmetro de
+URL livre; a rota devolve só status/bytes/flags, nunca o corpo das
+respostas, nunca valores de token e nunca a URL completa da
+playlist/segmento (só host + se tem query + extensão).
+
+**Teste local (VM, porta 7106, antes do commit):** `/_probe-rdembed`
+→ 200 em 4,5 s; channelPage 200 (12.769 B, `foundFrame: true`,
+`frameHost: "v1.rdembed.online"`), chain 2 saltos, `foundSources:
+false`, `lastHopHost: "penterosa.lat"`, `lastHopStatus: 403`,
+`stopReason: "http-403"`, `playerBlocked: true`; playlist/segmentos
+`skipped` (`blocked-at-chain`); `failedAt: null`, `blockedAt:
+"chain"`, `verdict: "blocked-at-player"` — o esperado da VM (o
+penterosa barra a VM; o BeamUp é que decide). Manifest 0.9.9.
+
 **Resultado do BeamUp: PENDENTE — aguardando deploy do Davi.**
 Depois da execução, preencher aqui o resultado e remover a rota
 (`lib/probe.js` apagado, mount retirado de `index.js`).

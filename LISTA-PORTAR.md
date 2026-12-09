@@ -124,6 +124,8 @@ providers bons, NÃO os 48 — portar só as fontes, não os addons.
 | **SuperflixAPI / TopFlix antigo / WarezCDN** | SuperflixAPI é só iframe (sem endpoint de vídeo); TopFlix antigo trava em 419; WarezCDN 403 WAF + HLS `IP_LOCKED` + sem índice título → ID. Encerrado. |
 | **Superstream** | Morto — upstream único `auth.dnskode.com` sumiu do DNS. Só o autor ressuscita. |
 | **embedplayer2.xyz** | Entrega o vídeo (720p), mas **não há índice público título → hash**; backends recusam. |
+| **Xtream — painéis `afg154.life` e `sitiomacaco.com`** (URLs copiadas do Nuvio, 2026-12-09) | **NÃO PORTÁVEL — credencial Xtream embutida (regra dura).** Mesmo padrão `/movie/<user>/<pass>/<id>.mp4` provado no `novomundo.live` (BxStream: `player_api.php` com `auth:1`, painel XUI.one ativo; final `cdn.jucabala.lat`). 403 da VM (Cloudflare/nginx) é artefato — tocavam no celular do Davi — e não é o motivo do fechamento. Ver `URLS-NUVIO-ANALISE.md` §1. |
+| **Vimeos** (`vimeos.net`, `p7.vimeos.zip`, URL copiada do Nuvio, 2026-12-09) | **NÃO PORTÁVEL**: file host com HLS assinado — 403 da VM mesmo com Referer + UA de navegador (assinatura ligada à sessão/IP; FAQ proíbe hotlinking); API exige chave de conta e não há índice público título → file_code. Ver `URLS-NUVIO-ANALISE.md` §4. |
 | **Streamverde** | Só lista os players que o repo já tem (nada de novo) e só abre disfarçado de robô do Google. |
 | **Overflix** | Catálogo OK, mas Byse com PoW 16 (18–87 s, estoura os 30 s), MixDrop/DoodStream 403. |
 | **NoveFlix** | Site mudou de tema, 0 episódios; só novelas. |

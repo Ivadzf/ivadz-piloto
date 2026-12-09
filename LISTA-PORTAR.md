@@ -51,6 +51,44 @@ providers bons, NÃO os 48 — portar só as fontes, não os addons.
 | **MegaEmbedAPI** (`megaembedapi.site`, leva PopPlay, 2026-12-08) | API por TMDB id → MP4, filmes, fonte nova (não listada separadamente até aqui — só o MegaEmbed "mgeb" estava em §2) | Duplicata do Ivadz; mesma família do MegaEmbed — Cloudflare 403 da VM | **Probe no BeamUp ou teste no celular**, mesma prova do MegaEmbed. Ver `POPPLAY-ANALISE.md` §3. |
 | **Megatuga** (`megatuga.io`, leva lietbr #2, 2026-12-09) | Portal PT-PT (Laravel + Vite) de filmes/séries — **PT-PT, não PT-BR**; CdD e BB ("Ruptura Total") no catálogo | Ficha → `?player_movie=` / `/api/matrix` → `servers[]` → iframe; cadeia **incompleta** (player e API não arquivados; site vivo em **521** origem fora do ar, VM 2026-12-09). Download via filemoon.to + 1fichier.com. Sem login p/ assistir, sem Turnstile, sem credencial | **Site fora do ar (521) + cadeia incompleta + PT-PT.** Prova (quando voltar): Termux homepage 200 → player `?player_movie=` / `/api/matrix` (ver `LEVA-LIETBR-2-ANALISE.md` §2). Mesmo provado, PT-PT não entra no addon — no máximo plugin com ressalva de idioma, se o Davi aceitar. |
 
+### FilmesRave (índice Pobreflix — família `egecalu`)
+- Site login-gated (Supabase Auth) — **o site NÃO é portável**. A fonte é o catálogo Pobreflix (JSON público no GitHub `WaveLy2308/api_pobreflix_filmes`, 95.658 itens) — o **mesmo índice do PobreFlix Direct** (portado na v0.9.8, que lê os arquivos por título e mantém `http://`).
+- Família direta (~2.684 itens) **provada** da VM: CdD 206, 1,55 GB, h264 + AAC `por` + AAC `spa`; BB 1x1 206, 594 MB.
+- Família `egecalu.online` (92.226 itens, 96,4%) **precisa de prova**: `GET -r 0-1023` → 302 BunnyCDN → URL tokenizada → **403 Cloudflare** da VM; os dois segmentos numéricos do path têm formato de credencial Xtream (valores omitidos — se forem credencial compartilhada, é barrado).
+- **Prova:** Termux no celular — `curl -r 0-1023` numa URL `egecalu` (seguir o 302 com `-L`) e ouvir o áudio do MP4 de CdD; ou probe no BeamUp `/_probe-pobreflix` (só com aprovação do Davi).
+- **Ver `LEVA-LIETBR-1-ANALISE.md` §1.**
+
+### Pinguim Cinema
+- **Zero bytes da VM** — HTTP 000 em tudo (home, robots, sitemap, `www`, `http://`, TLS 1.2/HTTP/2): TLS completa, servidor fecha sem enviar um byte. Sem página Cloudflare, sem 403. Pode ser bloqueio de IP de datacenter ou site fora do ar — indistinguível só da VM.
+- Fontes secundárias: listado como 🌟 recomendado no megathread (filmes/séries/animes/doramas, dublado + legendado, múltiplos servidores); Instagram `@pinguimcine`.
+- **Prova:** Termux — `curl` na homepage com UA móvel e, se 200, grep por `wp-content|dooplay|player|embed|api/` + procurar CdD/BB; ou probe no BeamUp `/_probe-pinguim` (só com aprovação do Davi).
+- **Ver `LEVA-LIETBR-1-ANALISE.md` §2.**
+
+### EmbedPlayAPI (`embedplayapi.top`)
+- Serviço de **embed por TMDB id** (`/embed/598`, `/embed/1396/1/1`), sem catálogo observável. É a opção EmbedPlay do VaqueiroFilmes (→ Byse); já constava no §3 (linha BluDVPlay2) como "em challenge".
+- **Cloudflare managed challenge 403 em tudo**: `/` 403, 3.288 B; `/embed/598` 403, 5.290 B (móvel) / 1.915 B (desktop); `/embed/1396/1/1` e `/api` HTTP 000.
+- **Prova:** Termux — `curl` em `https://embedplayapi.top/embed/598` com UA móvel (ou abrir no navegador e dar play); ou probe no BeamUp (só com aprovação do Davi). A prova destrava também o hop EmbedPlay+Byse do VaqueiroFilmes.
+- **Ver `LEVA-LIETBR-1-ANALISE.md` §3.**
+
+### Vizer.club
+- Front web do Vizer, kit próprio (não WP/DooPlay, não `__siteplay`). PT-BR, filmes/séries/animes, dublado/legendado, **indexador de players de terceiros** (mystream, fembed e outros). **reCAPTCHA (`render=explicit`) na homepage** — incógnita sobre o que ele protege.
+- **Diferente do `vizer.courses`** (CF 403; player próprio → `sources.php` → MP4), do `vizer.love`/FSHD (no addon) e do `vizer.makeup` (white-label). Não é duplicata.
+- **Bloqueio de IP na origem, não Cloudflare**: `https://vizer.club/` → 000 (empty reply após TLS OK); `http://` → **400, 19 B, corpo literal `Host is blacklisted`**.
+- **Prova:** Termux — `curl` na home e em `/pesquisar/cidade-de-deus` + anotar o host de player na ficha do CdD; ou probe no BeamUp `/_probe-vizer-club` (só com aprovação do Davi). Celular passa + BeamUp 403 → só plugin; os dois passam → addon e plugin (se o host final for aberto); os dois no blacklist → §3. Se o reCAPTCHA proteger busca/player no celular → **NÃO PORTÁVEL por desenho**.
+- **Ver `LEVA-LIETBR-1-ANALISE.md` §5.**
+
+### RedeCanais www13
+- Espelho numerado da família RedeCanais `.in` — **não é o `www18`** (fechado pela probe no BeamUp 2026-12-08). Kit provável WP/DooPlay só via snapshot do `www9` de 2025-09-07. Não é duplicata do RedeCanaisBuilders (outro host, abre da VM).
+- **Cloudflare managed challenge 403 em tudo**: home 403, 3.275 B; `/?s=cidade+de+deus` 403, 3.263 B; `/ao-vivo/` 403, 5.306 B; apex 403, 4.993 B. Mesmo certificado wildcard do `www18`; DNS contíguo (www13 `.229`, www18 `.230`, apex `.231`).
+- **Prova:** Termux — `curl` na home e em `/?s=cidade+de+deus` + anotar o host do embed; ou probe no BeamUp `/_probe-rc13` (só com aprovação do Davi). Se a homepage seguir 403 challenge no BeamUp → **§3**, igual ao `www18`.
+- **Ver `LEVA-LIETBR-1-ANALISE.md` §7.**
+
+### SeuCinema
+- WordPress PT-BR (tema `toronites`), filmes/séries dubladas, catálogo via TMDB. Player é um único iframe de terceiro: `playerflixapi.com/serie/<id>` (provado na ficha de série arquivada, Brooklyn Nine-Nine → `/serie/48891`). PlayerFlix = player white-label, extração de vídeo nunca provada.
+- **Zero bytes da VM** em tudo (apex, www, http, https, desktop, mobile): TLSv1.3 completa, servidor fecha com "Empty reply from server". Sem Cloudflare, sem 403. `playerflixapi.com` também 000. Última captura no Wayback: **2025-07-19**; nenhuma referência atual na web — **forte suspeita de site morto**. CdD não estava no `movies-sitemap.xml` de jul/2025 (1.001 URLs).
+- **Prova:** Termux — `curl` na homepage (ou abrir no navegador e buscar CdD). Só depois, se viver: probe no BeamUp (só com aprovação). **Se o celular também der 000 → §3 (site fora do ar).** Se abrir, vira **candidato a plugin repo (não ao addon)**.
+- **Ver `LEVA-LIETBR-1-ANALISE.md` §11.**
+
 ## 3. Não portar (fechado, com o motivo)
 
 | Site / provider | Motivo (uma linha) |
@@ -112,6 +150,29 @@ providers bons, NÃO os 48 — portar só as fontes, não os addons.
 | **AnimesOnline** (`animesonline.io`, leva lietbr #2, 2026-12-09) | **FORA DO ESCOPO**: portal só de animes (séries + temporadas, Legendado/Dublado); nenhuma seção de filmes/séries live-action. Ver `LEVA-LIETBR-2-ANALISE.md` §7. |
 | **Anikyuu** (`anikyuu.to`, leva lietbr #2, 2026-12-09) | **FORA DO ESCOPO**: portal só de animes; os "filmes" do catálogo são filmes de anime. Nenhum filme/série live-action, nenhum dorama. Ver `LEVA-LIETBR-2-ANALISE.md` §7. |
 | **SushiAnimes** (`sushianimes.com.br`, leva lietbr #2, 2026-12-09) | **FORA DO ESCOPO**: portal só de animes; a seção "Filmes" é só filme de anime (Kimi no na wa, Suzume, Demon Slayer etc.). Nenhum título live-action. Ver `LEVA-LIETBR-2-ANALISE.md` §7. |
+
+### MegaFilmes Séries HD (`megafilmeseserieshd.xyz` → `megafilmeshd1.com`) — DUPLICATA do BRFlix
+- Cadeia **provada da VM até MP4 real**, sem login/captcha/cookie: ficha → `/player.php?type=filme&tmdb=598` → `/generate_token.php` (iframe `embedyplayer.xyz/embed/598`) → Player 2 ClickHost → `POST /embed/stream/<id>/init` → **MP4 UniTV 200, 1,55 GB, H.264 1280×696, AAC `por` (trilha única), 7.767 s**. CdD presente; BB 1x1 **não** provado (timeouts).
+- **Fechado como duplicata:** o único player que entrega vídeo é o ClickHost/StreamAPI — **o mesmo backend do provider BRFlix, já no King Cine** (`providers/brflix.js` via `zeus-resolve`; CdD re-testado 200, 5.005 B). O caminho do embed é só outra porta de entrada p/ a mesma plataforma, pior que o BRFlix (não rotula áudio nem qualidade). **Nem addon, nem plugin.**
+- **Não é o `megafilmeshdonline.art`** (outro kit, outro NS; CdD ausente do catálogo dele — o `.art` segue **FECHADO**, myembed estacionado).
+- **Ver `LEVA-LIETBR-1-ANALISE.md` §4.**
+
+### AssistirHD
+- **Sem fonte própria** — agregador de embeds genéricos de file-hosts (Mixdrop, Filemoon, Streamtape, Doodstream, Listeamed, Hglink) + botões Watch (`/watch.php?txt=m3u8/...`) + WarezCDN/VidSrc (já encerrados/removidos). Site próprio em PHP (não WP/DooPlay), PT-BR, abas Dublado/Legendado.
+- **Sem resposta da VM** — `curl 52`, HTTP 000, 0 bytes em todos os caminhos (home, robots, sitemap, busca), nos 2 IPs; `www` não existe no DNS; última captura Wayback da home: 2026-02-03. **Nenhum `.m3u8`/`.mp4` alcançado** (Streamtape 404, Mixdrop 302 Cloudflare, Filemoon 000). CdD não encontrada; BB 1x1 não confirmada.
+- Não é duplicata de provider do King Cine. **Prova p/ afirmar "fora do ar para todo mundo": abrir `https://assistirhd.com/` no navegador do celular do Davi.**
+- **Ver `LEVA-LIETBR-1-ANALISE.md` §8.**
+
+### BraFlix.help
+- **Site EN, outro site — não é o BRFlix** (nem espelho, nem domínio novo). Astro v5.15.9, agrega via TMDB e toca por iframe de 7 embeds EN (MoviesAPI/Upcloud, VidLink, VidFast, 111Movies, VidEasy, VidSpark, VidFlix). Sem resolver (`/zeus-resolve` 404). CdD e BB presentes, **só áudio EN**.
+- **O provider BRFlix existente está atual — nenhuma mudança de BASE:** `brflix.lat` resolver CdD 200 (5.005 B) e BB 1x1 200 (6.857 B); chave de decode do `/app.js` ao vivo coincide com a do provider (hash); espelho `brflix.lol` vivo.
+- Os 7 embeds são a mesma família EN já triada na leva BxStream/BingeBang como PRECISA DE PROVA (só como eventual substituta do MovieBox). Detalhe novo: o MoviesAPI (default do site) consta como encerrado em 30/11/2026 naquela leva — pode estar morto. **Nenhum `.m3u8`/`.mp4` provado** (VidLink/VidFast/VidPrime são SPAs sem vídeo no HTML inicial; os demais 000).
+- **Ver `LEVA-LIETBR-1-ANALISE.md` §9.**
+
+### CineVibeHD
+- **Conta suspensa pela hospedagem — fora do ar para todo mundo:** `GET /` → 302 → `/suspenso` → **403, 82.481 B**, "Esta conta foi suspensa", código SUSPENDED (X2 Network/NovaNAX). Não é artefato da VM. Domínios de player `cinevibehd.com.br` e `cinevibe.pro` mortos (sem DNS).
+- WordPress 6.9.4 + DooPlay; mesmo quando no ar, a cadeia nunca foi provada (embed só via AJAX, sem iframe/URL no HTML). BB presente (S1 1x01–1x07); CdD não encontrada.
+- Se a suspensão for revertida, volta a ser candidato a re-triagem completa. **Ver `LEVA-LIETBR-1-ANALISE.md` §10.**
 
 ## 4. Ordem sugerida (quando o Davi liberar)
 

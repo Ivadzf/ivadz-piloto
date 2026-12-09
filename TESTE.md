@@ -1899,3 +1899,60 @@ fechado na rodada 4; rota `/_probe-hypeflixvip` removida
 (`lib/probe.js` apagado do remoto + mount retirado do `index.js`,
 mesmo padrão das remoções Doramogo/Mega Filmes, Rivo, TopFilmes e
 RedeCanais). A rota passa a dar 404.
+
+## Probe temporária — Rei dos Embeds (TV ao vivo, Premiere 1) (2026-12-09, sem bump de versão)
+
+**Aprovada pelo Davi em 2026-12-09 ("pode criar a probe").** Rota temporária
+de diagnóstico, p/ testar se o IP do BeamUp passa no player
+`penterosa.lat`, onde a VM dá 403 (25 B) — ver `TV-AO-VIVO-ANALISE.md`
+§2.2 e §8.1. A prova de celular da LISTAGEM já está feita (prints do
+Davi, 2026-12-09 10:33, Premiere 1 no GuiRepo TV: BRFlix TV 4 sinais,
+RedeCanais TV, TV a Cabo OP2 e Rei dos Embeds Premiere 1–8 listando) —
+falta a prova do IP do servidor, que é o que esta probe decide. A versão
+do manifest continua **0.9.9**.
+
+- `GET /_probe-rdembed` — Premiere 1 (canal fixo `premiere`), cadeia
+  passo a passo: `embed` (200, nº de bytes, `foundPlay`, `playParams`)
+  → `play` (200, `foundPlayer`, `playerHost`) → `playerHead` (HEAD sem
+  Referer) + `player` (GET com Referer, só se o HEAD for 200) →
+  `m3u8` (só se o player for 200 e trouxer um `.m3u8`: GET com Range
+  0-1023, status, bytes, content-type, `hasExtM3u`, host — sem a URL)
+  → `reuse` (só se o player for 200: repetir o GET na mesma URL do
+  player — token de uso único ou reutilizável?). Devolve JSON com
+  `failedAt` (null se a cadeia parou num resultado medido, como um
+  403), `blockedAt`, `totalMs` e `verdict`:
+  `blocked-at-player` (BeamUp não passa no penterosa.lat — Rei dos
+  Embeds NÃO portável como provider), `portable-candidate` (cadeia
+  completa do BeamUp; falta confirmar que o `.m3u8` toca no celular —
+  IP-binding não provado aqui), `single-use-token` (token de uso
+  único — o provider teria que regenerar por play), `player-ok-no-m3u8`
+  (player abre mas sem `.m3u8` extraível), `player-ok-m3u8-failed`,
+  `inconclusive-<passo>` (timeout/rede).
+  Timeout de 4 s por passo + teto global de ~12 s (o front-proxy do
+  BeamUp mata a resposta com ~13 s sem primeiro byte).
+
+**NÃO é proxy aberto:** URLs fixas em `lib/probe.js`, sem parâmetro de
+URL livre; a rota devolve só status/bytes/flags, nunca o corpo das
+respostas, nunca valores de token e nunca a URL completa do `.m3u8`.
+
+**Achados do teste local (VM, porta 7105, antes do commit):** o src do
+iframe `__play` vem com `&amp;` (entidade HTML) — buscar o caminho cru
+dá 404 no `__play` (só o 1º parâmetro chega); a probe decodifica
+`&amp;` → `&` antes de buscar (mesma decodificação no iframe do
+player). O 403 do `penterosa.lat` vem rápido por HEAD sem Referer
+(~1,5–1,9 s) e devagar por GET com Referer (~8,5–9,7 s, tarpit;
+com headers completos de navegador nem respondeu em 15 s) — por isso
+a probe faz HEAD primeiro e só busca o corpo (GET com Referer) se o
+HEAD for 200.
+
+**Teste local (VM, porta 7105, antes do commit):** `/_probe-rdembed`
+→ 200 em 5,4 s; embed 200 (12.760 bytes, `foundPlay: true`,
+`playParams: 3`), play 200 (2.120 bytes, `foundPlayer: true`,
+`playerHost: "penterosa.lat"`), playerHead 403 (1.945 ms), player 403
+(`headOnly: true`, `isChallenge: true`), m3u8/reuse `skipped`;
+`failedAt: null`, `blockedAt: "player"`, `verdict:
+"blocked-at-player"` — o esperado da VM. Manifest 0.9.9.
+
+**Resultado do BeamUp: PENDENTE — aguardando deploy do Davi.**
+Depois da execução, preencher aqui o resultado e remover a rota
+(`lib/probe.js` apagado, mount retirado de `index.js`).

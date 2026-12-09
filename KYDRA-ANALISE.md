@@ -102,3 +102,27 @@ Streams pedidos no endpoint do addon (cada um ~4–6 s; todos com
   e a biblioteca do Kydra é privada sem índice público. O teste no celular
   do Davi (addon funciona, qualidade boa) já foi feito — ele confirma que o
   addon presta, não que a fonte seja portável.
+
+## Adendo (2026-12-09) — origem das fontes: Zapp TV
+
+- O Davi descobriu o motivo do Kydra usar o Fênix e mandou um print do
+  Discord (#geral, 2026-12-09 15:58–16:01). **Fato do print:** o FENIX
+  (autor do Fênix Flix) confrontou o Kdss (dono do Kydra) — "vc sabe esta
+  usando o meu addon" — e, ao ver a URL `https://stream.fenixhub.online/`
+  copiada dos filmes do Kydra, respondeu "cara se for isso ta de boa, pode
+  deixa" (autorizou manter).
+- **Relato do Kdss (via Davi):** ele pegou as duas fontes do app Zapp TV
+  ("zapp tv, um app que eu achei"); o Zapp TV está usando as fontes do
+  Fênix atualmente.
+- A cadeia de proveniência passa a ser: **Fênix Flix → Zapp TV → Kydra**.
+- **Não verificado de forma independente:** que a biblioteca
+  `gb.aiphotoalbum1.com` também tenha vindo do Zapp TV — isso é relato do
+  Kdss, não verificação nossa. O que foi verificado é que as URLs do Kydra
+  apontam p/ o proxy do Fênix (esta análise) e que o autor do Fênix
+  reconheceu as URLs como dele (o print).
+- **Linha do tempo honesta sobre o Zapp TV:** a análise de 2026-11-16
+  (`zapptv-analysis.md`, APK v1.1.8) NÃO achou URLs do Fênix no APK — o uso
+  do Fênix pelo Zapp TV é atual (dez/2026, segundo o Kdss); pode ser versão
+  mais nova do app ou caminho de VOD não coberto na análise de 11-16. A
+  análise antiga não prova nem desmente o relato.
+- **Veredito NÃO muda:** continua nada portável.

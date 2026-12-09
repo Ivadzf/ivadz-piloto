@@ -119,3 +119,57 @@ Pedidos nos endpoints dos próprios addons (o eu.cc é lento: ~25 s por stream d
 ## Prova que falta
 
 - Nada muda os vereditos acima. O Xtream está morto no momento (0 streams), mas o fechamento é pela regra dura, não pela morte. A TV está morta (`error.txt` / vazio), mas os upstreams já estavam fechados. O bucket R2 é duplicata provada por hash, não por palpite.
+
+---
+
+## Adendo (2026-12-09) — o site `iracemaflix.eu.cc`
+
+O Davi perguntou especificamente pelo site. Ele foi destrinchado por inteiro (home + páginas `assistir` e `tv`, 2026-12-09 ~21:00 UTC, probes da VM). **Veredito do site: NADA PORTÁVEL — e ele não traz nenhuma fonte que o addon não tinha.**
+
+### O que o site é
+
+Um **frontend**: catálogo e metadados via **TMDB direto do navegador** (chave embutida no JS — valor não reproduzido), posters em `image.tmdb.org`. Clicar num título navega p/ `assistir?id=<tmdb>&type=movie|tv`; canais vão p/ `tv?id=<canal>&type=channel&source=rei`. Os widgets da home (chat IA, gerador de imagem, busca de música — `apisnodz.com.br`, `api.gifted.co.ke`, `worldecletix.onrender.com`) não têm nada a ver com vídeo.
+
+### VOD (filmes e séries): 6 players por TMDB id
+
+A página `assistir` tem um array fixo de 6 providers, cada um com `buildUrl(id, season, episode)` — filme por `/filme/<tmdb>`, série por `/serie/<tmdb>/<s>/<e>` (ou `/embed/<tmdb>` no caso do EmbedPlay/MGEB/MegaEmbed). Séries usam o TMDB só p/ listar episódios (metadados, não fonte). Testados da VM p/ CdD (598) e BB 1x1 (1396/1/1):
+
+| Player no site | URL (padrão) | Da VM | Veredito |
+|---|---|---|---|
+| SuperFlix | `superflixapi.monster/{filme,serie}/<tmdb>` | 301 → `superflixapi.boats` → **403 "Your request was blocked."** (25 B) | **NÃO PORTÁVEL** — Turnstile, já fechado (`SUPERFLIX-INVESTIGACAO.md`) |
+| WarezCDN | `warezcdn.sbs/{filme,serie}/<tmdb>` | **403** (25 B) | **NÃO PORTÁVEL** — mesma família Superflix, já fechado |
+| EmbedPlay | `embedplayapi.top/embed/<tmdb>` | **403 Cloudflare "Just a moment..."** (5.280 B) | **PRECISA DE PROVA** — já em §2 da LISTA; mesma prova (Termux ou probe no BeamUp) |
+| MGEB | `mgeb.site/embed/<tmdb>` | **000** (não conecta) | **PRECISA DE PROVA** — mesma família do MegaEmbed, domínio novo (ver abaixo) |
+| MegaEmbed | `megaembed.com/embed/<tmdb>` | **000** (não conecta; antes era 403 Cloudflare) | **PRECISA DE PROVA** — já em §2 da LISTA; mesma prova |
+| EmbedMovies | `myembed.biz/{filme,serie}/<tmdb>` | **200, 94.951 B** — página estacionada ("Investidor.blog") | **NÃO PORTÁVEL** — myembed com gate de IP (estacionado p/ datacenter), mesmo caso do SeuSeriaDoTV. Atenção: este "EmbedMovies" é o `myembed.biz` — **não é** o provider EmbedMovies do King Cine (que usa embedplayer2 + playerflix.ink) |
+
+- **MGEB = MegaEmbed, domínio novo:** o nome "MGEB", o padrão `/embed/<tmdb>` idêntico e a rotação de domínios conhecida (`mgeb.lat`, `mgeb.space` — LISTA §2, linha do MegaEmbed) colocam o `mgeb.site` na mesma família. O veredito é o mesmo do MegaEmbed (precisa de prova), então o domínio novo não muda nada — só foi acrescentado à linha do MegaEmbed na LISTA.
+- **O VOD do site é disjunto do VOD do addon:** o addon resolve `tt` → stream no backend do dono (R2, PobreFlix TV, embedplayer2, redecanais-deals, My Embed); o site embute 6 serviços por TMDB id direto no navegador. Nenhum dos 6 é fonte nova portável: 2 fechados, 1 estacionado, 3 precisam da mesma prova que já estava pendente.
+
+### TV ao vivo e esportes: proxies p/ Rei dos Embeds, EmbedTV e Multicanais
+
+O site não tem fonte própria de TV — ele proxya 3 upstreams e monta iframes:
+
+| Origem no site | Proxy no site | Da VM | O que devolve |
+|---|---|---|---|
+| Rei dos Embeds (canais) | `/api-proxy/rei/channels` | 200, 139.872 B — **118 canais**, cada um com `embeds: [{provider: "Servidor Premium", embed_url: "https://rdcanais.run/<slug>"}]` | Canais → iframe `rdcanais.run/<slug>` |
+| Rei dos Embeds (canais, 2ª rota) | `/api-proxy/reidosembeds/channels` | 200, 150.409 B — embeds → `v1.rdembed.online/<slug>` | Mesmo upstream, outra rota |
+| Rei dos Embeds (eventos) | `/api-proxy/reidosembeds/events` | 200, 36 B — `{"success":true,"data":[],"total":0}` | Sem eventos no momento |
+| EmbedTV (canais) | `/api-proxy/embedtv/channels` | 200, 36.775 B — **147 canais**, embeds → `*.ebtv2.lat/<slug>` | Canais → iframe `ebtv2.lat` |
+| Multicanais (jogos) | `multicanais.red/api/real-games.php` | **301** → `multicanais.poker/comunidade/` | Feed quebrado na origem |
+| Multicanais (página do evento) | `/api/assista?url=<eventUrl>` (scraper do próprio site) | 502 `{"success":false,"error":"Não foi possível ler a página do Multicanais"}` (URL de teste) | Lê a página do evento e devolve `players[].embed` |
+
+- **Embeds de canal testados:** `rdcanais.run/adultswim` → **403 "Website Access Blocked"** (4.451 B); `*.ebtv2.lat/afazenda` → **403 "Your request was blocked."** (25 B) — o mesmo gate JS do ebtv2.lat já documentado na análise da TV a Cabo.
+- **Rei dos Embeds segue fechado** (segmentos 403, provado na `TV-AO-VIVO-ANALISE.md`); a lista de canais funcionar não muda nada — o bloqueio é na entrega.
+- **Multicanais mudou de domínio:** `multicanais.red` redireciona tudo p/ `multicanais.poker` (home → `/baixar/`). A integração do site com o Multicanais está quebrada na origem no momento — e TV ao vivo já estava fora do escopo de fonte nova no projeto.
+- Dados esportivos (placar, escalações, estatísticas) vêm do 365scores (`webws.365scores.com`) — placar, não vídeo.
+
+### Site vs addon — resumo
+
+| | Addon | Site |
+|---|---|---|
+| Catálogo | Xtream `source-clbtw` (12.358 itens) | TMDB no navegador |
+| VOD | Backend do dono resolve `tt` → R2 / PobreFlix TV / embedplayer2 / redecanais-deals / My Embed | 6 embeds por TMDB id no navegador (SuperFlix, WarezCDN, EmbedPlay, MGEB, MegaEmbed, myembed.biz) |
+| TV | `iracematv` / embedtv / eventos / GuiRepo (mortos) | Proxies p/ Rei dos Embeds, EmbedTV, Multicanais (+ `/api/assista`) |
+
+**O site não tem nenhuma fonte que o addon não tinha — e nenhuma das dele é portável.** A única novidade de inventário é o domínio `mgeb.site` (família MegaEmbed), registrado na LISTA. Melhor candidata a port: nenhuma. Prova que falta: nenhuma muda os vereditos — as 3 pendências (EmbedPlay, MGEB, MegaEmbed) são as mesmas que já estavam em §2 da LISTA, com a mesma prova (Termux ou probe no BeamUp, só com aprovação do Davi).

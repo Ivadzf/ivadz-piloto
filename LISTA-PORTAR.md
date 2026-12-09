@@ -245,7 +245,7 @@ a única EPG que funciona é a do tvacabo (`/epg-proxy.php`, 520 canais).
 
 | Fonte | Veredito | Motivo (uma linha) |
 |---|---|---|
-| **Rei dos Embeds** (`v1.rdembed.online`, 327 canais) | **PRECISA DE PROVA** | API pública limpa, sem login/captcha; cadeia morre no player `penterosa.lat` (Cloudflare 403, 25 B) e nenhum `.m3u8` foi provado — é o único candidato a provider de TV fechada. **Probe `/_probe-rdembed` v2 CRIADA (2026-12-09, aprovada pelo Davi; aguarda deploy + execução no BeamUp)** — a v1 deu `player-ok-no-m3u8` do BeamUp (o IP passa no penterosa, mas o "player" devolve a homepage, 214.495 B, sem vídeo); a v2 replica o caminho do worker do GuiRepo (`var sources` → playlist → 1º/2º segmentos) — ver `TESTE.md` (seção da probe v2). Prova de celular da LISTAGEM feita (prints 2026-12-09 10:33, Premiere 1 no GuiRepo TV lista Rei dos Embeds 1–8) — falta o IP do servidor |
+| **Rei dos Embeds** (`v1.rdembed.online`, 327 canais) | **NÃO PORTÁVEL** | API pública limpa, sem login/captcha; a cadeia resolve INTEIRA do BeamUp (probe v2 `/_probe-rdembed`, 2026-12-09: `var sources` com 8 fontes no salto 1, playlist 206 com 3 segmentos), mas o **1º segmento dá 403 no host de mídia (0 bytes)** — o IP do servidor é bloqueado na mídia. A v1 tinha dado `player-ok-no-m3u8` (o "player" devolve a homepage, 214.495 B). **Probe removida** (rota `/_probe-rdembed` → 404). A TV fechada morre — era o único candidato a provider de TV fechada. Prova de celular da LISTAGEM feita (prints 2026-12-09 10:33, Premiere 1 no GuiRepo TV lista Rei dos Embeds 1–8) — listagem no IP residencial, não playback |
 | `reidosembeds.lat` | **DUPLICATA** | Mesmo serviço do `v1.rdembed.online` |
 | **GuiRepo TV** (`com.guirepo.tv.br`, 435 canais) | **PRECISA DE PROVA** | Código idêntico a 2026-12-06; só BRFlix TV (trava de credencial) e Rei dos Embeds (segmentos 403) devolvem streams; EmbedTV 000, TV a Cabo 403, RedeCanais TV challenge provado no BeamUp |
 | **Subconjunto aberto/FAST** (via tvacabo, ~30 `.m3u8`) | **PRECISA DE PROVA** (lista separada) | Streams públicos provados da VM (SBT, CNN Brasil, TV Cultura, GE TV, Runtime, Sony One…); falta provar no celular antes de portar |
@@ -253,7 +253,10 @@ a única EPG que funciona é a do tvacabo (`/epg-proxy.php`, 520 canais).
 | **TV a Cabo** (`tvacabo.top`, 224 canais) | **NÃO PORTÁVEL** (fechada/esportes) | Diretório sem fontes próprias: fechados vão p/ RedeCanais (timeout) e ebtv2.lat (gate de JS + 403) |
 | **RedeCanaisBuilders ao vivo** (133 canais) | **NÃO PORTÁVEL** (addon E plugin) | Único caminho é a RedeFlix (`redeflixapi.my`, paga + Turnstile), já fechada; player3 NÃO serve ao vivo (`SOURCE_URL = ""`, `resolve` 404); domínio mudou p/ `redecanaisby.me`, VOD segue OK |
 
-Próximos passos (TV): 1) probe v2 do Rei dos Embeds CRIADA (`/_probe-rdembed`, 2026-12-09) — aguardando deploy do Davi + execução no BeamUp; se `segments-blocked` ou `no-sources`, a TV fechada morre; se `portable-candidate`, vira provider com resolução de token por play;
+Próximos passos (TV): 1) Rei dos Embeds FECHADO (probe v2 deu
+`segments-blocked` do BeamUp, 2026-12-09; probe removida) — a TV fechada
+morreu, não há provider de TV fechada; o próximo passo é o subconjunto
+aberto/FAST (nada de probe pendente);
 2) se o Davi quiser, prova do subconjunto aberto/FAST no celular; 3) decisões dele:
 se o fechamento da RedeFlix vale p/ o ao vivo, a credencial Xtream do BRFlix TV,
 aceitar TV sem EPG e a mudança de produto (fileira "Canais ao vivo").

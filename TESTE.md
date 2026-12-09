@@ -2019,6 +2019,22 @@ false`, `lastHopHost: "penterosa.lat"`, `lastHopStatus: 403`,
 "chain"`, `verdict: "blocked-at-player"` — o esperado da VM (o
 penterosa barra a VM; o BeamUp é que decide). Manifest 0.9.9.
 
-**Resultado do BeamUp: PENDENTE — aguardando deploy do Davi.**
-Depois da execução, preencher aqui o resultado e remover a rota
-(`lib/probe.js` apagado, mount retirado de `index.js`).
+**Resultado do BeamUp (2026-12-09 10:58, deploy do Davi, rodada por curl da
+VM):** `/_probe-rdembed` → 200 em 3,7 s (`totalMs: 3692`); channelPage 200
+(12.764 B, `foundFrame: true`); chain 2 saltos, `var sources` achado no
+salto 1 (`sourcesCount: 8`, `hasSrc: true`, `hasRef: true`, `refPostStatus:
+200`, `lastHopHost: "penterosa.lat"`, `lastHopStatus: 200` — o IP do BeamUp
+PASSA no penterosa); playlist HEAD 200 + Range 206 (443 B, `hasExtM3u:
+true`, `hasTargetDuration: true`, `segmentCount: 3`, segmentos `.woff` no
+host de mídia `.buzz`); **segmento 1 HEAD 403 + GET 403, 0 bytes**;
+`blockedAt: "segment1"`, `verdict: "segments-blocked"` — a cadeia resolve
+inteira do BeamUp, mas o host de mídia bloqueia o IP do servidor. **Rei
+dos Embeds NÃO portável como provider; a TV fechada morre** (era o único
+candidato); o próximo passo é o subconjunto aberto/FAST.
+
+**Remoção (2026-12-09, aprovada pelo Davi — "Pode remover a probe"):**
+`lib/probe.js` apagado do remoto (commit `delete_file` separado, mesmo
+padrão da remoção da probe do RedeCanais `.in`) + mount do `probeRouter`
+retirado do `index.js`. A rota `/_probe-rdembed` passa a dar **404**.
+Sem bump de versão (a remoção não toca em streams). Teste local após a
+remoção: `/_probe-rdembed` → 404, manifest 0.9.9 (ver abaixo).

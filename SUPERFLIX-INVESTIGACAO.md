@@ -470,3 +470,26 @@ Em 2026-12-09 o Davi enviou à outra IA (sem as restrições deste trabalho) o T
 **O que presta da resposta dela:** o `topflix2` estar vivo (cadeia fechada, domínio vivo) e os nomes MegaFlix/SuperFlixOnline na família (não verificados por nós). O único teste que reabriria alguma coisa seria uma probe no BeamUp do `POST /__siteplay/start` — ressalva honesta do próprio §8.6 (o 419 pode ser específico do IP da VM) — mas mesmo que o BeamUp passasse, o passo seguinte (embed sem URL de vídeo, atrás de challenge) continuaria bloqueando o port.
 
 **Veredito inalterado: NÃO PORTÁVEL.** Nenhuma linha da lista muda por esta re-análise.
+
+---
+
+## Adendo 2 (2026-12-09) — A outra IA aceita as correções e reordena em torno do vizer; re-testes ao vivo
+
+Em 2026-12-09 13:20 a outra IA respondeu aceitando as correções — "inclusive as que eu não tinha como saber" — e propôs reordenar tudo em torno do vizer como "única fresta": o único lugar onde o `start` dava 200, e portanto o único onde o problema do frame poderia ser estudado isolado. A prioridade passaria a ser atacar o 403 do frame **no vizer**, onde já haveria hash, em vez de tentar furar o 419. Ela propôs cinco experimentos:
+
+1. **Handle determinístico?** Recarregar a mesma página duas vezes e comparar os handles. Idênticos → determinístico, e aí decodificar base62 e procurar o ID do título no payload, para mintar o handle localmente. Diferentes → por render, e o vínculo é o que importa.
+2. **Nonce companheiro?** Capturar o `Set-Cookie` da resposta HTML. Se aparecer cookie novo junto com o handle, é nonce companheiro e ele teria sido dropado nas 6 tentativas do §8.2 — o POST exigiria os dois.
+3. **Replay de HAR verbatim**, imediato, mesmo IP: 200 → falta header, bissectar; 419 → o handle é de uso único e o browser o consome no clique.
+4. **Frame do vizer com `Referer` + cookies da sessão:** se voltar a tocar, era Referer. Se o 403 persistir, abrir a mesma URL de frame no navegador de outra rede: toca → o token é preso a IP/clearance; 403 também → o token é de uso único e o frame já foi queimado.
+5. **`getVideo` legado no vizer**, com o hash que o `start` deu: se responder m3u8/MP4, o gate inteiro seria contornável e o Turnstile do `playback_gate` nunca entraria no caminho.
+
+**Re-testes ao vivo em 2026-12-09 13:20–13:22** (curl da VM, sem login, sem bypass; título de controle: Cidade de Deus):
+
+- **Handle determinístico? NÃO.** Dois loads da mesma página no `topflix2.cyou` e no `vizer.makeup` deram **4 handles diferentes**. A ideia de decodificar base62 morre aqui — e já estava morta no §8.1 (4 GETs seguidos, 4 handles diferentes). O handle é por render, com o formato `ph_...` de 50 caracteres base62.
+- **Cookie companheiro? NÃO.** As páginas de título setam **ZERO `Set-Cookie`** nos dois domínios. Nada foi dropado: os 6 fluxos do §8.2 já mandavam os cookies de sessão do `/csrf-token` (sessão criada antes ou depois da página).
+- **A "fresta" do vizer FECHOU — o achado principal desta rodada.** Em 2026-12-06 o `start` do vizer era o único que dava 200 (Telegram leva §5); hoje dá **419 duas vezes** (handle fresco + sessão fresca, retry confirmado, erro "Sessão de reprodução expirada."). O 419 agora é universal nos 7 frontends (topflix2 + os 6 da leva Telegram). Sem hash não há frame para atacar — a repriorização dela não tem ponto de partida.
+- **Frame com Referer + cookies:** Referer já testado (Telegram leva §0, headers completos de navegador); cookie de sessão não se aplica (origem diferente: a sessão é do `vizer.makeup`, o frame é `warezcdn.sbs`/`superflixapi.boats`); e sem `start` 200 não há frame fresco para testar (expira em 180 s).
+- **`getVideo` com o hash do vizer:** testado literalmente — `POST superflixapi.boats/player/index.php` → **403 "Your request was blocked." (25 bytes)** antes de qualquer lógica do endpoint. O host bloqueia todos os paths da VM (§3); hash nenhum muda isso. E o input está errado: o `pg_` é id de sessão do frame (180 s), não o hash legado do embed. O "`playback_gate`" que ela cita é do RedeFlix, não do SuperflixAPI — o challenge aqui é o Cloudflare no próprio host do SuperflixAPI.
+- **HAR replay:** a única ideia genuinamente não testada — precisaria do celular do Davi (exportar o HAR do DevTools tocando no topflix2) e o replay rodaria do IP da VM: 200 seria decisivo (header faltando), 419 não distinguiria uso único de bloqueio por IP. Valor esperado baixo depois dos 6 fluxos cobrirem toda a superfície de rede.
+
+**Veredito inalterado: NÃO PORTÁVEL.** O que segue aberto: probe no BeamUp do `start` (ressalva do §8.6, não aprovada — e mesmo passando, o embed atrás de challenge continuaria bloqueando) e o teste no celular (prova o front para IP residencial, não destrava o port no servidor).

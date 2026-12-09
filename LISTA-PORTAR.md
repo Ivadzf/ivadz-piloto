@@ -229,7 +229,7 @@ providers bons, NÃO os 48 — portar só as fontes, não os addons.
 5. **PobreFlix Direct e Streamberry** — PORTADOS na v0.9.8 (2026-12-09)
    (leva PopPlay, 2026-12-08; ver `POPPLAY-ANALISE.md`).
 6. **C7Filmes** — NÃO PORTAR (qualidade baixa, decisão do Davi 2026-12-09, testou no celular; leva lietbr #2, ver `LEVA-LIETBR-2-ANALISE.md` §1).
-7. **MegaFilmesHD50** — PORTÁVEL, falta só o "vai" do Davi (leva lietbr #6, 2026-12-09; ver `LEVA-LIETBR-6-ANALISE.md` §1).
+8. **MegaFilmesHD50** — PORTÁVEL, falta só o "vai" do Davi (leva lietbr #6, 2026-12-09; ver `LEVA-LIETBR-6-ANALISE.md` §1).
 7. **Cinegratis (.co)** — PORTÁVEL p/ addon (leva lietbr #3, 2026-12-09; ver `LEVA-LIETBR-3-ANALISE.md` §4). Falta só o "vai" do Davi.
 
 ## 5. Pendências do Davi (fora desta lista)

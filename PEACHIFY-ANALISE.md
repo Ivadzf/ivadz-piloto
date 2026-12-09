@@ -1,6 +1,6 @@
 # Peachify (`peachify.net`) — análise (2026-12-09)
 
-## Veredito: PRECISA DE PROVA — backends mudos da VM (bloqueio de IP suspeito); cadeia identificada no código, áudio não provado
+## Veredito: NÃO PORTÁVEL — backends `eat-peach.sbs` mortos (000 da VM e do celular do Davi); cadeia identificada no código, áudio não provado
 
 ## A pergunta do Davi: estava no Repo do Saimuel ou do liet? Nuvio ou CloudStream?
 
@@ -156,3 +156,25 @@ apareceu nos logs:
 - **Não confundir os 3 elos:** `peachify.net` (wrapper) ≠
   `player.moonflix.website` (player real, agregador de iframes terceiros)
   ≠ `eat-peach.sbs` (backends do provider). O port usaria só o 3º.
+
+## Fechamento (2026-12-09) — NÃO PORTÁVEL
+
+- **A prova foi executada — e fechou o caso.** O Davi rodou no Termux o
+  curl pedido (`https://uwu.eat-peach.sbs/moviebox/movie/598`) e respondeu:
+  **000**.
+- **Re-checagem da VM no mesmo dia (2026-12-09 15:49):** 000 em todos os 5
+  endpoints (`uwu/moviebox/movie/598`, `uwu/net/movie/598`,
+  `usa/holly/movie/598`, `usa/air/movie/598`, `usa/multi/movie/598`) e na
+  raiz `uwu.eat-peach.sbs/`, cada um falhando rápido (~1,0–1,2 s, não
+  timeout); `peachify.net/` continua **200 (64.716 bytes)**.
+- **Revisão da hipótese de IP-gate:** duas redes independentes (VM
+  datacenter + celular do Davi) dão 000 — **não é gate só de IP de
+  datacenter**. Os backends `eat-peach.sbs` estão fora do ar (ou bloqueando
+  tudo). O diagnóstico de "bloqueio de IP de datacenter, suspeito" desta
+  análise fica revisado e derrubado pelo 000 do celular.
+- **Veredito final: NÃO PORTÁVEL p/ o addon** — backends mortos; o site
+  wrapper continua no ar, mas sem backends não há fonte. O desenho do port
+  acima fica arquivado, não implementado.
+- **Reabertura:** se os backends `eat-peach.sbs` voltarem um dia, a análise
+  pode ser reaberta com um novo teste (Termux ou probe no BeamUp) — nota,
+  não pendência. Nenhuma probe foi criada.

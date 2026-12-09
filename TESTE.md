@@ -1,5 +1,119 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.9.9 — Cinegratis (.co) + MegaFilmesHD50 (leva lietbr) (2026-12-09)
+
+**Pedido pelo Davi em 2026-12-09** ("Pode portar o Cinegratis e o
+MegaFilmesHD50"). **O que entrou** (o addon passa a ter **21
+providers**, versão **0.9.9**): `providers/cinegratis.js` + entrada
+`cinegratis` no `HLS_PROVIDERS` do `lib/proxy.js`
+(`/proxy/cinegratis/hls/*`), `providers/megafilmeshd50.js` + entrada
+`megafilmeshd50` no `HLS_PROVIDERS` (`/proxy/megafilmeshd50/hls/*`),
+registro no `index.js` (os 2 no `makeFreshJobs`), `package.json`
+0.9.9, `LISTA-PORTAR.md` (os 2 marcados como portados; §4 itens 7 e 8
+dados por feitos). README.md NÃO foi tocado. Os 2 vieram da leva
+lietbr (sites do Discord do lietbr). **A v0.9.8 nunca foi deployada
+(no ar segue a v0.9.7), então a v0.9.9 sobe com os 4 providers novos
+de uma vez** (PobreFlix Direct + Streamberry da v0.9.8 + estes 2).
+Ver `LEVA-LIETBR-3-ANALISE.md` §4 e `LEVA-LIETBR-6-ANALISE.md` §1.
+
+**Cinegratis** (`.co`, DLE + `watch.brstream.cc`, filmes + séries
+PT-BR, HLS 720p): busca DLE `GET /?do=search&subaction=search&story=<título>`
+(fallback POST; casa por título exato normalizado + tipo de ficha)
+→ ficha → `<span class="mirror" data-link="...">DUBLADO</span>` (o
+rótulo do espelho é o áudio; se houver vários, usa o DUBLADO) →
+filme: embed `/watch?v=<slug>` direto; série:
+`fetch_series_data.php?seriesSlug=<slug>` (JSON aberto, sem auth)
+→ `seasons["<s>"]` → episódio → `video_slug` → embed →
+`var video = {id, uid, md5, status}` → master
+`https://watch.brstream.cc/m3u8/<uid>/<md5>/master.txt?s=1&id=<id>&cache=<status>`
+(Referer = embed), validado `#EXTM3U` → melhor variante (maior
+RESOLUTION), validada → stream pelo proxy. **Fresco por request**:
+o master é determinístico, mas as URLs de segmento dentro da
+variante carregam um token opaco gerado por request, nunca provado
+estável por 10 min. **Qualidade máx. 720p** (o master só lista
+720p/480p/240p); **1 stream por título, só Dublado** (o 2º espelho
+Legendado nunca foi provado). Gate fail-closed: sem a entrada no
+proxy, devolve `[]` (mesmo padrão do DoramaOnline). `BASE`
+configurável no topo do arquivo (o `.co` é o atual; o `.tv` está
+estacionado). Sem TMDB_API_KEY o título chega em inglês pelo
+Cinemeta e a busca PT-BR não acha (mesma limitação de
+TopFlix/FilmeFlix/TopFilmes; no BeamUp a chave está setada).
+
+**MegaFilmesHD50** (`megafilmeshd50.cyou` → `megafilmeshd.center`,
+IPS + videobox PT-BR, filmes + séries DUB+LEG via Byse): sessão
+`GET /` captura o cookie `ips4_IPSSessionFront` (padrão Kairou,
+renova no próximo 403) → busca `POST
+/?app=videobox&module=video&controller=index&do=buscarContent`
+(corpo `q=<título>`, cookie + `X-Requested-With: XMLHttpRequest`;
+casa por título normalizado + ano, nunca o 1º da lista) → série:
+`GET ...&do=episodesList&id=<id>&season=<s>` → id do episódio →
+`playerData` (`GET ...&do=playerData&id=<id>`, header XHR) →
+`players[]` (base do embed Byse) + `servers_dub`/`servers_leg`
+(códigos) → embed `https://bysebuho.com/e/<código>` → `resolveByse`
+do `lib/byse.js` existente, sem adaptação, DUB + LEG em paralelo →
+master validado (200 + `#EXTM3U`, UA do cliente Android do Byse +
+Referer do embed — o CDN `edge*-sprintcdn` dá 404 com UA de
+Windows) → stream pelo proxy. **SÓ BYSE:** MixDrop (MP4 403 da VM)
+e DoodStream (403 CF) não entraram. **Fresco por request:** master
+assinado com ~3 h (`e=10800`, `expiresAt` ~3 h à frente — mesmo
+motivo do Streamberry/Pomfy/Kairou). **Qualidade vem do master,
+não do label Byse:** o label diz "1080p" mesmo quando o master é
+720p (caso do BB LEG) — o provider lê a maior `RESOLUTION` do
+master. **Legendado PROVADO localmente** (não estava na análise):
+BB 1x1 LEG → PoW 12 em 29 ms, master 200, 632 B, variante
+1280x720 — mas o master é variante única sem `#EXT-X-MEDIA` e o
+Byse devolve `tracks: []` nos dois áudios: nenhuma legenda é
+declarada em lugar nenhum; a legenda do legendado é presumivelmente
+embutida no vídeo (não provado — o teste no celular decide).
+CdD só tem dublado (`servers_leg` vazio) e sai 1 stream só.
+
+**Testes isolados da VM (2026-12-09, providers com títulos PT-BR
+diretos):** Cinegratis CdD **1 stream Dublado 720p em 5,4 s**,
+BB 1x1 **1 stream Dublado 720p em 6,0 s**; MegaFilmesHD50 CdD
+**1 stream Dublado 1080p em 7,0 s** (PoW 12 em 6 ms), BB 1x1
+**2 streams (Dublado 1080p + Legendado 720p) em 8,9 s** (PoW 12
+em 33/400 ms). Título inexistente → `[]`; título em inglês
+("City of God") → `[]` (MF50, 1,0 s). **Proxy pelo addon local:**
+os 5 masters (Cinegratis CdD/BB, MF50 CdD/BB DUB/BB LEG) →
+**200 `#EXTM3U` reescrito p/ `/proxy/...`**, variantes → **200
+`#EXTM3U`**; segmentos → Cinegratis CdD **200, 1.259.412 B,
+`video/mp2t`, 1º byte `0x47`** (o host ignora o Range e devolve
+o segmento inteiro) e MF50 BB LEG **206, 100 B, `video/mp2t`,
+0x47**. Cartão conferido via `lib/streams.js`: `👑 King Cine
+720p` / `🎬 Cidade de Deus (2002)` / `🎞️ Filme · 🇧🇷 Dublado` /
+`⚡ Servidor: Cinegratis` (MF50 idem em 1080p).
+
+**Ressalva honesta:** as listas frias E2E via addon (CdD e Matrix)
+devolveram **0 streams** na VM — contenção de egress já conhecida:
+os 21 providers abortaram juntos no timeout de 10–12 s,
+**inclusive os estabelecidos** (MovieBox, PrimeFlix, BRFlix,
+CineAgora, EmbedMovies, RedeFlix, WatchPlay, Kairou, FSHD,
+FilmeFlix, Pomfy, TopFlix, TopFilmes, HypeFlixVIP,
+RedeCanaisBuilders, Streamberry). Não é regressão dos novos: os
+isolados + proxy acima são as provas que valem. O vivo é o
+decider. (Nota de teste: a 1ª rodada isolada passou
+`mediaType='series'` p/ BB e devolveu 0 em <1 s — o addon passa
+`'tv'` (`index.js:193`); com `'tv'` os 2 BB voltaram certos.)
+
+**Testes de celular (depois do deploy — os 4 providers novos,
+a v0.9.8 nunca foi testada no vivo):**
+- **Cidade de Deus** → cartão `👑 King Cine 1080p`, `🇧🇷 Dublado`,
+  `⚡ Servidor: PobreFlixDirect` (tem que tocar) + cartão
+  `👑 King Cine 1080p`, `🇧🇷 Dublado`, `⚡ Servidor: MegaFilmesHD50`
+  + cartão `👑 King Cine 720p`, `🇧🇷 Dublado`, `⚡ Servidor: Cinegratis`.
+- **Breaking Bad 1x1** → `👑 King Cine 720p`, `🇧🇷 Dublado`,
+  `⚡ Servidor: PobreFlixDirect` + `👑 King Cine 1080p`,
+  `🇧🇷 Dublado`, `⚡ Servidor: MegaFilmesHD50` + `👑 King Cine 720p`,
+  `🇺🇸 Legendado`, `⚡ Servidor: MegaFilmesHD50` (prova o legendado e
+  se a legenda aparece) + `👑 King Cine 720p`, `🇧🇷 Dublado`,
+  `⚡ Servidor: Cinegratis`.
+- **Homem-Aranha: Através do Aranhaverso** → 2 cartões
+  `👑 King Cine 1080p`, `⚡ Servidor: Streamberry` — um
+  `🇧🇷 Dublado`, um `🇺🇸 Legendado`.
+- **Round 6 S1E1** → 2 cartões `👑 King Cine 1080p`,
+  `⚡ Servidor: Streamberry` — Dublado + Legendado (prova o caminho
+  de série).
+
 ## v0.9.8 — PobreFlix Direct + Streamberry (leva PopPlay) (2026-12-09)
 
 **Pedido pelo Davi em 2026-12-08** ("Pode portar PobreFlix Direct e

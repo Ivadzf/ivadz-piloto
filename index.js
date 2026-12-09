@@ -2,7 +2,7 @@
 //
 // Manifest: resources ["stream"], types ["movie","series"], idPrefixes ["tt"],
 // sem catálogo. O Stremio/Nuvio pede /stream/<movie|series>/<tt-id>[:S:E].json
-// e o addon resolve o título no Cinemeta (sem chave), roda os 19 providers em
+// e o addon resolve o título no Cinemeta (sem chave), roda os 21 providers em
 // paralelo e devolve as streams no formato do protocolo Stremio.
 //
 // Providers (ordem de prioridade na resposta): MovieBox, PrimeFlix, BRFlix,
@@ -64,6 +64,14 @@
 // providers/streamberry.js). Os 2 vieram da leva PopPlay (o PopPlay é
 // cópia do repo do Davi; só as fontes foram portadas, não o addon).
 // O addon passa a ter 19 providers.
+// v0.9.9: Cinegratis (.co — DLE + watch.brstream.cc, HLS 720p via proxy,
+// rota /proxy/cinegratis/hls/*; tokens de segmento por request, então
+// fresco — ver providers/cinegratis.js) e MegaFilmesHD50 (IPS + videobox
+// PT-BR via Byse, HLS pelo proxy, rota /proxy/megafilmeshd50/hls/*;
+// master assinado ~3 h, então fresco — ver providers/megafilmeshd50.js).
+// Os 2 vieram da leva lietbr (sites do Discord do lietbr, 2026-12-09).
+// O addon passa a ter 21 providers. A v0.9.8 nunca foi deployada (no ar
+// segue a v0.9.7), então a v0.9.9 sobe com os 4 providers novos de uma vez.
 // v0.9.6: registro no stremio-addons.net — o campo `stremioAddonsConfig`
 // (issuer + assinatura JWE do site) entrou no MANIFEST; a versão subiu
 // p/ 0.9.6. Nada muda nos providers (17) nem nos streams.
@@ -125,6 +133,8 @@ const hypeflixvip = require('./providers/hypeflixvip');
 const redecanaisbuilders = require('./providers/redecanaisbuilders');
 const pobreflixdirect = require('./providers/pobreflixdirect');
 const streamberry = require('./providers/streamberry');
+const cinegratis = require('./providers/cinegratis');
+const megafilmeshd50 = require('./providers/megafilmeshd50');
 const { proxyRouter } = require('./lib/proxy');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
@@ -133,7 +143,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.8',
+  version: '0.9.9',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -232,7 +242,8 @@ function buildAddon() {
     // /api/proxy — v0.9.1, saiu do cache de 10 min; HypeFlixVIP:
     // master assinado do vaiquecol com ~2 h — v0.9.4; RedeCanaisBuilders:
     // URL assinada do R2 com ~5 h — v0.9.5; Streamberry: master assinado
-    // do Byse com ~3 h — v0.9.8).
+    // do Byse com ~3 h — v0.9.8); Cinegratis: tokens de segmento por request
+// — v0.9.9; MegaFilmesHD50: master assinado do Byse com ~3 h — v0.9.9).
     // Rodam a cada request, em paralelo, e entram por último.
     // O FSHD resolve por IMDb id, que chega no 5º argumento (info.imdbId).
     // O FilmeFlix busca por título+ano — chegam no 5º argumento via
@@ -261,6 +272,8 @@ function buildAddon() {
       { name: 'HypeFlixVIP', fresh: true, run: () => hypeflixvip.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'RedeCanaisBuilders', fresh: true, run: () => redecanaisbuilders.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'Streamberry', fresh: true, run: () => streamberry.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'Cinegratis', fresh: true, run: () => cinegratis.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'MegaFilmesHD50', fresh: true, run: () => megafilmeshd50.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
     ];
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
       baseStreams = cached.streams;
@@ -313,18 +326,18 @@ function buildAddon() {
         { name: 'PobreFlixDirect', run: () => pobreflixdirect.getStreams(tmdbId, mediaType, season, episode, info) },
       ];
 
-      // v0.9.3 (a): UMA leva só — os 7 de cache + os 12 frescos no mesmo
+      // v0.9.3 (a): UMA leva só — os 7 de cache + os 14 frescos no mesmo
       // Promise.all, em vez de `await` na fase de cache e depois `await`
       // na fase fresh (as fases se somavam e o frio dava 504). O cache
       // continua guardando SÓ os 7 de cache (índices 0..6); os frescos
-      // (índices 7..18) nunca entram no cache.
+      // (índices 7..20) nunca entram no cache.
       const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
       baseStreams = allResults.slice(0, cacheJobs.length).flat();
       freshStreams = allResults.slice(cacheJobs.length).flat();
       cache.set(cacheKey, { at: Date.now(), streams: baseStreams, tmdbId, display });
     }
 
-    // Ramo quente: a base veio do cache de 10 min; só os 12 frescos rodam.
+    // Ramo quente: a base veio do cache de 10 min; só os 14 frescos rodam.
     // (No ramo frio eles já rodaram na leva única, junto com os 6 de cache.)
     if (freshStreams === undefined) {
       freshStreams = (await runJobs(makeFreshJobs())).flat();

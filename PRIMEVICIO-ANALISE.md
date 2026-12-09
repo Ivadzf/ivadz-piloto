@@ -1,6 +1,6 @@
 # PrimeVicio (`cineveok.firebaseapp.com`) — análise (2026-12-09)
 
-## Veredito: PRECISA DE PROVA — filme provado ponta a ponta, série não; e NÃO é o site do Repo do Saimuel
+## Veredito: NÃO PORTÁVEL — catálogo pequeno demais (693 títulos) e áudio não declarado (decisão do Davi, 2026-12-09; ver Fechamento)
 
 ## A pergunta do Davi: é o mesmo site que estava no Repo do Saimuel?
 
@@ -183,3 +183,31 @@ e de Saimuel, nada.
 - Legendas (nenhum stream declara legenda; o MP4 do CdD tem 1 trilha de
   áudio e nenhuma de legenda embutida visível no `moov` parcial).
 - Qualidade além de 720p (o CdD é 720p real apesar do rótulo "HD").
+
+## Fechamento (2026-12-09) — NÃO PORTÁVEL (decisão do Davi)
+
+**Veredito final: NÃO PORTÁVEL.** O Davi verificou no próprio site e
+decidiu, sem pedir probe: o PrimeVicio declara apenas **629 séries +
+64 filmes = 693 títulos** — um catálogo muito pequeno para entrar no
+addon — e o site **não declara áudio** em título nenhum. **Nenhuma
+probe foi criada** (ele recusou explicitamente). As provas listadas em
+"Prova que falta" ficam sem efeito: o fechamento é por catálogo e
+áudio, não por falta de prova técnica.
+
+**Divergência com o sitemap:** este relatório estimava ~19.049 títulos
+a partir do sitemap (9.100 filmes + 9.949 séries, 19.052 URLs sob
+`cineveo.lat`). Essa contagem estava inflada — as URLs do sitemap não
+correspondem a títulos reais no Firestore. **A contagem do Davi (693
+títulos) vence** e é a que vale para o veredito.
+
+**Mesmo ou diferente — evidência completa (histórico do plugin):** o
+plugin original `providers/primevicio.js` do repo do Saimuel (commit
+`9c16f4b6`, "feat: add PrimeVicio plugin", 27/05/2026 — o dia da
+"refatoração total" do Discord) é JS ofuscado cuja única URL é
+`https://primevicioapi.shop` — uma API própria, que **nunca tocou no
+`cineveok.firebaseapp.com`**. O changelog do Discord do Saimuel
+(30/05/2026) diz que o PrimeVicio foi **renomeado para RedeFlix** —
+o que explica por que o manifest atual do Saimuel não tem PrimeVicio
+(tem `redeflix`). **Conclusão: DIFERENTE** — o site do firebaseapp é
+outro site com o mesmo nome (parente do CineVeo), não o site do plugin
+do Saimuel.

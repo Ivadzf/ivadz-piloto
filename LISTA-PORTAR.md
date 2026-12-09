@@ -93,6 +93,11 @@ providers bons, NÃO os 48 — portar só as fontes, não os addons.
 - **Prova:** Termux — `curl` na homepage (ou abrir no navegador e buscar CdD). Só depois, se viver: probe no BeamUp (só com aprovação). **Se o celular também der 000 → §3 (site fora do ar).** Se abrir, vira **candidato a plugin repo (não ao addon)**.
 - **Ver `LEVA-LIETBR-1-ANALISE.md` §11.**
 
+### SeuFilme
+- Serviço PT-BR alegado (filmes + séries, dublado, HD/FHD, grátis, sem cadastro, segundo a frente `seufilme.info`), mas **nenhum endereço conhecido responde da VM**: `seufilme.mom`, `seufilme.pro` e `seufilme.net` dão TLS ok + empty reply (000, 0 bytes) em todas as tentativas; o `.mom` está listado como pending delete em 28/11/2026. O endereço "atual" da frente (`riverlanes.site/seufilme/`, 04/12) dá **404 aaPanel** (o caminho não existe). Nenhum kit, catálogo ou `.m3u8`/`.mp4` observado; a frente alega BB com 5 temporadas (copy de marketing, não verificado).
+- **Prova:** abrir `https://seufilme.mom/` (ou `riverlanes.site/seufilme/`) no navegador do celular do Davi ou `curl` no Termux. Se abrir, análise completa do player; se não abrir, **§3 (site morto)**. Probe no BeamUp só com aprovação dele.
+- **Ver `LEVA-LIETBR-4-ANALISE.md` §7.**
+
 ## 3. Não portar (fechado, com o motivo)
 
 | Site / provider | Motivo (uma linha) |
@@ -167,6 +172,8 @@ providers bons, NÃO os 48 — portar só as fontes, não os addons.
 - **Sem fonte própria** — agregador de embeds genéricos de file-hosts (Mixdrop, Filemoon, Streamtape, Doodstream, Listeamed, Hglink) + botões Watch (`/watch.php?txt=m3u8/...`) + WarezCDN/VidSrc (já encerrados/removidos). Site próprio em PHP (não WP/DooPlay), PT-BR, abas Dublado/Legendado.
 - **Sem resposta da VM** — `curl 52`, HTTP 000, 0 bytes em todos os caminhos (home, robots, sitemap, busca), nos 2 IPs; `www` não existe no DNS; última captura Wayback da home: 2026-02-03. **Nenhum `.m3u8`/`.mp4` alcançado** (Streamtape 404, Mixdrop 302 Cloudflare, Filemoon 000). CdD não encontrada; BB 1x1 não confirmada.
 - Não é duplicata de provider do King Cine. **Prova p/ afirmar "fora do ar para todo mundo": abrir `https://assistirhd.com/` no navegador do celular do Davi.**
+- Leva 4 (2026-12-09) reforça: `assistirhd.site` **nunca existiu** (NXDOMAIN em 1.1.1.1 e 8.8.8.8, zero capturas no Wayback, zero menções indexadas) — não é o mesmo site em outro domínio. E o `.com` está **NXDOMAIN em todas as variantes de TLD** (`.net/.org/.app/.com.br/.lat/.top/.io/.xyz/.me`), última captura Wayback 2026-02-03 — morto p/ todo mundo, não artefato da VM. A cadeia até o vídeo nunca foi provada (nenhuma página interna arquivada). Ver `LEVA-LIETBR-4-ANALISE.md` §2.
+
 - **Ver `LEVA-LIETBR-1-ANALISE.md` §8.**
 
 ### BraFlix.help
@@ -179,6 +186,21 @@ providers bons, NÃO os 48 — portar só as fontes, não os addons.
 - **Conta suspensa pela hospedagem — fora do ar para todo mundo:** `GET /` → 302 → `/suspenso` → **403, 82.481 B**, "Esta conta foi suspensa", código SUSPENDED (X2 Network/NovaNAX). Não é artefato da VM. Domínios de player `cinevibehd.com.br` e `cinevibe.pro` mortos (sem DNS).
 - WordPress 6.9.4 + DooPlay; mesmo quando no ar, a cadeia nunca foi provada (embed só via AJAX, sem iframe/URL no HTML). BB presente (S1 1x01–1x07); CdD não encontrada.
 - Se a suspensão for revertida, volta a ser candidato a re-triagem completa. **Ver `LEVA-LIETBR-1-ANALISE.md` §10.**
+
+### Rei dos Canais
+- **FORA DO ESCOPO (TV ao vivo, não VOD) + PRECISA DE PROVA (só p/ AOTV/IPTV):** SPA Vite + API REST própria (`api.reidoscanais.si`); grade de canais ao vivo + esportes (Telecine, Canal Brasil, Premiere); **nenhuma rota/endpoint VOD**, player = iframe de `embeds[].embed_url` (só placeholders no bundle). Não é o RedeCanais (site, stack e API próprios). O `.io` morreu (NXDOMAIN); o site vivo é o `.si` (`45.3.63.154`), mas site e API dão HTTP 000 da VM (handshake reseta — compatível com filtro de datacenter, inconclusivo). **Prova (só p/ AOTV/IPTV):** `curl` no Termux em `https://api.reidoscanais.si/channels` ou probe no BeamUp (só com aprovação). Ver `LEVA-LIETBR-4-ANALISE.md` §1.
+
+### TelaFlix / VidCell
+- **NÃO PORTÁVEL (Turnstile por desenho):** catálogo PT-BR (Next.js, DUB/LEG) que iframa o player **VidCell** (`vidcell.com`); o player exige **Cloudflare Turnstile humano** (`POST /api/sessao` → `GET /api/fonte` com `X-Sessao`); sem sessão, `/api/fonte` dá **403 `origem_recusada`** em todas as variantes (5 tentativas). Iframe-only por desenho, como a BingeAPI. CdD (só dublado) e BB 1x1 (dub+leg) existem na `/api/ficha` (200). Os domínios pedidos estão fora do ar da VM (`.store` 000 empty reply, `.org` 522). Nenhuma prova muda o veredito (o Turnstile vale p/ qualquer IP). Ver `LEVA-LIETBR-4-ANALISE.md` §3.
+
+### StreamFlix
+- **NÃO PORTÁVEL (morto — domínio à venda):** http e https devolvem 200 com página **"This domain is for sale"** (6.989/6.990 B); NS `park-my-domain.net`. O domínio já foi vendedor de IPTV pago (2023) e site PT-BR de filmes/séries (snapshot 2026-05-06) — as duas encarnações morreram. Mesmo serviço do NÃO PODE antigo — confirmação. Nenhuma prova pendente (parking é no DNS). Ver `LEVA-LIETBR-4-ANALISE.md` §4.
+
+### OneFlix
+- **NÃO PORTÁVEL (morto — domínio estacionado):** 302 p/ `ww17.oneflix.us`, que fecha a conexão com reply vazio (000, 0 B); NS `abovedomains.com` (Above.com parking). Era o "OneFlix HD" PT-BR, vivo até 2025-12-06. Mesmo serviço do NÃO PODE antigo — confirmação, não reversão. Nenhuma prova pendente (parking é no DNS). Ver `LEVA-LIETBR-4-ANALISE.md` §5.
+
+### Dattebane
+- **FORA DO ESCOPO (só anime):** portal só de animes do universo Naruto (Naruto, Boruto 293 eps, Rock Lee, Elfen Lied) + leitor de mangá, PT-BR dublado. Mesmo caso do Tomato. O vídeo é MP4 próprio (`s01.dattebane.com`, JWPlayer) com gate de sessão (Erro 401 sem sessão) — irrelevante p/ o veredito. Nada a provar. Ver `LEVA-LIETBR-4-ANALISE.md` §6.
 
 ## 4. Ordem sugerida (quando o Davi liberar)
 

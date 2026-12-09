@@ -1,5 +1,13 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.9.11 — card do Discord nos resultados (2026-12-09)
+
+**Pedido pelo Davi em 2026-12-09 ("Pode adicionar o card do Discord nos resultados").** **O que entrou** (`index.js` + `package.json` + `TESTE.md`, sem provider novo — continuam 21): um card fixo no fim da lista de streams de todo filme e série, com `externalUrl` para https://discord.gg/MSRnMBA6Cr — clicar abre o convite no navegador (mesmo padrão do BXStreams, visto no print do Davi). Não é stream de vídeo, não entra no sort por áudio nem no cache (montado a cada request, depois do sort). **Versão 0.9.11** (`package.json` + `index.js`).
+
+**Teste local (VM, antes do commit):** `node --check` OK em `index.js`; servidor local: card do Discord presente e por último na lista de Cidade de Deus.
+
+**Pendente:** deploy (`git pull` + `git push beamup main`, no Termux do Davi) + conferência no vivo (card por último na lista) + leitura da probe `/_probe-megaembed`.
+
 ## v0.9.10 — nova descrição do addon (2026-12-09)
 
 **Pedido pelo Davi em 2026-12-09 ("vamos mudar a descrição").** **O que

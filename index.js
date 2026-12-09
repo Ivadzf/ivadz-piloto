@@ -144,7 +144,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.10',
+  version: '0.9.11',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -348,6 +348,16 @@ function buildAddon() {
     // Original, por último outros idiomas — sem tocar no cache nem no
     // formato do cartão (a ordenação acontece na saída, a cada request).
     const streams = sortStreamsByAudio(baseStreams.concat(freshStreams), display);
+    // Card do Discord (2026-12-09, aprovado pelo Davi): entra sempre por
+    // último, depois do sort por áudio, sem mexer na ordem das fontes e
+    // fora do cache (é montado a cada request). Não é stream de vídeo:
+    // é um externalUrl — o Nuvio/Stremio abre o convite no navegador
+    // (mesmo padrão do BXStreams).
+    streams.push({
+      name: '👑 King Cine | Servidor Discord',
+      title: '💬 Entre no servidor do King Cine\n💬 Fique por dentro das notícias e atualizações\nhttps://discord.gg/MSRnMBA6Cr',
+      externalUrl: 'https://discord.gg/MSRnMBA6Cr',
+    });
     console.log('[stream] ' + cacheKey + ': total ' + streams.length +
       ' streams em ' + (Date.now() - started) + 'ms');
     return { streams };

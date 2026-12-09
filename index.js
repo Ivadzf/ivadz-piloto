@@ -2,7 +2,7 @@
 //
 // Manifest: resources ["stream"], types ["movie","series"], idPrefixes ["tt"],
 // sem catálogo. O Stremio/Nuvio pede /stream/<movie|series>/<tt-id>[:S:E].json
-// e o addon resolve o título no Cinemeta (sem chave), roda os 17 providers em
+// e o addon resolve o título no Cinemeta (sem chave), roda os 19 providers em
 // paralelo e devolve as streams no formato do protocolo Stremio.
 //
 // Providers (ordem de prioridade na resposta): MovieBox, PrimeFlix, BRFlix,
@@ -54,6 +54,16 @@
 // válida). A assinatura nova, emitida pelo site, substitui a antiga
 // no MANIFEST.stremioAddonsConfig; a versão subiu p/ 0.9.7. Nada muda
 // nos providers (17) nem nos streams.
+// v0.9.8: PobreFlix Direct (filmes + séries PT-BR Dublado, MP4
+// direto do índice GitHub — host http-only, por isso o MP4 passa
+// pelo proxy do addon, rota /proxy/pobreflixdirect/mp4.mp4; URLs
+// estáveis, então entra no cache de 10 min — ver
+// providers/pobreflixdirect.js) e Streamberry (filmes + séries
+// PT-BR DUB+LEG 1080p via API /api/v1 + Byse, HLS pelo proxy, rota
+// /proxy/streamberry/hls/*; master assinado ~3 h, então fresco — ver
+// providers/streamberry.js). Os 2 vieram da leva PopPlay (o PopPlay é
+// cópia do repo do Davi; só as fontes foram portadas, não o addon).
+// O addon passa a ter 19 providers.
 // v0.9.6: registro no stremio-addons.net — o campo `stremioAddonsConfig`
 // (issuer + assinatura JWE do site) entrou no MANIFEST; a versão subiu
 // p/ 0.9.6. Nada muda nos providers (17) nem nos streams.
@@ -113,6 +123,8 @@ const seudorama = require('./providers/seudorama');
 const doramasonline = require('./providers/doramasonline');
 const hypeflixvip = require('./providers/hypeflixvip');
 const redecanaisbuilders = require('./providers/redecanaisbuilders');
+const pobreflixdirect = require('./providers/pobreflixdirect');
+const streamberry = require('./providers/streamberry');
 const { proxyRouter } = require('./lib/proxy');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
@@ -121,7 +133,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.7',
+  version: '0.9.8',
   name: 'King Cine',
   description: 'King Cine — filmes e séries em PT-BR, dublado e legendado, com fontes de qualidade, direto no Nuvio e no Stremio.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -175,14 +187,15 @@ function buildAddon() {
 
     // Cache compartilhado (10 min) guarda SÓ os providers de URL estável.
     // WatchPlay, FSHD, FilmeFlix, Pomfy, TopFlix, TopFilmes, Seudorama,
-    // DoramaOnline, Kairou, HypeFlixVIP e RedeCanaisBuilders ficam fora: as URLs deles são tokens de vida
+    // DoramaOnline, Kairou, HypeFlixVIP, RedeCanaisBuilders e Streamberry ficam fora: as URLs deles são tokens de vida
     // curta (assinatura de 10 min no WatchPlay, video_url cifrado no
     // FSHD, URLs Abyss no FilmeFlix, master com 15 min de vida no Pomfy,
     // segmentos assinados com ~3 h no TopFlix, URL direta com ?expires=
     // no TopFilmes, token do Blogger/Google Video no Seudorama, tokens
     // assinados por episódio no DoramaOnline, mediaToken de vida curta
     // no /api/proxy do Kairou, master assinado com ~2 h no HypeFlixVIP,
-    // URL assinada do R2 com ~5 h no RedeCanaisBuilders), então uma URL guardada no cache pode
+    // URL assinada do R2 com ~5 h no RedeCanaisBuilders, master
+    // assinado com ~3 h no Streamberry), então uma URL guardada no cache pode
     // expirar antes do uso (403 no play).
     // Por isso o cache guarda também tmdbId/display — no acerto de cache
     // os dois rodam frescos sem precisar resolver o meta de novo.
@@ -209,7 +222,7 @@ function buildAddon() {
       }
     }));
     // WatchPlay, FSHD, FilmeFlix, Pomfy, TopFlix, TopFilmes, Seudorama,
-    // DoramaOnline, Kairou, HypeFlixVIP e RedeCanaisBuilders: sempre frescos, fora do cache
+    // DoramaOnline, Kairou, HypeFlixVIP, RedeCanaisBuilders e Streamberry: sempre frescos, fora do cache
     // (URLs com token de vida curta — WatchPlay: assinatura de 10 min;
     // FSHD: video_url cifrado que expira; FilmeFlix: URLs Abyss; Pomfy:
     // master com 15 min de vida; TopFlix: segmentos assinados com ~3 h;
@@ -218,7 +231,8 @@ function buildAddon() {
     // assinados por episódio; Kairou: mediaToken de vida curta no
     // /api/proxy — v0.9.1, saiu do cache de 10 min; HypeFlixVIP:
     // master assinado do vaiquecol com ~2 h — v0.9.4; RedeCanaisBuilders:
-    // URL assinada do R2 com ~5 h — v0.9.5).
+    // URL assinada do R2 com ~5 h — v0.9.5; Streamberry: master assinado
+    // do Byse com ~3 h — v0.9.8).
     // Rodam a cada request, em paralelo, e entram por último.
     // O FSHD resolve por IMDb id, que chega no 5º argumento (info.imdbId).
     // O FilmeFlix busca por título+ano — chegam no 5º argumento via
@@ -246,6 +260,7 @@ function buildAddon() {
       { name: 'Kairou', fresh: true, run: () => kairou.getStreams(tmdbId, mediaType, season, episode, { title: display.title }) },
       { name: 'HypeFlixVIP', fresh: true, run: () => hypeflixvip.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'RedeCanaisBuilders', fresh: true, run: () => redecanaisbuilders.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'Streamberry', fresh: true, run: () => streamberry.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
     ];
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
       baseStreams = cached.streams;
@@ -295,20 +310,21 @@ function buildAddon() {
         { name: 'CineAgora', run: () => cineagora.getStreams(tmdbId, mediaType, season, episode, info) },
         { name: 'EmbedMovies', run: () => embedmovies.getStreams(tmdbId, mediaType, season, episode, info) },
         { name: 'RedeFlix', run: () => redeflix.getStreams(tmdbId, mediaType, season, episode, info) },
+        { name: 'PobreFlixDirect', run: () => pobreflixdirect.getStreams(tmdbId, mediaType, season, episode, info) },
       ];
 
-      // v0.9.3 (a): UMA leva só — os 6 de cache + os 11 frescos no mesmo
+      // v0.9.3 (a): UMA leva só — os 7 de cache + os 12 frescos no mesmo
       // Promise.all, em vez de `await` na fase de cache e depois `await`
       // na fase fresh (as fases se somavam e o frio dava 504). O cache
-      // continua guardando SÓ os 6 de cache (índices 0..5); os frescos
-      // (índices 6..16) nunca entram no cache.
+      // continua guardando SÓ os 7 de cache (índices 0..6); os frescos
+      // (índices 7..18) nunca entram no cache.
       const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
       baseStreams = allResults.slice(0, cacheJobs.length).flat();
       freshStreams = allResults.slice(cacheJobs.length).flat();
       cache.set(cacheKey, { at: Date.now(), streams: baseStreams, tmdbId, display });
     }
 
-    // Ramo quente: a base veio do cache de 10 min; só os 11 frescos rodam.
+    // Ramo quente: a base veio do cache de 10 min; só os 12 frescos rodam.
     // (No ramo frio eles já rodaram na leva única, junto com os 6 de cache.)
     if (freshStreams === undefined) {
       freshStreams = (await runJobs(makeFreshJobs())).flat();

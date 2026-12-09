@@ -1,5 +1,103 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.9.8 — PobreFlix Direct + Streamberry (leva PopPlay) (2026-12-09)
+
+**Pedido pelo Davi em 2026-12-08** ("Pode portar PobreFlix Direct e
+Streamberry"). **O que entrou** (o addon passa a ter **19
+providers**, versão **0.9.8**): `providers/pobreflixdirect.js` +
+rota MP4 no `lib/proxy.js` (`/proxy/pobreflixdirect/mp4.mp4`),
+`providers/streamberry.js` + entrada `streamberry` no
+`HLS_PROVIDERS` do `lib/proxy.js` (`/proxy/streamberry/hls/*`),
+registro no `index.js` (PobreFlixDirect no `cacheJobs`, Streamberry
+no `makeFreshJobs`), `package.json` 0.9.8, `LISTA-PORTAR.md` (os 2
+marcados como portados; §4 item 5 dado por feito). README.md NÃO
+foi tocado. Os 2 vieram da leva PopPlay — o PopPlay é cópia do repo
+do Davi (46/52 scrapers byte-idênticos); só as FONTES foram
+portadas, não o addon. Ver `POPPLAY-ANALISE.md` §2.1–2.2.
+
+**PobreFlix Direct** (filmes + séries PT-BR, só Dublado, MP4):
+índice `GET
+raw.githubusercontent.com/WaveLy2308/api_pobreflix_filmes/refs/heads/main/<tmdb>.json`
+(filme) ou `<tmdb>_S<s>E<e>.json` (série) — o arquivo é HTML com
+JSON-LD, não JSON: tenta `JSON.parse` e cai no regex de fallback
+p/ `contentUrl`/`embedUrl`/`.mp4`. Vídeo
+`http://awnagk.gviudclrb.com/vod/<32hex>_media.mp4` — **o host NÃO
+serve HTTPS** (TLS completa e o servidor fecha, 000 mesmo com
+`--insecure`), então o porte MANTÉM `http://` no upstream e o MP4
+passa pelo proxy do addon (rota nova, validador próprio http-only,
+host fixo + path `/vod/<32hex>_media.mp4`, fail-closed; sem
+decrypt — MP4 puro; o `handleMp4` do FSHD não servia: exige payload
+Abyss e o `parseUpstream` só aceita `https:`). O cliente recebe
+`https` + `.mp4`, com Range repassado. **Cache de 10 min**
+(cacheJobs): as URLs do índice são estáveis, sem token de
+expiração — mesmo hash por título nos testes de 2026-12-08 e
+2026-12-09. Qualidade do SPS real do MP4 (`lib/h264.js`, nos 1ºs
+64 KB): o HTML do índice não traz resolução (o único "480p" é
+CSS); default `'1080p'` se o SPS não estiver no início.
+
+**Streamberry** (`streamberry.com.br`, API `/api/v1`, filmes +
+séries PT-BR DUB+LEG 1080p, HLS via Byse): **não há lookup direto
+por TMDB id** (sondado 2026-12-09: `?tmdbId=`, `?tmdb=`,
+`?tmdb_id=`, `?search=` ignorados; `/movies/569094` 404;
+`/movies/tmdb/569094` e `/api/v1/search` 404 route not found).
+Lookup por título (`GET /api/v1/movies?q=<título>&limit=10` ou
+`/series`) + casa pelo `tmdbId` (nunca o 1º da lista — `q=aranha`
+devolve 5 itens, o alvo é o 4º); fallback p/ o título sem o
+subtítulo após `:`. A busca casa também pelo título ORIGINAL em
+inglês (provado: `q=spider-man` acha o tmdb 569094) — sem
+TMDB_API_KEY a limitação é menor do que se temia, mas existe
+(mesma do TopFlix/FilmeFlix). Ficha por slug →
+`players[]` → **SÓ BYSE** (LULU/VIDARA/LOADVID/STREAMCASH vistos,
+não percorridos — redundância futura, fora do escopo). O embed
+BYSE vem com sufixo (`/e/<code>/<TITULO>_<AUDIO>`) e o
+`resolveByse` usa o último segmento como código — passar o embed
+inteiro dá 404 no playback (`video record missing`); o provider
+CORTA p/ `https://<host>/e/<code>`. O CDN **exige o UA do
+cliente Android do Byse** (Windows dá 404 no master E nos
+segmentos); o Referer não é exigido, mas vai junto. Master sem
+`#EXT-X-MEDIA` (áudio muxado) — áudio e qualidade vêm de
+`players[].audioType`/`quality`, não do parse do master. **Fresco**
+(master assinado ~3 h, `e=10800`). **Risco PoW 16** (mesmo do
+Pomfy): hoje é 12 (<200 ms); a 16 leva 18–87 s e estoura o
+timeout. **CdD e BB NÃO estão no catálogo** (cobertura, não
+cadeia) — o provider devolve `[]` p/ eles.
+
+**Teste local (VM, antes do commit):** `node --check` OK em
+`index.js`, `lib/proxy.js`, `providers/pobreflixdirect.js`,
+`providers/streamberry.js`; manifest **0.9.8**. Isolado (sem
+contenção): PobreFlixDirect CdD 1 stream Dublado **1080p** (SPS
+1920×1080) em 1,9 s, BB 1x1 720p, Matrix 720p, fora do índice →
+`[]`; Streamberry Aranhaverso 2 streams HLS **1080p**
+(Dublado + Legendado) em 7,9 s (PoW 12 em 41/76 ms), Gift S1E1
+2 streams em 6,6 s, CdD/BB → `[]`. Cartões conferidos:
+`👑 King Cine 1080p` / `🎬 Cidade de Deus (2004)` / `🎞️ Filme ·
+🇧🇷 Dublado` / `⚡ Servidor: PobreFlixDirect` (idem Streamberry,
+Dublado e Legendado). Proxy pelo addon local
+(`PUBLIC_BASE_URL=http://localhost:7111`): PobreFlixDirect HEAD
+200 `video/mp4`, `content-length: 1555101150`,
+`accept-ranges: bytes`, `no-store`, Range 0-99 → **206, 100 B,
+`ftypisom`**; Streamberry master pelo proxy → **200, 1.776 B,
+`#EXTM3U`** reescrito, variante → **200, 432.489 B**, segmento 0
+→ **200, 262.072 B** (mesmo tamanho do fetch direto).
+**Ressalva honesta do E2E frio:** as 4 listas frias via addon
+(CdD, BB 1x1, Aranhaverso, Round 6 S1E1) sofreram a contenção de
+egress da VM já documentada nas v0.9.5/v0.9.6 — CdD 0 streams,
+Aranhaverso 0, Round 6 0, BB 13 (Kairou 5 + WatchPlay 1 + BRFlix
+7); os 19 providers competindo abortaram no timeout interno de
+10 s (`This operation was aborted`) ou no teto de 12 s, INCLUSIVE
+os estabelecidos (FSHD, FilmeFlix, Pomfy, TopFlix, TopFilmes,
+RedeCanaisBuilders) — não é regressão dos novos: o log mostra os
+2 jobs registrados e rodando (`PobreFlixDirect` no cache,
+`Streamberry (fresco)`), e as provas isolada + proxy acima são as
+que valem. O vivo é o decider.
+
+**Pendente:** deploy (`git pull` + `git push beamup main`, no
+Termux do Davi) + testes no celular: CdD (cartão PobreFlixDirect
+Dublado 1080p, tem que tocar), BB 1x1 (PobreFlixDirect Dublado
+720p), Homem-Aranha: Através do Aranhaverso (Streamberry Dublado
++ Legendado 1080p), Round 6 S1E1 (Streamberry Dublado + Legendado
+1080p, série).
+
 ## v0.9.7 — rotação da assinatura do stremio-addons.net (nova `stremioAddonsConfig` no manifest) (2026-12-08)
 
 **Pedido pelo Davi em 2026-12-08** (ele passou a assinatura nova).

@@ -1,5 +1,32 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.9.10 — nova descrição do addon (2026-12-09)
+
+**Pedido pelo Davi em 2026-12-09 ("vamos mudar a descrição").** **O que
+entrou** (`index.js` + `package.json` + `TESTE.md`, sem provider novo —
+continuam 21, sem mudança nos streams): a descrição do manifest passa
+a `'👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS
+ATÉ 4K.'` (texto do Davi, com o nome do addon complementado).
+**Versão 0.9.10** (`package.json` + `index.js`, mesmo padrão das
+v0.9.1–v0.9.9; `package-lock.json` continua com a versão antiga, como
+nas anteriores). A descrição do `package.json` NÃO muda — é metadado
+npm, não aparece no Stremio. A logo NÃO muda neste commit — vai por
+upload web do Davi (binário não sobe por push-files). README.md e
+LISTA-PORTAR.md NÃO foram tocados. A probe `/_probe-megaembed` (commit
+anterior) continua no ar — a remoção vem depois da leitura no vivo.
+
+**Nota:** o stremio-addons.net mostrava "0.95" com o manifest em 0.9.9
+— provavelmente cache desatualizado do lado do site (mesmo padrão da
+saga v0.9.6/v0.9.7, quando o fetcher do site lia um nó de borda
+velho); conferir no vivo depois do deploy.
+
+**Teste local (VM, antes do commit):** `node --check` OK em `index.js`;
+servidor local: manifest **0.9.10** com a descrição nova conferida.
+
+**Pendente:** deploy (`git pull` + `git push beamup main`, no Termux do
+Davi) + conferência no vivo (manifest 0.9.10 + descrição nova) + leitura
+da probe `/_probe-megaembed`.
+
 ## Probe temporário — MegaEmbed proxy hls.php no BeamUp (2026-12-09, sem bump de versão)
 
 **Aprovado pelo Davi em 2026-12-09 ("testa o Proxy no beamup antes do

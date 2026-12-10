@@ -413,3 +413,34 @@ precisando de (a) padrão `vtinv` (parkado), (b) oráculo do Kdss p/
 `pirate`/`baida`, ou (c) playback com sessão (barrado). Próximo
 passo concreto, só com o go do Davi: a pergunta ao Kdss pela
 tag/hash por item.
+
+### Adendo 6 — Harvest piloto: Kdss cobre 80%, vtinv 42,9% (2026-12-10, script `~/zapp-harvest-pilot.py`, `/tmp/zapp-harvest-pilot.json`)
+
+População: IMDb Top 25 (tt + título + ano lidos de imdb.com/chart/top).
+- **Kdss (oráculo): `aiphotoalbum1.com` em 20/25 = 80%.** Com pelo
+  menos 1 URL viva (Range 0-0): **17/25 = 68%**. Famílias no Kdss:
+  `vtinv` em 11 títulos, `pirate` em 6, hash-curto em 6, `baida` em 0
+  (Duna 2 não está no Top 25).
+- **vtinv direto nos mesmos títulos: 6/14 = 42,9%** (1080p ou 720p).
+  Só 14/25 foram resolvidos pela busca do ZappTV (título PT/EN +
+  ano) — os 11 não resolvidos são limitação da busca, não ausência
+  do `vtinv` (ex.: LOTR Fellowship tem URL `vtinv` no Kdss mas não
+  achei o resId pela busca).
+- **Links mortos no Kdss (Range falha):** Inception 0/2, Seven 0/2,
+  Green Mile 0/2. O Kdss serve URLs velhas em ~15% dos cobertos.
+- **Zero `aiphoto` no Kdss (5/25):** 12 Angry Men, Schindler's List,
+  The Good, the Bad and the Ugly, It's a Wonderful Life, Seven
+  Samurai.
+- **Famílias se sobrepõem por título:** Forrest Gump tem
+  hash-curto+pirate no Kdss E `vtinv` 1080p no probe direto;
+  Godfather II pirate+vtinv; LOTR ROTK hash-curto+vtinv. O hash é
+  por arquivo/rendição, não por título.
+- O harvest NÃO precisa da busca do ZappTV (tt → URL direto do
+  Kdss).
+- **Veredito:** o oráculo quase dobra a cobertura (80% vs 42,9% nos
+  resolvidos) e destrava `pirate`/`baida`/hash-curto; o `vtinv` fica
+  como fallback. **Gate que falta: estabilidade** — re-buscar os
+  mesmos tt em 24h e comparar os hashes. Se estável, o snapshot é
+  durável (camada principal); se rotacionar, TTL curto (só cache).
+  Snapshot em disco, refresh agendado, o addon NUNCA chama o Kdss
+  em runtime.

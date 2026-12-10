@@ -558,6 +558,34 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
   necessários. Próximo passo: captura PCAPdroid durante o play
   para ver de qual host vem o vídeo (proxy CNVS ou embed
   direto).
+- **Detecção de VPN (2026-12-10 19:37) — o app detecta VPN
+  mesmo com o hook "Remove VPN and system proxy detection"
+  ligado.** Análise do dex: a detecção é **Java, não nativa**
+  (zero strings de VPN em todos os `.so`), classe
+  `VpnDetection`, com **três checagens**: ConnectivityManager
+  (`hasTransport(TRANSPORT_VPN)`, `NET_CAPABILITY_NOT_VPN`),
+  LinkProperties e NetworkInterface (`getNetworkInterfaces` —
+  procura o `tun0`); mensagens `ConnectivityManager VPN check
+  failed` / `LinkProperties VPN check failed` /
+  `NetworkInterface VPN check failed` e `User is connected to
+  a VPN`. Além disso lê `/proc/net/tcp` e baixa uma política
+  remota (`vpnMaster`, `vpnGlobal`, `vpnBlockedCountries`,
+  `vpnProtectionEnabled` — com cache local se o servidor não
+  responder). Por isso o hook falhou: ele provavelmente cobre
+  só uma das três checagens (a do ConnectivityManager), e as
+  outras duas continuam vendo o `tun0` do PCAPdroid.
+  **Captura sem VPN no aparelho (a que não dispara nada):**
+  compartilhar a internet a partir de outro aparelho (PC ou
+  segundo celular) e capturar **nele** — o celular do
+  FlixBrasil vê só Wi-Fi normal, sem VPN, sem proxy e sem
+  hook. Alternativas no mesmo aparelho: forçar parada total
+  do app e relançar depois de ligar o hook (hook só pega no
+  arranque do processo); testar a captura própria da
+  ferramenta de hook ("App request checking" / "Apply Native
+  request check", que intercepta as chamadas sem criar VPN);
+  PCAPdroid em modo root (precisa de root — não disponível).
+  MitM por proxy Wi-Fi não serve (o app detecta proxy de
+  sistema e tem cert pinning).
 
 ## 15. Família brasiltv (UniTV, ElephTV, UniTVnet/UVNet) — FECHADO (estático)
 

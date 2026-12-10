@@ -492,3 +492,33 @@ health check do Kdss (se cair, o addon serve o snapshot válido +
 tier do Kdss) ou Kdss primeiro (mais cobertura, mais risco). Na
 prática a cobertura da união é a mesma (68%); muda qual fonte serve
 os 11 títulos que têm as duas.
+
+**Teste de egress no celular do Davi (2026-12-10 11:23):** ele abriu
+a URL pirate do Shawshank no navegador do celular (Wi-Fi, não 4G):
+o player abriu mas ficou carregando em 0:00. Diagnóstico da VM:
+a playlist pirate abre (200, 287 bytes) mas é ANINHADA (só aponta
+p/ `video/index.m3u8`) e 2160p; os segmentos abrem 200 COM e SEM
+Referer — não há gate de Referer. A playlist `vtinv` (Matrix) é
+plana (67 KB, 2045 segmentos `.ts` diretos) e o 1º segmento também
+abre 200 sem Referer. Conclusão: o travamento é provavelmente o
+player do navegador com a playlist aninhada/2160p, não bloqueio de
+rede. Teste de controle p/ ele: a URL `vtinv` do Matrix 1080p (se
+tocar, o CDN funciona da rede dele e o problema é específico do
+asset pirate).
+
+**O que é o Kdss (p/ não confundir):** Kdss é o autor do addon
+**Kydra Web** (`kydra-web-addon.onrender.com`), um addon Stremio de
+outra pessoa que agrega streams — inclusive a biblioteca do ZappTV
+(no mesmo CDN `aiphotoalbum1.com`). **O addon dele NÃO vai ser
+usado no King Cine.** O "harvest" é só isto: o endpoint público de
+stream do Kydra responde as URLs de um título p/ quem perguntar;
+a gente pergunta UMA vez por título, anota as URLs na NOSSA tabela
+(`tt → URL`, arquivo no repo do King Cine) e nunca mais fala com o
+Kydra. O King Cine lê só a nossa tabela, nunca chama o Kydra em
+runtime. Ele é só a "lista telefônica" de onde a gente copia o
+número uma vez — porque os hashes de `pirate`/`baida`/hash-curto
+não dá p/ calcular, só p/ copiar de quem já resolveu. Nada disso
+está decidido nem construído: a série de estabilidade mede se as
+URLs copiadas vivem o bastante p/ valer a pena; se morrerem rápido,
+a ideia morre. A decisão de construir (e a ordem do fallback) é do
+Davi.

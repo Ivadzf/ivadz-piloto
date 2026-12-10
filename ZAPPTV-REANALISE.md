@@ -1,0 +1,131 @@
+# Zapp TV — re-análise buscando FONTES p/ o King Cine (2026-12-10)
+
+**APK enviado:** `ZappTV-mobile_0_3hsk.apk` — **byte-idêntico ao APK de
+2026-11-16** (`ZappTV-mobile_9_939l.apk`): mesmo tamanho (9.057.834 bytes)
+e mesmo sha256. **Não é versão nova** — é o mesmo `com.yyt.moible.zapptv`
+v1.1.8-Official, code 118, baixado de novo. A análise estática, portanto,
+reproduz exatamente a de 11-16. O que esta re-análise traz de novo é a
+**API ao vivo** (VM, 2026-12-10) e a **proveniência do Kydra**, conferida
+de forma independente.
+
+## Veredito: NÃO PORTÁVEL
+
+Nenhuma fonte do Zapp TV vira provider do King Cine. O catálogo é legível
+sem login (é o que o Kdss "extraiu"), mas o vídeo continua atrás de
+login/VIP, os ids são internos (sem TMDB) e tudo passa pelo backend
+privado pago do dono — usar seria encadear o backend dele, o mesmo
+problema dos providers removidos por reclamação dos donos. Um item fica em
+**PRECISA DE PROVA (dinâmica)**: o host final do `playUrl`, que só
+aparece dentro da resposta de playback (fechada sem login).
+
+## O que o Kdss disse — e o que se confirmou
+
+- **"Consegui extrair a API do ZappTV"** — **confirmado em parte.** A API
+  de leitura é aberta pela variante web (`?decode=aes` + header
+  `format: json`, o atalho descoberto em 11-16 pelo método do Kamirama):
+  catálogo, busca e canais respondem JSON em claro **sem login**. É
+  plausível que tenha sido assim que ele extraiu — o que ele extraiu foi
+  o catálogo, não o vídeo. O playback continua fechado (ver abaixo).
+- **"O Zapp TV usa as fontes do Fênix atualmente"** — **não confirmado
+  nem desmentido.** Nenhuma URL do Fênix aparece no APK nem em nenhuma
+  resposta legível da API. Isso é esperado: se o Fênix entra no
+  playback, ele só apareceria dentro da resposta de playback, que é
+  fechada sem login. O relato continua sendo só relato.
+- **"A biblioteca do Kydra veio do Zapp TV"** — **confirmado de forma
+  independente.** As respostas ao vivo da API servem TODAS as imagens de
+  `cdn.aiphotoalbum1.com` e `image.aiphotoalbum1.com` — a mesma família
+  de host da biblioteca privada do Kydra (`gb.aiphotoalbum1.com`).
+  Ou seja: `aiphotoalbum1.com` **é o CDN do Zapp TV**. A cadeia
+  Fênix → Zapp TV → Kydra ganha prova independente no lado Zapp → Kydra.
+  O veredito da biblioteca não muda (ver abaixo).
+
+## APK novo (= antigo): o que (não) tem
+
+- sha256 e tamanho idênticos ao de 11-16 (`cmp` confirma). Pacote,
+  versão e código iguais.
+- **Zero** ocorrências de `fenix`, `fenixhub`, `aiphotoalbum`,
+  `xtream`, `player_api.php` ou `get.php` em `classes.dex` e
+  `classes2.dex` e em todo o resto do APK extraído.
+- Hosts no dex, iguais aos de 11-16: `api.zapptv.fun`,
+  `api.myzapptv.com`, `api.zapptv.co` (+ 2 IPs). Nenhum host novo de
+  vídeo. Os `.m3u8` são só o parser HLS do ExoPlayer.
+- No dex há `DetailDataSource.playback`, `HomeDataSource.blocks`,
+  `ReportDataSource.searchRecord`, rota `detailVod/{resId}/{epId}/...`
+  (navegação interna do app) e um campo protobuf `playUrl` com
+  tratamento `m3u8` — ou seja, a resposta de playback TEM uma URL de
+  vídeo. Mas **o caminho do endpoint de detalhe/playback não está no
+  dex em texto claro** (só `token/refresh` e uploads aparecem como
+  `/api/v1/...` literais), e todas as tentativas de adivinhar o caminho
+  deram 404 (ver "Tentativas").
+
+## API ao vivo (VM, 2026-12-10, sem login, sem burlar nada)
+
+- `api.zapptv.fun`: 200. `api.myzapptv.com`: 200 (mesmas respostas).
+  `api.zapptv.co`: 000 (morto a partir da VM). Site `zapptv.fun`: 200.
+- Atalho web (`?decode=aes` + header `format: json`) **continua
+  funcionando**: canais 200 (103 KB), `vod/list` 200, `blocks` 200,
+  `search` 200.
+- **Canais ao vivo: 519** (eram 671 em 11-16), **517 com `vipFlag: 1`**,
+  só 2 grátis (SBT e Red Bull TV). TV segue fora de escopo.
+- **VOD: 114.422 itens** — séries 62.906 (`vod/list`, categoria 2) +
+  filmes 51.516 (`vod/list?category=movie`). Página 1: séries 19/20
+  VIP, filmes 20/20 VIP. Itens trazem `resId`, título, descrição,
+  ano, região, gêneros e pôsteres via `image.aiphotoalbum1.com`
+  (caminhos de imagem no formato do TMDB).
+- **`resId` é interno, NÃO é TMDB.** Ex.: Breaking Bad T5 = 3578
+  (TMDB 1396); Esqueceram de Mim (1990) = 405171612 (TMDB 771). Nenhum
+  campo TMDB nos itens da lista.
+- **Busca funciona:** `GET /api/v1/search?keyword=<título>` devolve
+  `resId` + título (+ `seasonNum` p/ séries). "Cidade de Deus"
+  retorna 3 resultados: a série T1/T2 e o filme (2002). Ou seja, o
+  mapa título → `resId` existe e é legível — mas é por **título** (texto
+  livre, PT), não por TMDB id. Sem o detalhe, não há como confirmar se
+  existe um campo TMDB na resposta de detalhe.
+- **Playback continua fechado:** `live/playback` p/ o SBT (grátis)
+  responde `code 2001, "Dados de reprodução não disponíveis"` nos dois
+  hosts, com e sem o atalho web — igual a 11-16. O `playUrl` existe no
+  esquema protobuf, mas a resposta que o carrega exige login/token.
+
+## Fontes avaliadas p/ o King Cine
+
+| Fonte | Veredito |
+|---|---|
+| Catálogo VOD Zapp TV (114.422 itens, busca por título aberta) | **PRECISA DE PROVA (dinâmica)** — legível sem login, mas `resId` interno sem TMDB, detalhe/playback sem caminho conhecido, 95–100% VIP, backend privado pago |
+| Playback de vídeo (`playUrl`, HLS) | **PRECISA DE PROVA (dinâmica, com sessão logada)** — sem login dá 2001 até p/ conteúdo grátis; o host final é a única incógnita que poderia mudar algo |
+| Fênix via Zapp TV (`stream.fenixhub.online`) | **NÃO PORTÁVEL** — Fênix já fechado (tokens opacos + anti-attack); nenhuma evidência nova; mesmo que o `playUrl` aponte p/ lá, é o mesmo proxy fechado |
+| Biblioteca `aiphotoalbum1.com` (Kydra) | **NÃO PORTÁVEL** — origem agora confirmada (é o CDN do Zapp TV), veredito mantido: ids opacos, sem mapa TMDB, biblioteca privada |
+| TV ao vivo (519 canais) | **NÃO PORTÁVEL**, fora de escopo — 517/519 VIP, playback 2001 até p/ grátis |
+
+## Tentativas que falharam (registrado p/ não repetir)
+
+- `vod/detail`, `vod/detailVod`, `vod/playback`, `detail`,
+  `detailVod/{resId}`, `playback`, `vod/search`, `vod/searchRecord`,
+  `vod/movies` — todos 404 (ou 400 p/ `category=1`/`category=3`,
+  "invalid category filter value"). Só `category=2` (séries) e
+  `category=movie` (filmes) são aceitos em `vod/list`.
+- `block/37` e `block/Home` — 500 "ID de bloco desconhecido" (o site
+  é só TV; os blocos de VOD parecem ser só do app).
+- Parâmetro `keyword` em `vod/list` é ignorado (a busca é o endpoint
+  `/api/v1/search`, separado).
+
+## O que falta p/ decidir (análise dinâmica)
+
+No celular do Davi, com captura de tráfego (só hostnames, nunca
+tokens): abrir um título no app e anotar os hostnames das chamadas de
+detalhe/playback e o host do `playUrl`. **Limite honesto:** sem login
+do Zapp TV, o playback dá 2001 até p/ conteúdo grátis — a captura só
+rende o `playUrl` com uma sessão logada (VIP), que o Davi não tem.
+**Pergunta p/ o Kdss (ele extraiu a API):** qual host o `playUrl`
+aponta (só o hostname) e se a resposta de detalhe traz id TMDB. Se o
+host for o proxy do Fênix, fecha de vez; se for um host direto e
+público, reabre a discussão — mas o paywall VIP e o backend privado
+continuariam pesando contra.
+
+## Conclusão p/ o Davi
+
+O Zapp TV não rende provider: o que é aberto (catálogo + busca) não
+tem vídeo, e o que tem vídeo (playback) é fechado e pago. A novidade
+real desta re-análise é a confirmação da proveniência do Kydra — o
+CDN `aiphotoalbum1.com` é do Zapp TV — e a prova de que a "API
+extraída" do Kdss é o catálogo legível, não o vídeo. Nada muda no
+King Cine.

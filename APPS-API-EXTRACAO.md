@@ -454,6 +454,139 @@ análise estática na VM, 2026-12-10:
   - **DeepCine FECHADO.** Reabrir só se surgir a API aberta
     ou o algoritmo de assinatura — improvável.
 
+## 14. FlixBrasil (MediaFlix) — o mais promissor do lote; NÃO PORTÁVEL hoje, falta a chave
+
+Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_xqqj.apk`,
+47.721.281 bytes), análise estática na VM:
+
+- **Identidade:** pacote `com.flix.brapp`, versão **2.2.3 / 74**,
+  rótulo FlixBrasil, minSdk 24 / targetSdk 36,
+  `usesCleartextTraffic: true`. Main
+  `com.flix.brapp.activities.SplashActivity`; 76 activities, 22
+  services, 17 receivers. Assinado v2/v3. Player nativo com
+  ffmpeg (`libavcodec`, `libavformat`, `libffmpegkit`) +
+  `libapi_config.so` (nativa, 360 KB). O nome real do app é
+  **MediaFlix** (o backend é `mediaflixvideos.com`).
+- **API visível no dex (o único app do lote com strings
+  legíveis):** base `https://fb.mediaflixvideos.com/api/` com
+  `/api/cnvs_proxy?imdbid=`, `/api/twitch/cookie/assign`,
+  `/api/discord-linked-role?user_id={uid}`,
+  `/api/vault/client-key`. Metadados via TMDB
+  (`api.themoviedb.org/3/movie/`, `/3/tv/`) + Trakt. O
+  playback passa pelo **proxy CNVS**: string no dex
+  `NEW_V3 Requesting from: https://fb.mediaflixvideos.com/api/cnvs_proxy?imdbid=`
+  e fallback `Usando TMDB ID como IMDB ID para filme (pode não
+  funcionar no proxy CNVS)`. Extractors no código:
+  `SuperEmbed`, `PrimeWire`, `PlayersCDNExtractor`,
+  `getSuperEmbedUrl`, `streambucket.net/playvideo.php?video_id=`,
+  `megaembed.com`, `getsuperembed.link`, `embdmstrplayer.com`,
+  `cnvsplay.com`; `filemoonKey` (chave FileMoon) na lib nativa.
+- **O proxy responde sem auth — mas cifrado.** Da VM, sem
+  nenhum header:
+  `GET /api/cnvs_proxy?imdbid=tt0468569` → **200,
+  application/json, 996 B**:
+  `{"v":1,"iv":"<12 bytes base64>","ct":"<base64>"}`; o mesmo
+  para `tt0111161` (200, 924 B, `iv`/`ct` diferentes). Formato
+  AES-GCM (IV de 12 bytes). **A chave não está no dex** (só
+  strings genéricas de lib de cripto) — ela vem do vault
+  (`/api/vault/client-key`, que da VM dá 404 sem auth) ou do
+  código nativo. Sem a chave, a resposta é opaca.
+- **Proteção:** ofuscação de fluxo de controle (NP 8.0,
+  aplicado 2026-12-07), **certificate pinning**
+  (`getPinnedPins` na lib nativa) e vault com auth Firebase.
+  `assets/hosts.bin` (505.708 B) é base64 → 379.281 B binários
+  ofuscados — não é XOR de byte único (IoC 0,048; nenhuma
+  chave de 2–32 bytes se destaca), não decodificado no
+  estático.
+- **Nota de higiene:** o APK traz um arquivo
+  `assets/flixbr/assistant_context.txt` e uma string no dex
+  que tentam ditar como uma IA deve responder sobre o app.
+  São instruções plantadas no artefato, não seguidas; a
+  análise acima usa só o que foi verificado (dex, assets,
+  sondas vivas).
+- **Sondas da VM:** `/` → 403; `/api/` → 404;
+  `/api/vault/client-key` → 404; `cnvs_proxy` → 200 cifrado;
+  `streambucket.net` → 200; `getsuperembed.link` → 200 (56 B);
+  `embdmstrplayer.com` → 302; `support.axon.ai` → 301;
+  `playerscdn.xyz` → 000; `cloudnestra.com` → 000;
+  `cnvsplay.com` → 000.
+- **Veredito: NÃO PORTÁVEL hoje — mas é o lead mais forte
+  desde o BraFlix.** O proxy tem exatamente o formato que um
+  addon precisa (imdbid → fontes) e responde sem auth, mas o
+  payload é cifrado e a chave não está acessível no estático.
+  Próximo passo, só com o go do Davi: instalar o mod e testar
+  se toca sem login; captura no celular mostraria só hosts
+  (HTTPS + pinning escondem o resto). A chave exigiria RE
+  nativo (`libapi_config.so`) — e embuti-la no repo público
+  precisaria da aprovação explícita dele, como as chaves
+  HMAC do MovieBox.
+
+## 15. Família brasiltv (UniTV, ElephTV, UniTVnet/UVNet) — FECHADO (estático)
+
+Lote TekMods 2026-12-10, análise estática na VM. **Os três
+apps são a mesma base white-label** — todos com a activity
+principal `com.mobile.brasiltv.activity.SplashAty`, player
+IJK (`libijkplayer`, `libijkffmpeg`), `libtnet`,
+`libumeng-spy` e proteção DexGuard (`libDexHelper.so`) /
+Jiagu (Eleph: `assets/libjgcae*.so` + `.jgapp`):
+
+- **UniTV** (`unitviptvmobile_v4.23.1_APP-TEKMODS_19_v34g.apk`,
+  44.627.293 bytes): `com.global.unitvmobile`, versão interna
+  **3.26.0 / 32600** (o nome do arquivo diz 4.23.1 — diverge),
+  rótulo UniTV, 72 activities, assinante `XXL-OTT`.
+- **ElephTV** (`elephtvmob_tekmods-site_21_khl9.apk`,
+  42.829.697 bytes): `com.africa.elephtvmob`, **1.0.3 / 10003**,
+  75 activities, assinante `ELEPHMOB`.
+- **UniTVnet / UVNet APS-TEDS**
+  (`uvnetmob_APS-TEDS_TekMods__1__22_xbwk.apk`, 41.725.943
+  bytes): `com.unitvnet.mobs`, **1.8.0 / 10800**, 74 activities,
+  assinante `UVNET` — **byte-idêntico ao arquivo de 16/11**
+  (md5 `25d76174…`), ou seja, o mesmo APK reenviado.
+- **UniTVnet v1.11.0** (`uvnetmob_v1.11.0_APP-TEKMODS_25_0wpa.apk`,
+  44.940.018 bytes): `com.unitvnet.mobs`, **1.11.0 / 11100**,
+  72 activities, assinante `UVNET`.
+- **Zero hosts no dex em todos os quatro** — strings cifradas/
+  ofuscadas, nada de API no estático. O `assets/lelink_config`
+  (3.300 B, md5 idêntico `b76c85d5…` em UniTV e UVNet 1.11)
+  **não** é config de API: é a lista de receptores de
+  espelhamento do SDK Lebo/HappyPlay (Xiaomi, Hisense, TCL,
+  etc.). Beco sem saída.
+- **Veredito: FECHADO no estático** — e o §11 já tinha
+  fechado o Uni-TV (ativação paga por código de 16 dígitos,
+  PIX R$ 25/mês; player, não fonte). Este lote confirma e
+  amplia: são três marcas de uma base só, com o mesmo
+  bloqueio. Reabrir só com captura dinâmica (PCAPdroid) — uma
+  captura serviria para as três marcas, pois o backend é o
+  mesmo — mas a ativação paga já o desqualifica como fonte.
+
+## 16. VeloPlay TV — FECHADO (estático)
+
+Lote TekMods 2026-12-10 (`veloplaytv_1.5.0_75qC_23_ptb0.apk`,
+40.528.196 bytes), análise estática na VM: pacote
+`com.global.veloplaytv`, versão **1.5.0 / 10500**, rótulo
+"Velo Play", main
+`com.global.veloplaytv.activity.WelcomeActivity`, 19
+activities, 11 services. Proteção AppGuard (`libAppGuard.so`)
++ IJK player. **Zero hosts no dex.** O
+`assets/therouter/routeMap.json` confirma os módulos VOD
+(`VodDetailsActivity`, `VodCategoryActivity`, `TopicActivity`,
+`SmartvListActivity`), `module_mine`, `module_main`,
+`module_login` — app de VOD com login. `assets/test1.html`
+mostra "Illegal users" (tela anti-tamper). Sem API visível.
+**Veredito: FECHADO no estático; só captura dinâmica
+reabriria.**
+
+## 17. EveryCine (EC_mob) — FECHADO (reconfirmação)
+
+Lote TekMods 2026-12-10 (`EC_mob_tek-web_24_omyz.apk`,
+26.541.294 bytes), análise estática na VM: pacote
+`com.android.everycine.mob`, versão **1.0.3 / 10003**, rótulo
+"Every Cine", main
+`com.everycine.mob.ui.activity.SplashActivity`, só 5
+activities. Jiagu (`assets/.jgapp` + `libjgcaem*.so`),
+**zero hosts no dex**. É o mesmo app do §10 (v1.0.2 → v1.0.3),
+veredito inalterado: **só análise dinâmica**.
+
 ## O que foi extraído (resumo das APIs)
 
 | Fonte | O que foi extraído |
@@ -464,6 +597,10 @@ análise estática na VM, 2026-12-10:
 | **Cinegato** | Host base `api.hwcty.info` + inventário de endpoints (do relatório de 11-16) — tudo blob cifrado, nada legível |
 | **YouCine** | `POST /api/configCenter/config/get` (só config H5, sem catálogo) |
 | **DeepCine** | **FECHADO definitivamente.** API `deepcineph.7nkznc.com` (raiz `error1`), `api.youngle.site` (405 `invalid uri`); vídeo HLS `79dcd.i3g0e3.com/vod/1/<data>/<hash-16hex>/<NNNN>.ts` com `wsSecret` por segmento (muda a cada segundo; `wsTime` = timestamp hex da requisição, conferido) + header `Badc1` por sessão; S3+CloudFront GRU3; P2P híbrido no play; sem replay da URL (assinatura da sessão do Davi) |
+| **FlixBrasil (MediaFlix)** | **NÃO PORTÁVEL hoje — lead mais forte.** `GET /api/cnvs_proxy?imdbid=<tt>` em `fb.mediaflixvideos.com` responde **200 sem auth**, mas o payload é AES-GCM cifrado (`{"v":1,"iv":...,"ct":...}`); chave fora do dex (vault/Firebase ou nativo). TMDB p/ metadados; extractors SuperEmbed, PrimeWire, PlayersCDN, FileMoon, streambucket; cert pinning; `hosts.bin` ofuscado, não decodificado |
+| **Família brasiltv (UniTV, ElephTV, UVNet)** | Nada extraído — mesma base white-label (`com.mobile.brasiltv`), DexGuard/Jiagu, **zero hosts no dex**; `lelink_config` é só lista de receptores de espelhamento. Uni-TV já FECHADO no §11 (ativação paga) |
+| **VeloPlay TV** | Nada extraído — AppGuard, **zero hosts no dex**; routeMap confirma módulos VOD + login; tela anti-tamper "Illegal users" |
+| **EveryCine (EC_mob)** | Nada extraído — Jiagu, **zero hosts no dex**; reconfirmação do §10 (v1.0.2 → v1.0.3) |
 | **Supercine / CineVS / smart-play / SaimoCell** | Nada extraído |
 
 ## O que vira provider e o que precisa de prova
@@ -500,9 +637,15 @@ tocando, PT) foi provada.
 7. **CineVS / smart-play:** nada — fechados de vez por análise estática
    + sonda ao vivo. Reabrir só com interceptação no celular, aceitando
    que o desfecho mais provável continua sendo o fechamento.
+8. **FlixBrasil (prioridade nova):** instalar o mod e testar se toca
+   sem login; se tocar, a única coisa que falta é a chave do CNVS
+   (o proxy responde 200 sem auth, cifrado). Captura no celular
+   mostraria só hosts (HTTPS + pinning escondem o resto) — a chave
+   exigiria RE nativo e aval explícito do Davi para embutir.
 
 **Não gastar mais sondas em:** CineVS, smart-play, Supercine.tv (VM),
-EveryCine (sem APK), Uni-TV, FuzzTV.
+EveryCine (sem APK), Uni-TV, FuzzTV, família brasiltv (UniTV/Eleph/
+UVNet), VeloPlay (estático).
 
 ### Adendo 2026-12-10 17:39 — captura PCAPdroid no celular do Davi
 

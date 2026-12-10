@@ -1,5 +1,16 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## Probe temporária — backends do Peachify no BeamUp (2026-12-09, sem bump de versão)
+
+**Aprovada pelo Davi em 2026-12-09 ("Pode criar a probe do Peachify no BeamUp").** Rota temporária de diagnóstico, p/ testar se o IP do BeamUp passa nos backends `eat-peach.sbs`, onde a VM dá 000 — o Davi tocou Deadpool & Wolverine no celular ~21:00 de 2026-12-09, então ou é bloqueio de IP de datacenter ou os backends voltaram só p/ IP móvel. **NÃO remover neste commit** — a remoção vem depois que o Davi deployar e a probe for lida no vivo. A versão do manifest continua **0.9.12**.
+
+- `GET /_probe-peachify` — Cidade de Deus (filme 598, fixo). Cadeia: 5 endpoints `/movie/598` (`uwu/moviebox`, `uwu/net`, `usa/holly`, `usa/air`, `usa/multi`) + raiz `uwu.eat-peach.sbs/` + `peachify.net/` como controle. Resposta JSON com `verdict` (`backends-up` se algum endpoint der 200, senão `backends-down`) + status de cada passo, só status/bytes — nunca corpos nem valores de chave. O fetch da chave (txt público no GitHub) não é testado: já dá 200 da VM, não é o bloqueio.
+- Se der `backends-up`, o Peachify pode virar provider; se der `backends-down`, fica só como candidato a plugin (fetch no celular).
+
+**Teste local (VM, antes do commit):** `node --check` OK em `index.js` e `lib/probe.js`; servidor local: `/_probe-peachify` → 200, `verdict: backends-down` (esperado da VM — 000 nos 6, controle 200).
+
+**Pendente:** deploy (`git pull` + `git push beamup main`, no Termux do Davi) + leitura da probe `/_probe-peachify` no vivo + remoção da probe depois da leitura.
+
 ## v0.9.12 — MegaEmbed direto (filmes) + card do Discord no topo + remove probe (2026-12-09)
 
 **Pedido pelo Davi em 2026-12-09 ("Pode portar" + card no topo).** **O que

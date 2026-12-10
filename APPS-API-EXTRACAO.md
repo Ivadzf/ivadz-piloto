@@ -642,6 +642,43 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
     testar o `accounts:signUp` anônimo é criar conta para obter
     token, o que a regra dura proíbe sem o aval explícito do
     Davi. Pergunta pendente para ele.**
+- **Adendo 2026-12-10 20:57 — signUp anônimo TESTADO (aval do
+  Davi), vault com headers de app, crib-drag no hosts.bin.**
+  - **Chave web do Firebase existe:** 1 (distinta) em
+    `resources.arsc` (não no dex). **Mas o signUp anônimo é
+    BLOQUEADO:** `accounts:signUp` com a chave do app → **400
+    `ADMIN_ONLY_OPERATION`** (o projeto não permite criação de
+    conta pelo cliente). **Rota A da outra IA morreu** — o app
+    não se autentica por signUp anônimo; o "Logado via Google"
+    vem de outro fluxo (token custom do backend próprio? conta
+    embutida no mod?), que só a captura de boot mostra.
+  - **Vault com headers de app: tudo 404** (UA okhttp/4.12.0 +
+    `x-app-version: 74`, `x-platform: android`, `x-device-id:
+    teste`, `accept: application/json`, um por vez). **Não é
+    gate de versão** — é auth (ou outro path/método).
+  - **Crib-drag no hosts.bin: a previsão dela foi refutada.**
+    Top 8-grama `82cfc3c1a1a6cdc8` (1044×) **não** é `https://`
+    (b1≠b2: `cf`≠`c3` — numa substituição 1:1 o `tt` de `https`
+    teria que ser o mesmo byte). A amostra decodificada com o
+    mapeamento forçado mostra fragmentos de `https:` por
+    artefato (os 8-gramas se sobrepõem no motivo
+    `cfc3c1a1a6`). O dado tem motivo repetido forte e 41 bytes
+    distintos — segue compatível com substituição sobre texto
+    de URL — mas o motivo não é `https://`; falta análise de
+    frequência (não feita).
+  - **Frida: não executável na VM** (sem emulador, sem root).
+    O script dela está pronto; rodar exige repack do APK com
+    frida-gadget (frágil num app NP-ofuscado e com detecção de
+    adulteração) ou aparelho com root. **Pendente do Davi.**
+  - **Captura de boot: pendente do Davi** (só no celular dele):
+    app frio (force-stop), PCAPdroid ligado, abrir o app e
+    olhar os 10 primeiros segundos de chamadas a
+    `fb.mediaflixvideos.com` — procurar rota de sessão
+    (`/auth/anonymous`, `/auth/device`, `/session`,
+    `/auth/guest`, `/register`). É o que a outra IA pediu para
+    decidir se o vault é fluxo ou constante.
+  - **Veredito segue: NÃO PORTÁVEL hoje; bloqueio = chave do
+    CNVS.**
 - **Detecção de VPN (2026-12-10 19:37) — o app detecta VPN
   mesmo com o hook "Remove VPN and system proxy detection"
   ligado.** Análise do dex: a detecção é **Java, não nativa**

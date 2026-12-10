@@ -586,6 +586,56 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
   PCAPdroid em modo root (precisa de root — não disponível).
   MitM por proxy Wi-Fi não serve (o app detecta proxy de
   sistema e tem cert pinning).
+- **Captura PCAPdroid no celular 2026-12-10 19:42–19:49 —
+  FUNCIONOU.** O Davi ligou a VPN do PCAPdroid com o app já
+  aberto (na parte das fontes) e o app não detectou — a
+  checagem de VPN roda na abertura do app, não o tempo todo.
+  Ele não capturou os 12 servidores + Premium (um por vez
+  seria 13 plays), mas o mapa já responde de onde vem o vídeo:
+  - **Vídeo do Premium/Principal: bucket R2 próprio do app**
+    `flixbrasil01.61d1c8658addd326331c28a833ba77b8.r2.cloudflarestorage.com`
+    — HTTPS **28,1 MB** (19:47:56) + 1,1 MB (19:47:42). Da VM
+    a raiz dá **400 XML** (bucket privado, precisa do caminho
+    do objeto). As URLs dos objetos vêm da resposta cifrada do
+    CNVS — **não deriváveis sem a chave**.
+  - **CNVS chamado no play:** `fb.mediaflixvideos.com`
+    HTTPS **3,8 KB** (19:48:07–09) — a resposta cifrada
+    (~1 KB) chegando no aparelho. Confirma o fluxo: proxy →
+    lista de servidores → vídeo.
+  - **WatchPlay (servidor WP):** `v1.watchplay.shop` HTTPS
+    **242,3 KB** (19:48:18 — página do player),
+    `v2.watchplay.shop` (8,7 KB + 10,3 KB QUIC),
+    `watchplayer.xyz` (6,4 KB). Raízes vivas da VM: v1 301,
+    v2 200 vazio, watchplayer 301.
+  - **EmbedMaster:** `embdmstrplayer.com` (16,7 + 18,4 + 5,6
+    KB HTTPS, **427,5 KB QUIC**) + `embedmaster.link` (6,9
+    KB; raiz 200, 491 B da VM).
+  - **Host de vídeo `vid7102402.hclod.qzz.io`:** HTTPS 11,9
+    KB + **850 KB** e QUIC **669,8 KB** (19:48:06–20); raiz
+    403 da VM (existe, precisa do caminho).
+  - **Metadados:** `api.themoviedb.org` (15,1 KB) e
+    `image.tmdb.org` (pôsteres); Firebase RTDB
+    `s-gke-usc1-nssi3-56.firebaseio.com` (6,8 KB — config/
+    vault); `sheets.googleapis.com` (3,9 + 6,9 KB — o app lê
+    uma planilha Google, uso não identificado).
+  - **Trailers:** `m.youtube.com`, `i.ytimg.com`,
+    `googlevideo.com` (1,6 MB HTTPS + 2,8 MB QUIC).
+  - **Adulto:** `static-ca-cdn.eporner.com` (66,6 + 47,2 +
+    25,9 KB — CDN de imagens adultas; explica a opção
+    "Bloquear conteúdo adulto"; 000 da VM, bloqueio, não
+    queda).
+  - **Outros:** `challenges.cloudflare.com` (35,5 KB HTTPS +
+    **1,9 MB QUIC** — challenge Cloudflare encontrado no
+    caminho, provavelmente de um embed); STUN
+    (`stun.cloudflare.com`, `stun.l.google.com` — WebRTC,
+    uso não identificado); `whos.amung.us` (analytics).
+    Ruído: TikTok, Instagram, Play Store.
+  - **Veredito após a captura: o mapa está completo, mas
+    nada se desbloqueou.** Toda URL de vídeo (objeto R2,
+    embed WatchPlay/EmbedMaster, arquivo hclod) chega pela
+    resposta cifrada do CNVS. Não precisa tocar os 12
+    servidores — o padrão é o mesmo. Falta só a chave (ou o
+    bypass do SuperEmbed por IMDb ID).
 
 ## 15. Família brasiltv (UniTV, ElephTV, UniTVnet/UVNet) — FECHADO (estático)
 

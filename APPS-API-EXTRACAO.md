@@ -1,0 +1,376 @@
+# Apps da leva 2026-11-16 — tentativa de extrair a API buscando fontes p/ o King Cine (2026-12-10)
+
+**Origem:** o Davi pediu a lista dos apps analisados em 2026-11-16 para tentar
+extrair listas M3U (nenhum tinha lista pública aproveitável) e agora pediu os
+que chegaram mais perto, buscando fontes pro addon, e tentar extrair a API
+deles. Relatórios antigos em `~/workspace/nuvio-plugin/`. Sondas ao vivo da
+VM em 2026-12-10, sem login, sem burlar nada. O Zapp TV já tinha sido
+re-analisado à parte (`ZAPPTV-REANALISE.md`, NÃO PORTÁVEL) e NÃO foi refeito
+aqui — é a referência do padrão "extrair a API" (hosts/endpoints + prova de
+catálogo/busca/playback sem login).
+
+## Ranking final (do mais perto ao mais longe)
+
+| # | App / fonte | Classificação | Motivo em uma linha |
+|---|---|---|---|
+| 1 | **BraFlix** (via VyseTV) | **PARCIAL** | Única cadeia TMDB id → stream provada (`/api/title` + `/api/play` → MP4 480p `ready`); vídeo não provado da VM (host de mídia 429) e zero evidência de áudio PT |
+| 2 | **RedeCanais** via `reidoscanais.love` (dentro do SaimoCell) | **PARCIAL** (só TV) | API de catálogo aberta (118 canais + EPG); vídeo escondido em JS ofuscado do embed — precisa de decisão do Davi |
+| 3 | **NexusPlay** (dentro do SaimoCell) | **PARCIAL** (só TV) | Estrutura mapeada (`/api/canais` + `/live/<id>`), mas a API está fora do ar no servidor (502 "fonte indisponivel") |
+| 4 | **Cinegato** | **FECHADO** | Host provado ao vivo, mas TODAS as respostas são blobs cifrados (CBC); só dinâmica com root/Frida destrava, e o provider precisaria assinar com a credencial do app |
+| 5 | **YouCine / ycMob** | **FECHADO** | Só a API de config H5 responde; catálogo todo 400/404; só dinâmica no celular; conteúdo pode ser link Mega/Drive de upload de usuário |
+| 6 | **Supercine.tv** | **FECHADO** | Site 000 da VM; APK continua só o base do App Bundle, sem o código Dart do catálogo |
+| 7 | **CineVS** | **FECHADO** | Parede 401 "Token não fornecido." byte-idêntica a 11-16; streams cifrados com chave nativa; fecha de vez |
+| 8 | **smart-play** | **FECHADO** | API 403 + config exigindo dados do app; JWT + fingerprint + indício de Play Integrity; fecha de vez |
+| 9 | **SaimoCell** (como app) | **FECHADO** | Continua player de listas do usuário, sem lista embutida |
+| 10 | **EveryCine** | **Só dinâmica** | Jiagu, zero URLs; sem APK salvo — não gasto |
+| 11 | **Uni-TV** | **FECHADO** | Ativação paga, player (não fonte) |
+| 12 | **FuzzTV** | **FECHADO** | Dramas curtos verticais, não cabem no Nuvio |
+
+**Resumo: nenhuma API foi extraída por completo. 0 viram provider hoje.**
+O mais perto é o BraFlix (cadeia provada, falta provar o vídeo e o áudio
+no celular) e, para TV ao vivo, o RedeCanais (catálogo aberto, falta o
+stream do embed ofuscado).
+
+## 1. BraFlix — PARCIAL (o mais perto)
+
+Achado dentro do VyseTV (`vysetv-analysis.md`): embed por TMDB id +
+`?audio=dub`. VyseTV em si não é fork do Nuvio (Flutter/Dart + mpv +
+TorrServer). Nada do banco "Xtreamity Plus" foi tocado nem reproduzido.
+
+**O que foi extraído (lendo o JS público do embed):**
+
+| Endpoint (padrão) | Resposta |
+|---|---|
+| `GET /api/title/movie/{tmdbId}` | 200 JSON — título, ano, imdbId, pôster/backdrop (TMDB). CdD 598 resolve: "City of God", 2002, tt0317248 |
+| `GET /api/play/movie/{id}?async=1&wait=1` | 200 JSON `{"status":"ready","result":{...}}` |
+| `GET /api/play/tv/{id}/{s}/{e}?async=1&wait=1` | idem para série |
+| `GET /api/jobs/{jobId}?wait=1` | long-poll quando o job fica `running` |
+| `GET /api/subs/{token}` | lista de legendas `.vtt` |
+| `GET /api/hls/{key}/status`, `POST /api/v/{token}/seek` | suporte a HLS/seek (não testados — fora do caminho MP4) |
+
+**Resolução TMDB id → stream (VM, 2026-12-10):**
+
+| Título | Resultado |
+|---|---|
+| Cidade de Deus (598) | `ready` — MP4 480p |
+| Matrix (603) | `ready` — MP4 480p |
+| Breaking Bad 1396 S1E1 | `ready` — MP4 480p |
+| Duna: Parte 2 (693134) | `ready` — MP4 480p |
+| Interestelar (157336) | sem fonte — `{"error":"No playable source was found"}` |
+| id inexistente (99999999) | `{"error":"No playable source was found","details":["TMDB lookup failed"]}` |
+
+Formato da resposta do `/api/play`: `source: {kind: "mp4", quality:
+"480p"}`, `file: {playback: "mp4", mime: "video/mp4", stream:
+"/dash-proxy?url=<MP4 upstream URL-encoded>", subtitles:
+"/api/subs/<token>"}`. Nenhum campo declara idioma de áudio. O JS do embed
+também prevê `playback: "dash"` (comentário cita "MovieBox DASH through
+this server's proxy") e HLS, mas nenhum título testado devolveu esses
+formatos — só MP4 480p.
+
+**O vídeo em si — NÃO provado:** o `/dash-proxy` responde **302** para o
+host de mídia upstream (padrão `/resource/<hash>.mp4`, query assinada).
+Seguindo o redirect, o host de mídia devolve **429 Too Many Requests
+(nginx)** — duas tentativas, com 20 s de pausa. Pode ser rate-limit de IP
+de datacenter (a VM), não prova que esteja fora do ar. Não se insistiu.
+
+**Áudio PT — sem evidência, com indícios contra:**
+- `?audio=dub` **não muda nada em filmes**: CdD com e sem o parâmetro
+  devolve o mesmo MP4 480p. O comentário no próprio `embed.js` diz que o
+  parâmetro é para anime ("Anime: ?audio=dub prefers dubbed sources").
+- **Legendas PT: zero.** CdD tem 60 faixas de legenda em 16 idiomas e
+  **nenhuma em português**. O proxy de legendas aponta para host de
+  cache com caminho `/v1/vtt/movie/{id}/{Lang}.vtt`.
+- O idioma do áudio do MP4 não é declarado em lugar nenhum — só dá para
+  saber baixando o arquivo e lendo as trilhas, o que o 429 impediu.
+
+**Veredito: PARCIAL.** A cadeia existe e responde, mas falta provar o
+vídeo tocando e o áudio. Mesmo se tocar dublado no celular, pesaria
+contra: qualidade máxima observada 480p em todos os títulos, cobertura
+furada (Interestelar sem fonte) e zero legenda PT — bem abaixo do padrão
+dos providers já portados. Se tocar só em inglês/original, é **FECHADO**
+para o King Cine (PT-only).
+
+## 2. RedeCanais via `reidoscanais.love` — PARCIAL (só TV)
+
+Achado dentro do SaimoCell: `rdcanais.org` → 301 → `reidoscanais.im` →
+301 → **`reidoscanais.love` (200, 345 KB, Next.js)**. Novidade vs. 11-16:
+este domínio responde da VM.
+
+- API aberta e documentada em host de API próprio: **`GET /channels` →
+  200, 118 canais** (id, nome, categoria, logo, EPG atual/próximo com
+  horários) — inclui Globo (várias praças), SBT, Premiere 2–8, Band, CNN
+  Brasil etc. **`GET /sports` → 200, 10 eventos** (ex.: Palmeiras x
+  Toluca). Embeds apontam para host de embed por slug (canais) e outro
+  para esportes.
+- **Vídeo fechado:** o embed dá **200 (666 KB) mas é JS totalmente
+  ofuscado — zero ocorrências de `.m3u8`/`.mp4`, nenhum host de stream
+  legível, nenhuma chamada de API legível**. A URL do stream só existe
+  dentro do JS ofuscado. Não se desofuscou nem executou — parou na sonda,
+  conforme a regra.
+
+**Veredito: PARCIAL (TV ao vivo apenas — não é VOD, não tem mapa TMDB).**
+Se o stream resolver e o 1º segmento der 200, vira candidato a TV ao vivo
+(catálogo `tv`, ids por slug, EPG já incluso na API). Precisa de decisão
+do Davi: desofuscar/executar o JS do embed, ou teste no celular abrindo o
+embed e vendo se toca.
+
+## 3. NexusPlay — PARCIAL (só TV)
+
+Também dentro do SaimoCell (host `nexustvplay.bbroot.com`):
+- Homepage **200** (7,9 KB, PT-BR, "NexusPlay — Canais ao Vivo", player
+  HLS + MPEG-TS). JS legível: catálogo em **`/api/canais`**, play via
+  proxy **`/live/<id-do-canal>`**.
+- **Mas `/api/canais` está fora do ar no lado do servidor**: 3 tentativas
+  — 2 timeouts (15 s, 0 bytes) e 1 **502 `{"ok":false,"erro":"fonte
+  indisponivel"}`** após ~22 s, mesmo com Referer da homepage. O upstream
+  está indisponível — não é bloqueio à VM, é a fonte caída.
+- É **TV ao vivo, não VOD**: sem busca por título e sem mapa TMDB id →
+  vídeo. Sem a lista, nenhum id de canal é conhecido e nenhum stream
+  pôde ser testado.
+
+**Veredito: PARCIAL (só TV).** Re-sondar `/api/canais` depois — se o
+upstream voltar, testar `/live/<id>` (master + segmento). Teste no
+celular provavelmente dá o mesmo 502, pois a falha é no servidor deles.
+
+## 4. Cinegato — FECHADO
+
+Era o #1 provisório (inventário completo da API em texto claro, só
+faltava o host base). O host base foi provado ao vivo, mas a API é
+cifrada na camada da aplicação.
+
+- **Host base provado: `api.hwcty.info`** (HTTPS, atrás de Cloudflare;
+  Spring Boot — `/deskey.dat` devolve 404 em JSON claro,
+  `/actuator/health` devolve 403). Mesmo host confirmado pela captura de
+  tráfego do Davi em novembro. O host **NÃO aparece no dex** (zero
+  ocorrências dos nomes de domínio conhecidos nas strings do APK).
+  Outro host que aparece no dex devolve **404 vazio** — não é o host da
+  API. Site `cinegato.com.br` continua oferecendo a **2.1.2** — não há
+  versão nova.
+- **Endpoints provados ao vivo (todos devolvem blob base64 cifrado, zero
+  JSON legível):** `film-api/v0.1/movie/getRecommend` 200 (blob fixo,
+  48 bytes); `film-api/v2.1.2/movie/searchByKeyword` POST sem corpo e
+  GET com `keyword=Cidade de Deus` 200 — **byte-idêntico ao
+  `getRecommend`** (o servidor ignora o conteúdo em claro);
+  `getLanguages`, `getSearchTips`, `appversion/getNew`,
+  `configurationitem/get` (2.544 bytes),
+  `system/domain/getTestDomains`, `system/server/list` — todos blobs;
+  `movie/getVideo`, `getMovieTotalInfo`, `banner/get` e os de live-tv —
+  404 em blob.
+- Assinatura da cifra confirmada de novo: todos os blobs decodificados
+  têm tamanho **múltiplo de 16**, e os blobs 404 compartilham
+  **exatamente os primeiros 16 bytes** (1 bloco) — CBC com chave+IV
+  fixos, como no relatório de novembro (`cinegato-crypto.md`). O
+  brute-force exaustivo de novembro (570.898 strings do APK como chave
+  DES/AES em vários modos, hashes, PBKDF2, outros algoritmos) já tinha
+  falhado; não há material novo no APK para repetir — o dex continua
+  sendo o stub SecShell sem nenhuma classe do app.
+
+**Veredito: FECHADO.** Não dá para mapear TMDB id → vídeo, o vídeo não
+toca, o áudio PT é impossível de verificar. O que bloqueou, exatamente:
+a cifra/assinatura das requisições (`fillEncryptionData` + referência a
+`deskey.dat`, que existe só como string no dex). Não se tentou quebrar a
+criptografia, conforme a regra.
+
+## 5. YouCine / ycMob — FECHADO
+
+Relatórios `youcine-app-analysis.md` (v1.15.6) e `ycmob-analysis.md`
+(v1.17.6) relidos; dex cifrado (360 Jiagu) nas duas.
+
+**Re-probe ao vivo (VM, 2026-12-10):**
+- **Portal H5 — tudo vivo, sem novidade de catálogo:**
+  `h5.youcine.pro` e os 7 sub-apps (`common`, `invite`, `payment`,
+  `activity`, `feedback`, `help`, `youcine.city`): todos `/` → **200**.
+  API de config continua funcional: `POST /api/configCenter/config/get`
+  → **200**, mesmo JSON de novembro (só config de H5, não catálogo).
+  Paths de catálogo no portal (`/api/search`, `/api/detail`,
+  `/api/play`, `/api/catalog`, `/api/home`, `/api/list`, `/api/video`,
+  `/api/movie`, `/api/tv`, `/api/live`, `/api/recommend`, `/api/index`):
+  **todos 404**. No JS do SPA H5 o único path de API é o de config; o
+  resto é telemetria.
+- **12 domínios de rotação — raiz (`/`):** 400, 502, 502, 200 (página
+  padrão "Welcome to OpenResty!"), 404, 200 (página padrão "Welcome to
+  nginx!"), 000, 000, 404, 200 (página padrão OpenResty), 400, 404. Os
+  três 200 são só páginas padrão de servidor vazio — nenhum catálogo.
+  A infra mudou de faixa de IP (agora `198.18.187.70–74`).
+- **Varredura de paths nos domínios de rotação:** 27 paths × 4 hosts =
+  **108 testes, todos 400 ou 404** — nenhum endpoint respondeu.
+- **APKs (estático):** nenhum host novo além do já conhecido, exceto um
+  host de download (com typo no nome, path de download do app — não
+  API; morto da VM, 000). **Correção ao relatório de novembro:** o
+  relatório dizia que a v1.17.6 tinha "zero URLs" e só a v1.15.6 expunha
+  os hosts — verificado de novo: **as duas versões trazem os mesmos 12
+  domínios de rotação + `h5.youcine.pro` no `resources.arsc`**.
+  `classes.dex` continua só o loader Jiagu (~13 KB); `ijiami.dat` com
+  zero URLs legíveis; `domain_test.json` todo `"xx"`.
+- Achado relevante nas strings (já estava no relatório): a descrição
+  embutida diz que o conteúdo vem de uploads de usuários distribuídos
+  por **Mega, Dropbox, Google Drive** ("No files are stored on our
+  server"). Ou seja: mesmo que a análise dinâmica revele a API, os
+  links de play podem ser links de cloud-drive — o que complicaria um
+  provider além do normal.
+
+**Veredito: FECHADO** (mesmo veredito de novembro, agora com o mapa
+atualizado). Nenhum endpoint de catálogo, busca, detalhe ou play foi
+revelado. O único caminho que resta é análise dinâmica no celular
+(interceptar o tráfego com play num título grátis) — sem isso, o caminho
+estático está esgotado.
+
+## 6. Supercine.tv — FECHADO
+
+- **Site ao vivo continua bloqueado da VM:** `supercine.tv` e `www`
+  (HTTP e HTTPS) → **000**, 0 bytes, empty reply (~0,6–3,8 s); `/api`,
+  `/api/v1`, `/catalogo`, `/busca`, `/search` — todos 000. DNS resolve
+  (faixa `198.18.187.68–69`). O domínio está vivo; o servidor devolve
+  resposta vazia para IP de datacenter (mesmo comportamento de 11-16 —
+  bloqueio, não queda).
+- **APK byte-idêntico ao de 2026-11-16** (mesmo sha256, 48.768.026
+  bytes). **Zero arquivos `.so`** — sem `libflutter.so`, sem
+  `libapp.so`: o código Dart continua ausente. 6 dex re-varridos: nenhuma
+  ocorrência de host próprio, nenhuma API, nenhum TMDB. Únicos hosts são
+  SDKs (Google/Firebase, OneSignal, Pangle, AdMob, Unity, EasyList).
+  Classes de Firebase Remote Config presentes, mas **nenhum XML de
+  defaults** no APK — a hipótese de 11-16 segue de pé (a URL base
+  provavelmente vem do Remote Config em runtime), mas não há como
+  confirmar estaticamente.
+- Os 8 extratores de file hosts (Voe, MixDrop, VidHide, FileMoon,
+  FileLions, DoodStream, StreamTape, StreamWish) só resolvem *página do
+  file host → MP4/HLS*. Sem o catálogo, não há como ir de um TMDB id até
+  a página do file host.
+
+**Veredito: FECHADO** por análise estática. Não existe caminho TMDB id →
+vídeo sem a WebView do app.
+
+## 7. CineVS — FECHADO
+
+- Sondas mínimas ao vivo (host do relatório, padrão `/api/v1/...`):
+  `GET /api/v1/free-channels` → **401**, 39 bytes, corpo
+  `{"message":"Token não fornecido."}`; `GET /api/v1/home` → **401**,
+  mesmo corpo. **Byte a byte igual a 2026-11-16.**
+- O backend (painel "gestor" Laravel na Bunny CDN) exige token de
+  aparelho em tudo: sem token não há catálogo, busca, home nem canais
+  grátis. Plus/Premium pago via Pix; servidores Xtream/M3U provisionados
+  por conta no painel — nada disso está no APK. Além disso, mesmo com
+  token, as URLs de stream voltam cifradas (chave nativa em
+  `libstream_guard.so`) — segunda barreira.
+
+**Veredito: FECHADO — fecha de vez.** A única fresta (instalar o app no
+celular e ver se o token é gerado sozinho) não muda o veredito para o
+addon: um provider precisaria reproduzir `devices/register` → token →
+`auth/refresh` + a decifra nativa das URLs — reversão dinâmica, frágil,
+fora do escopo de um provider.
+
+## 8. smart-play — FECHADO
+
+- Sondas mínimas ao vivo (hosts do relatório): `GET /api/` no host da
+  API principal → **403**, 0 bytes (mesmo com UA de navegador; provável
+  proteção anti-bot, idêntico a 11-16); `GET /config` no host de
+  configuração → **500**, `{"success":false,"message":"Não recebemos os
+  dados do app. Reabra e tente novamente.","code":500}` (a rota existe,
+  mas exige os dados do app); `GET /` no host de configuração → **404**,
+  `{"success":false,"message":"Rota não encontrada","code":404}`.
+- Barreira de pé: JWT (`/auth/validate`) + fingerprint rico por aparelho
+  (headers de device) + indício de Play Integrity/App Check (classes de
+  integridade no dex + headers de certificado/pacote). Se a API exigir
+  token de integridade válido, um provider não consegue forjar — e isso
+  só se confirmaria por análise dinâmica. Playback é Media3/ExoPlayer +
+  P2P via WebRTC (coordenador próprio, STUN, até 8 peers); zero
+  extractors de file host; nenhum M3U/Xtream.
+
+**Veredito: FECHADO — fecha de vez** por análise estática + sonda ao
+vivo. Reabrir só com interceptação no celular e aceitando o risco de
+duas travas: (a) se exigir App Check/Integrity válido, morre na hora;
+(b) o catálogo completo provavelmente é VIP pago via Pix, e embutir
+credencial paga no repo público é proibido.
+
+## 9. SaimoCell (como app) — FECHADO
+
+O app continua sendo player de listas do usuário, sem lista embutida.
+Fontes embutidas, uma a uma (sondas ao vivo da VM, 2026-12-10):
+
+| Fonte | Resultado | Veredito |
+|---|---|---|
+| `redeflixapi.click` (RedeFlix) | 000 — conexão cortada após TLS; igual a 11-16 | **FECHADO** — serviço já fechado (pago + Turnstile `playback_gate`); confirmado e parado sem insistir |
+| `embedtv.cc` | 000 na VM; host alternativo → 301 → host de embed → 403 bot-block | **FECHADO** (da VM) |
+| `meufut.top` | 403 "Your request was blocked" | **FECHADO** (da VM) |
+| `nexustvplay.bbroot.com` | ver §3 | **PARCIAL** (só TV, fonte caída) |
+| `rdcanais.org` → `reidoscanais.love` | ver §2 | **PARCIAL** (só TV, catálogo aberto, vídeo ofuscado) |
+
+Extra (fora da lista, só contexto): host de vídeo do app
+(`filmes-saimo.pages.dev/video`) → **404** sem os parâmetros de runtime;
+sem catálogo.
+
+**Veredito do app: FECHADO** como provider direto (veredito de 11-16
+mantido). O único avanço real é o RedeCanais via `reidoscanais.love`,
+que passou de "challenge/403" para "API de catálogo aberta" — mas o
+vídeo continua fechado.
+
+## 10. EveryCine — só análise dinâmica
+
+Só relatório (Jiagu, zero URLs), sem APK salvo — não se gastou tempo.
+App grátis de filmes/séries/ao vivo/esportes, v1.0.2: APK empacotado 360
+Jiagu + WebView, zero URLs; precisaria de análise dinâmica. Sem novidade.
+
+## 11. Uni-TV — FECHADO
+
+IPTV BR ao vivo + VOD, ativação paga por código de 16 dígitos (PIX
+R$ 25/mês); sem lista pública embutida; dex Jiagu; tem
+`PlaylistActivity` (hipótese não confirmada: aceita lista M3U/Xtream do
+próprio usuário — seria player, não fonte). Player, não fonte. Fecha
+com uma linha, sem sondas.
+
+## 12. FuzzTV — FECHADO
+
+App BR de **dramas curtos** (formato vertical, episódios de 1–2 min,
+centenas por título), PT-BR. Não é IPTV, não é filmes/séries longas, não
+é player de listas. Dois motivos independentes: (1) o conteúdo não cabe
+no Nuvio (dramas curtos verticais não têm entrada no TMDB); (2) API
+invisível estaticamente. Não priorizar.
+
+## O que foi extraído (resumo das APIs)
+
+| Fonte | O que foi extraído |
+|---|---|
+| **BraFlix** | `/api/title/movie/{tmdbId}` (resolve TMDB → título/ano/imdbId), `/api/play/movie/{id}` e `/api/play/tv/{id}/{s}/{e}` (→ MP4 480p `ready`), `/api/jobs/{jobId}`, `/api/subs/{token}` (legendas `.vtt`), `/api/hls/{key}/status`, `POST /api/v/{token}/seek`. Cadeia TMDB id → stream provada em 4 títulos; vídeo tocando NÃO provado (host de mídia 429) |
+| **RedeCanais** | `GET /channels` (118 canais + EPG) e `GET /sports` (10 eventos) em host de API aberto; embeds por slug — vídeo ofuscado |
+| **NexusPlay** | `/api/canais` + `/live/<id>` mapeados (estrutura), API fora do ar (502) |
+| **Cinegato** | Host base `api.hwcty.info` + inventário de endpoints (do relatório de 11-16) — tudo blob cifrado, nada legível |
+| **YouCine** | `POST /api/configCenter/config/get` (só config H5, sem catálogo) |
+| **Supercine / CineVS / smart-play / SaimoCell** | Nada extraído |
+
+## O que vira provider e o que precisa de prova
+
+**Vira provider hoje: nenhum.** Nenhuma cadeia completa (TMDB id → vídeo
+tocando, PT) foi provada.
+
+**Precisa de prova no celular do Davi (só hostnames, nunca tokens):**
+1. **BraFlix (prioridade 1):** abrir o embed de Cidade de Deus (TMDB 598)
+   no navegador do celular e ver se toca, qual áudio sai (dublado?
+   original?) e se há troca de faixa de áudio no player. Se tocar
+   dublado, reavaliar com o peso contra (480p máx., cobertura furada,
+   zero legenda PT). Se só inglês/original, fecha.
+2. **RedeCanais (TV ao vivo):** abrir o embed de um canal no celular e
+   ver se toca; ou decisão do Davi para desofuscar/executar o JS do
+   embed. Se o stream resolver e o 1º segmento der 200, vira candidato
+   a TV ao vivo.
+3. **NexusPlay (TV ao vivo):** re-sondar `/api/canais` depois — se o
+   upstream voltar, testar `/live/<id>`. Baixa prioridade (a falha é no
+   servidor deles).
+4. **YouCine:** instalar a v1.17.6, dar play num título grátis com o
+   tráfego interceptado e capturar para qual domínio vão as chamadas de
+   catálogo/busca/play. Se a API for JSON simples no tier grátis,
+   reavaliar; se o play depender de login/VIP ou os vídeos forem links
+   Mega/Drive, fecha de vez.
+5. **Supercine.tv:** abrir o site no navegador do celular (a VM está
+   bloqueada; o celular pode não estar) e ver se o catálogo/busca é
+   raspável; ou interceptar o tráfego do app. Sem isso, nada a fazer.
+6. **Cinegato:** só com root + Frida (hook no Cipher) para despejar
+   chave/IV e o formato da requisição cifrada — e mesmo assim o provider
+   precisaria assinar com a credencial de cliente do app, o que
+   precisaria do aval explícito do Davi para reavaliar. MITM de TLS
+   sozinho não resolve (a cifra é na camada da aplicação).
+7. **CineVS / smart-play:** nada — fechados de vez por análise estática
+   + sonda ao vivo. Reabrir só com interceptação no celular, aceitando
+   que o desfecho mais provável continua sendo o fechamento.
+
+**Não gastar mais sondas em:** CineVS, smart-play, Supercine.tv (VM),
+EveryCine (sem APK), Uni-TV, FuzzTV.

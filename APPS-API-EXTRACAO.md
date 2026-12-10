@@ -387,6 +387,42 @@ análise estática na VM, 2026-12-10:
   — e agora vale a pena, porque o conteúdo é filme/série em
   PT-BR. Veredito revisado: **FECHADO no estático, REABRIR SÓ
   COM CAPTURA**.
+- **Captura PCAPdroid 2026-12-10 18:42–18:45 — Davi testou
+  Dexter: Resurrection T2E1 dublado E legendado (os dois
+  funcionam).** Hosts mapeados:
+  - **API de conteúdo: `deepcineph.7nkznc.com`** (HTTPS, 298,8 KB
+    às 18:43:21 + 7,7 KB) — o nome casa com o canal de build.
+    Da VM: raiz → **200, `error1`** (6 B, text/plain) — backend
+    de API vivo, espera path. Paths invisíveis (HTTPS sem root).
+  - **Segunda API: `api.youngle.site`** (HTTPS, 8,6 KB às
+    18:43:12). Da VM: raiz → **405 `{"msg":"invalid uri"}`** —
+    backend vivo, formato de erro próprio.
+  - **Vídeo: `79dcd.i3g0e3.com`** (HTTP 80 + HTTPS 443, ~15
+    transferências de 1–3 MB entre 18:43:00–18:43:24). Da VM:
+    raiz → **403 XML `<Error><Code>AccessDenied</Code>`** —
+    bucket S3-style privado (URL assinada). O vídeo é HTTP puro,
+    então a URL completa está visível no detalhe da conexão no
+    PCAPdroid (falta o Davi tocar numa delas, como na YouCine).
+  - **Imagens: `imgcdn.zmaticoo.com`** (HTTPS, 4,9 MB de
+    pôsteres). Da VM: 403 "The bucket you access does not belong
+    to you" (bucket privado, estilo Alibaba OSS).
+  - **`api.mythad.com` NÃO apareceu na captura** — host do
+    `idc.json` não é a API ao vivo (fallback ou config).
+  - **P2P durante o play:** enxame UDP com dezenas de pares
+    (IPs residenciais BR: 187.x, 179.x, 177.x, 200.x, 201.x),
+    pacotes de 156 B (controle) e blocos uniformes de ~912 KB
+    (1,0 MB, 754 KB) — cara de distribuição P2P híbrida (CDN +
+    pares), com STUN (`stun.l.google.com`). Se o vídeo vier
+    mesmo dos pares, não é reproduzível no servidor.
+  - Ruído: Facebook Graph, AppLovin, Mossturbo, Unity, Vungle,
+    Pangle, Adjust, AppsFlyer, Google Ads (221 KB), DramaSheel
+    SDK (10,5 KB), `sheets.googleapis.com` (3× ~7 KB — config
+    via planilha?), WebView.
+  - **Próximo passo:** o Davi tocar numa conexão HTTP grande do
+    `79dcd.i3g0e3.com` e ler a URL (m3u8/mp4? assinada?). Se a
+    URL for assinada e o vídeo vier do P2P, fecha; se for URL
+    direta com padrão derivável, reabre a análise da API
+    (`deepcineph.7nkznc.com` + `api.youngle.site`).
 
 ## O que foi extraído (resumo das APIs)
 
@@ -397,7 +433,7 @@ análise estática na VM, 2026-12-10:
 | **NexusPlay** | `/api/canais` + `/live/<id>` mapeados (estrutura), API fora do ar (502) |
 | **Cinegato** | Host base `api.hwcty.info` + inventário de endpoints (do relatório de 11-16) — tudo blob cifrado, nada legível |
 | **YouCine** | `POST /api/configCenter/config/get` (só config H5, sem catálogo) |
-| **DeepCine** | Nada extraído no estático — host `api.mythad.com` vivo (raiz 200 Tengine), paths invisíveis (Jiagu); **correção 18:39: app tem filmes/séries em PT-BR (não só drama curto)** — reabrir só com captura dinâmica |
+| **DeepCine** | Nada extraído no estático — host `api.mythad.com` vivo (raiz 200 Tengine), paths invisíveis (Jiagu); **correção 18:39: app tem filmes/séries em PT-BR (não só drama curto)** — captura 18:42–18:45 mapeou API `deepcineph.7nkznc.com` (raiz `error1`), `api.youngle.site` (405 `invalid uri`), vídeo `79dcd.i3g0e3.com` (bucket privado, HTTP puro — URL visível no detalhe) + P2P durante o play; falta a URL do vídeo p/ decidir |
 | **Supercine / CineVS / smart-play / SaimoCell** | Nada extraído |
 
 ## O que vira provider e o que precisa de prova

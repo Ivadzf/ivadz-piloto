@@ -308,3 +308,8 @@ head já têm 14–19 streams cada no King Cine por outros providers.
 0/100 no aleatório não justifica. O desbloqueio real continua sendo
 o endpoint de detalhe (que entregaria as 5 famílias de uma vez) ou a
 resposta do Kdss. Decisão do Davi.
+
+**Decisão do Davi (2026-12-10 10:33): NÃO portar o `vtinv` sozinho.**
+Com a medição de 0/100 no aleatório, o `vtinv` fica como fonte
+conhecida mas não portada. O desbloqueio real continua sendo o
+endpoint de detalhe ou a resposta do Kdss (tag/hash por item).

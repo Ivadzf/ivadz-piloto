@@ -420,9 +420,10 @@ bloqueios." (botões "Ver Planos" / "Agora não").
 
 Consequências:
 - O 9,6 MB **não foi stream do episódio**: nada tocou — o paywall
-  bloqueou antes. O mais provável é preview/trailer carregando
-  sozinho na tela de detalhes, ou mídia dos comentários. Falta
-  confirmar se algum preview rodou sozinho.
+  bloqueou antes. E não foi preview/trailer: o Davi confirmou que
+  nada rodou sozinho — depois de sair do paywall ele foi direto
+  pros comentários. Resta como hipótese a mídia dos comentários
+  (imagens/avatares) ou outro asset da tela de detalhes.
 - O `urobotsy.com` segue **não identificado**: busca por
   "urobotsy" só devolve o UroBot de urologia (nada a ver);
   certificado é DV genérico, sem dado do operador.

@@ -9,7 +9,9 @@
 
 **Teste local (VM, antes do commit):** `node --check` OK em `index.js` e `lib/probe.js`; servidor local: `/_probe-peachify` → 200, `verdict: backends-down` (esperado da VM — 000 nos 6, controle 200).
 
-**Pendente:** deploy (`git pull` + `git push beamup main`, no Termux do Davi) + leitura da probe `/_probe-peachify` no vivo + remoção da probe depois da leitura.
+**Lida no vivo (2026-12-09 21:44): `verdict: backends-down`, 0/6 (000 nos 5 endpoints + raiz), controle `peachify.net/` 200.** O BeamUp também não passa — **FECHADO p/ o addon** (bloqueio de IP de datacenter, igual ao Rivo); fica só como candidato a plugin. **Removida neste commit** (mount + require retirados do `index.js`; `lib/probe.js` apagado no commit seguinte). A versão do manifest continua **0.9.12**.
+
+**Pendente:** deploy da remoção (`git pull` + `git push beamup main`, no Termux do Davi) + conferência no vivo (`/_probe-peachify` dando 404).
 
 ## v0.9.12 — MegaEmbed direto (filmes) + card do Discord no topo + remove probe (2026-12-09)
 

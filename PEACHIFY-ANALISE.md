@@ -201,3 +201,13 @@ apareceu nos logs:
   no celular) é candidato: a cadeia técnica existe, mas nenhuma
   `sources[]` foi jamais observada e o áudio PT não foi provado.
   Nada foi portado neste adendo — só documentação.
+
+## Adendo — probe no BeamUp (2026-12-09 21:44)
+
+- `GET /_probe-peachify` no vivo: verdict `backends-down`, 0/6 (000 nos 5
+  endpoints + raiz), controle `peachify.net/` 200.
+- **Veredito final: FECHADO p/ o addon** (bloqueio de IP de datacenter,
+  igual ao Rivo). O BeamUp também não passa nos backends.
+- **Candidato a plugin** (fetch no celular, onde tocou). Nada portado —
+  só documentação + probe temporária, removida após a leitura (ver
+  TESTE.md).

@@ -148,7 +148,6 @@ const cinegratis = require('./providers/cinegratis');
 const megafilmeshd50 = require('./providers/megafilmeshd50');
 const megaembed = require('./providers/megaembed');
 const { proxyRouter } = require('./lib/proxy');
-const { probeRouter } = require('./lib/probe');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
 // quando a chave vem de variável de ambiente — nunca embutida no código.
@@ -475,10 +474,6 @@ if (require.main === module) {
   // /proxy/<provider>/hls/* e /proxy/fshd/mp4 servem a mídia pelo
   // BeamUp (ver lib/proxy.js).
   app.use(proxyRouter);
-  // Probe temporária do Peachify (2026-12-09, ver lib/probe.js):
-  // /_probe-peachify testa os backends eat-peach.sbs a partir do BeamUp.
-  // Remover depois que o Davi deployar e a probe for lida no vivo.
-  app.use(probeRouter);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

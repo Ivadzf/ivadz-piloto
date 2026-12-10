@@ -389,3 +389,27 @@ limpa os 30%; 4% no quente geral é baixo; os 6 acertos do top são
 títulos que os outros providers já cobrem; e o detalhe (adendo 4) é
 o desbloqueio de verdade (as 5 famílias, todos os títulos). Decisão
 do Davi.
+
+**Decisão do Davi (2026-12-10 10:50): vtinv PARKADO; foco no detalhe.**
+
+Primeiro passo do foco no detalhe (feito na hora): comparar o
+`video/detail` de um título de cada família p/ ver se algum campo
+prevê a tag/hash.
+- Matrix (`vtinv`): áudios en + pt_BR. CdD (`vtinv`): es + pt_BR.
+  Duna 2 (`baida`): en + es + pt_BR. Shawshank (`pirate`): en + es +
+  pt_BR. Todos com `previewDuration: 480`, mesmas chaves
+  (`baseInfo`, `previewDuration`, `subtitles`, `audios`).
+- **Nenhum campo distingue as famílias.** Duna 2 e Shawshank têm
+  listas de áudio/legenda idênticas e são famílias diferentes. O
+  detalhe é só metadados + idiomas — não prevê tag nem hash.
+- **Detalhe de episódio dá 404** ("Vídeo não encontrado"): o
+  `resId` de episódio do `/v1/video/episodes` (ex.: CdD T1E1
+  1922248) não é endereçável pelo detalhe. Série resolve episódio
+  p/ playback, não p/ detalhe.
+
+Conclusão do foco: o detalhe vira a camada de metadados/resolução
+(TMDB → busca → detalhe → idiomas), mas a URL de vídeo continua
+precisando de (a) padrão `vtinv` (parkado), (b) oráculo do Kdss p/
+`pirate`/`baida`, ou (c) playback com sessão (barrado). Próximo
+passo concreto, só com o go do Davi: a pergunta ao Kdss pela
+tag/hash por item.

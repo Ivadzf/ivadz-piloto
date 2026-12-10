@@ -149,3 +149,78 @@ Veredito não muda (nada portável do Kydra em si), mas a origem das
 fontes ficou mais completa: Fênix (proxy fechado) + biblioteca (CDN
 direto, tag por item) + fastcine (proxy fechado) + painéis Xtream
 (credencial embutida, barrados).
+
+## Adendo 2026-12-10 17:04 — v1.7.1: as "novas fontes"
+
+O Davi avisou que o Kydra atualizou e pediu p/ conferir. Resultado:
+**o site NÃO mudou; o addon subiu de v1.5.1 p/ v1.7.1** e as
+novidades estão nele.
+
+### Site (Vercel) — igual
+
+- Aviso continua "APIs estão passando por atualizações!"
+  (urgent, top-center, tema natal).
+- `/api/sources` idêntico: fenixflix primária, fastcine,
+  zapptv, mesmos endpoints, nada desativado.
+- Resolves idênticos: Matrix `vtinv`, Duna 2 `baida` (mesmo
+  hash), Shawshank continua 404, Fênix continua erro, fastcine
+  continua proxy opaco (token novo, mesmo padrão). Build do
+  frontend com os mesmos hashes de chunk.
+
+### Addon (Render) — v1.7.1
+
+Manifest: id `community.kydra.addon`, versão **1.7.1**,
+descrição agora inclui "📺 CANAIS AO VIVO", tipos
+`['movie', 'series', 'tv']`, catálogo novo `('tv', 'kydra-tv',
+'Canais ao vivo')`, `idPrefixes` com `kydratv:` a mais.
+
+### TV ao vivo — 200 canais, mas BARREADO
+
+Catálogo `kydra-tv` tem 200 canais: Globo SP, Record, SBT,
+CNN Brasil, Cultura, ESPN 1–6, Premiere 1–7, SporTV 1–3,
+Telecine, HBO e mais (vários com duplicata "²").
+
+O stream de TV vem pelo proxy do próprio addon:
+`/hls/<token>`, onde o token é base64 de `{"u": <upstream>}` +
+assinatura. O upstream é um painel **Xtream** (`zuply.top:80`)
+com usuário e senha embutidos na URL, no formato clássico
+`host:porta/usuário/senha/id.m3u8`. **BARREADO pela regra dura**
+(mesmo caso meuvod/Fidalgo): credencial embutida de terceiros.
+Os pôsteres do catálogo também vêm do mesmo painel. A rota de
+TV via Kydra está fechada; o plano aberto/FAST continua sendo
+o único caminho de TV, pendente do go do Davi.
+
+### Veyra ("Dexter") — biblioteca privada, assinada
+
+Nos filmes, o addon agora serve `veyra.shardweb.app` com o
+rótulo "🔪 Dexter 🔪". A URL é
+`/movie/{tmdb}.{x}.{y}.mp4.{ts}.{token}` e dá **302** p/ uma
+URL presigned do Cloudflare R2 (bucket `cinevods`, caminho
+`filmes/{tmdb}.mp4`, expiração 5 h, `filename` com o título).
+O serviço se apresenta como "Veyra para Stremio e Nuvio"
+(v1.18.0). O caminho do arquivo é previsível (por TMDB id),
+mas o acesso exige assinatura gerada no backend dele — é
+biblioteca privada com URL assinada por request. **Não
+portável** (mesmo padrão da biblioteca do próprio Kydra).
+A URL assinada NÃO vai p/ este relatório (é URL com token).
+
+### Carnaval e embedplayer2 — assinados, não portáveis
+
+- "🎭 Carnaval 🎭": HLS em `image1.floncb.com` /
+  `image1.hwxcvn.com` com `auth_key` — URL assinada de CDN.
+  **Não portável.**
+- embedplayer2: URL com `md5` + `expires` — assinada por
+  título. **Não portável** (e já estava fechado p/ o King Cine:
+  sem índice).
+- fastcine e ZapZap: iguais a antes (proxy opaco; `vtinv`/
+  `baida`).
+
+### Veredito
+
+As "novas fontes" são todas serviços de terceiros com URL
+assinada por request, ou um painel Xtream com credencial
+embutida. **Nada vira provider do King Cine.** A Veyra como
+serviço próprio poderia ser analisada à parte se o Davi
+quiser, mas o modelo dela (R2 privado + URL assinada) já cai
+na regra. O que fica: o mapa das fontes do addon v1.7.1 e a
+confirmação de que a TV dele é Xtream com credencial.

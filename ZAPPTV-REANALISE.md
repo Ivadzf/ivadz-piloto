@@ -209,3 +209,60 @@ com 2 correções importantes.
 só acertaria os itens cuja tag já se conhece (Matrix/`vtinv` 1080p).
 A pergunta p/ o Kdss fica mais afiada: qual a tag (ou o padrão
 completo da URL) por item — ou o caminho do endpoint de detalhe.
+
+## Adendo 2 — correção da matriz + 3 famílias de ingest (2026-12-10, VM)
+
+A outra IA corrigiu meu teste: **a posição externa é fixa em 1080p e
+só a interna varia** (`/movie/{resId}/1080p/{tag}/{rendição}/...`).
+Ela estava certa — e duas conclusões minhas do adendo anterior estavam
+erradas. Correção franca:
+
+**Erros meus (corrigidos):**
+- Matrix 720p **existe**: `1080p/vtinv/720p` → 200. Eu testei
+  `720p/vtinv/720p` (posição errada) e concluí que não existia.
+- CdD **funciona com `vtinv`**: `1080p/vtinv/1080p` → 200 e
+  `1080p/vtinv/720p` → 200 (2160p/480p 404). Eu testei externo 720p e
+  2160p e concluí que a tag falhava p/ o CdD — falso. A tag NÃO é por
+  item no sentido que eu afirmei.
+- **Armadilha:** HEAD dá 403 em tudo neste CDN — os 403 que vi num
+  script Python eram artefato do método. Sempre usar GET.
+
+**Apostas dela, testadas:**
+- **Listagem (item 2) — FECHADA.** Não é S3/MinIO: é **Tencent COS**
+  atrás de Cloudflare (headers `x-cos-*`, `Server: cloudflare`).
+  `?list-type=2` na raiz → `AccessDenied`; no prefixo → `NoSuchKey`.
+- **Campo no `vod/list` (item 3) — NÃO EXISTE.** O item completo tem
+  resId, título, descrição, ano, região, pôsteres, duração, vipFlag —
+  zero `vtinv`/`pirate` no corpo.
+- **Correlação pôster → tag (item 5) — FALSA.** Duna 2 tem pôster TMDB
+  (200 no `image.tmdb.org`) e NÃO é `vtinv` (404). O pôster não prevê
+  a tag.
+
+**O que existe de fato — 3 famílias de ingest no CDN:**
+1. **`vtinv` (filmes, derivável do `resId`):**
+   `/movie/{resId}/1080p/vtinv/{1080p|720p}/pt_stream_0.m3u8`.
+   Provado: Matrix (1080p+720p), CdD (1080p+720p), Interstellar
+   (1080p), Oppenheimer (1080p). **4 de 6 filmes amostrados.**
+2. **`pirate` (hash opaco, 32 hex):**
+   `/pirate/{md5}/{q}/pt_audio_1.m3u8` (Shawshank 2160p) e
+   `/pirate/{md5}/episodes/EP001-{8hex}/{q}/pt_Português.m3u8`.
+   O hash NÃO é md5/sha1 de resId, tt, título ou id TMDB (testado) —
+   opaco.
+3. **`baida` (hash opaco, 40 hex = sha1):**
+   `/baida/{sha1}/{q}/index.m3u8` (Duna 2, 1080p+720p, visto no stream
+   do Kydra). O sha1 NÃO é sha1/md5 de resId, tt, título ou id TMDB —
+   opaco.
+
+**Séries:** BB 1x1 não tem URL ZapZap no Kydra — padrão de série
+segue sem prova ao vivo (só o formato `pirate/.../episodes/...` visto
+no Shawshank, que é filme).
+
+**Consequência p/ o King Cine:** dá p/ desenhar um provider de filmes
+só com `vtinv` (TMDB id → `poster_path` → busca por título → casa o
+pôster → `resId` → tenta 1080p/720p `vtinv`), sem login, sem token,
+com áudio PT provado. Cobertura parcial (4/6 na amostra; Duna 2 e
+Shawshank ficariam de fora). Pirate/baida só com o hash — que só vem
+do endpoint de detalhe (ainda desconhecido) ou do addon do Kdss como
+oráculo (item 4 dela: colher `resId → tag/hash` no `/stream` dele).
+Decisão do Davi: portar só `vtinv` agora, ou esperar o detalhe/Kdss
+p/ cobrir as 3 famílias.

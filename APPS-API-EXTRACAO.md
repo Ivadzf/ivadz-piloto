@@ -560,12 +560,15 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
   direto).
 - **Adendo 2026-12-10 20:32 — sonda do SuperEmbed FEITA, bypass NÃO resolve.**
   `getsuperembed.link/?video_id=<tt>` responde **200 sem auth** da VM
-  (CdD `tt0263978`, Shawshank `tt0111161`, BB `tt0903747` com
+  (Shawshank `tt0111161`, BB `tt0903747` com
   `s=1&e=1` e com `season=1&episode=1`): devolve
   `https://streamingnow.mov/?play=<base64>` — mas o base64 decodifica
   para um **blob cifrado, não uma URL de vídeo**. Para séries o token
   muda entre os dois formatos de parâmetro, mas como é opaco não dá
   para confirmar que `s/e` ou `season/episode` são honrados.
+  (O teste com CdD usou `tt0263978`, ID errado — ver correção
+  abaixo; o veredito do bypass não depende dele, vale por Shawshank
+  e BB.)
   `streamingnow.mov/?play=<token>` da VM → **403, challenge do
   Cloudflare** (página "Just a moment...") — a página do player não
   é legível da VM, e passar o challenge é barrado; o BeamUp
@@ -585,6 +588,60 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
   veredito: sem a chave, a resposta é opaca de qualquer jeito.
   **FlixBrasil segue NÃO PORTÁVEL hoje; lead continua sendo a chave
   do CNVS.**
+- **CORREÇÃO 2026-12-10 20:50 — o `tt0263978` estava errado (erro
+  meu).** Cidade de Deus é **`tt0317248`** (TMDB 598), conferido
+  em várias fontes. Re-sondado: `cnvs_proxy?imdbid=tt0317248` →
+  **200, JSON cifrado** (`{"v":1,"iv":"iaert/rrZ0cWyWQQ","ct":...}`).
+  **A "esquisitice" não existe** — o 404 era ID trocado. O teste
+  do SuperEmbed com CdD também usou o ID errado (inválido para
+  CdD; o veredito do bypass vale por Shawshank e BB).
+- **Adendo 2026-12-10 20:50 — sondas da outra IA, verificadas ao
+  vivo.** A outra IA mandou correções e um plano; tudo abaixo foi
+  sondado da VM:
+  - **Proxy NÃO aceita TMDB numérico** (correção 2 dela,
+    refutada): `imdbid=278` (Shawshank TMDB) → `{"error":"Video
+    not found"}`; `imdbid=598` (CdD TMDB) → `{"error":"Video not
+    found"}`. **Só IMDb ID.** O fallback do dex ("usando TMDB ID
+    como IMDb ID") é só client-side e falha no servidor.
+  - **RTDB FECHADO sem auth:** `s-gke-usc1-nssi3-56.firebaseio.com`
+    em `/.json?shallow=true`, `/.json`, `/config.json`,
+    `/vault.json`, `/keys.json`, `/app.json`, `/remote.json` →
+    todos `{"error":"Permission denied"}`. Domínio alternativo
+    `firebasedatabase.app` → sem resposta. O atalho do RTDB
+    morreu — precisa de idToken.
+  - **Vault:** POST (retry) → **404** (o 000 da 1ª tentativa foi
+    transitório); GET com `Authorization: Bearer lixo` → **404**;
+    GET com `x-client-key: 1` → **404**. A rota só abre com
+    sessão válida (ou o path é outro); header falso não distingue
+    nada.
+  - **Chave NÃO está na lib nativa:** `strings libapi_config.so`
+    → zero matches (AES/GCM/PBKDF2/HKDF/SecretKey/Cipher/vault/
+    cnvs/HMAC/SHA256). O manejo da chave é no Java (dex) ou vem
+    do vault em runtime.
+  - **`hosts.bin`: não é compressão nem XOR.** Sem magic
+    (`9d9c9dcf...`, nada de `1f 8b`/`78 9c`/`50 4b`), entropia
+    **4,655 bits/byte**, **só 41 bytes distintos**, IoC 0,048 sem
+    nenhum keylen 1–64 que se destaque, XOR de 1 byte dá lixo
+    imprimível. Padrão de **substituição monoalfabética sobre
+    alfabeto de ~41 caracteres** (provável lista de hosts/URLs)
+    — decodificável por análise de frequência. Próximo passo,
+    não feito.
+  - **Chave web do Firebase: 0 matches no dex;**
+    `google-services.json` ausente no APK; strings.xml/arsc não
+    verificado (o método falhou). A rota do signUp anônimo
+    depende de achar a chave nos resources — pendente.
+  - **Planilha Google:** nenhuma string de sheets/gviz/
+    spreadsheet no dex — o ID da planilha não está no dex (vem
+    do servidor/config). Caminho bloqueado por enquanto.
+  - **Frida:** sem emulador na VM e sem root no celular — não
+    executável aqui; e o `strings` acima já diz que a chave não
+    está na lib nativa como texto.
+  - **O problema continua sendo cripto, não só auth:** a chave
+    do CNVS segue como único bloqueio real. A rota mais
+    promissora continua sendo Firebase auth → vault — **mas
+    testar o `accounts:signUp` anônimo é criar conta para obter
+    token, o que a regra dura proíbe sem o aval explícito do
+    Davi. Pergunta pendente para ele.**
 - **Detecção de VPN (2026-12-10 19:37) — o app detecta VPN
   mesmo com o hook "Remove VPN and system proxy detection"
   ligado.** Análise do dex: a detecção é **Java, não nativa**

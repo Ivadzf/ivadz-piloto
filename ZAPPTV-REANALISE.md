@@ -542,3 +542,13 @@ explicação (HEVC + playlist aninhada).
 o logo da Warner Bros. aparece no print. Egress 100% confirmado e a
 teoria do codec provada na prática: 1080p HEVC = só áudio no
 navegador; 720p H.264 = vídeo normal.
+
+**Decisão do Davi (2026-12-10 11:34): `vtinv` PRIMEIRO, Kdss como
+complemento.** Ordem do provider (quando for construído, só após o
+veredito da estabilidade e com o go dele): tenta o `vtinv` primeiro
+(derivável do resId, sem dependência externa; 720p H.264 seguro +
+1080p HEVC); só usa a URL colhida do Kdss no que o `vtinv` não
+cobre (`pirate`/`baida`/hash-curto). Isso reduz o tráfego no free
+tier do Kdss e a exposição a ele. Nada construído ainda — a série
+de estabilidade (primeira rodada ~16:35 de hoje) decide se o
+snapshot vale a pena.

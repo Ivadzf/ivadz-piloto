@@ -520,6 +520,44 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
   nativo (`libapi_config.so`) — e embuti-la no repo público
   precisaria da aprovação explícita dele, como as chaves
   HMAC do MovieBox.
+- **Teste no celular do Davi 2026-12-10 19:12–19:22 — TOCA SEM
+  LOGIN.** Ele instalou o mod, abriu Lei & Ordem: SVU e o
+  conteúdo toca. Catálogo do Servidor Premium: **20.716+
+  filmes, 266.809+ séries, 2.578+ canais Premium** (~290 mil
+  títulos — se virar provider, seria o maior catálogo do
+  addon). O mod liberou o Premium (popup "Você tem o Servidor
+  Premium"). **A barreira de auth caiu:** não precisa de conta
+  para assistir. Lista de servidores (aba SERVIDORES, filtro
+  BR/ENG/TODOS): Servidor Principal (HD/FHD, RÁPIDO), Servidor
+  2 (WP, Novo), 3 (EP, Novo), 4 (EM, Novo), 5 (SFA), 6 (HOST
+  SF), 7 (HOST VS), 8 (HOST GDP), 9 (HOST BV), 10 (HOST VST),
+  11 (HOST MV), 12+ — os códigos são os extractors do dex.
+  Aba PROVEDORES e EXTENSÕES existem (desbloqueio por código
+  especial nas configurações). TV ao vivo no Premium (2.578+
+  canais). Home com fileira PRODUÇÃO (Netflix, Prime Video,
+  Apple TV, Disney+, JustWatch). E-mail DMCA:
+  `eternomfplus@gmail.com`.
+- **"Logado via Google" sem ele ter logado:** a tela de
+  configurações mostra "Logado via Google" com avatar, embora
+  o Davi não tenha entrado em nenhuma conta — provavelmente
+  bug do app (auth anônima do Firebase rotulada como Google)
+  ou auto-login do mod. Ponto em aberto: se o mod embute uma
+  conta compartilhada, é caso meuvod para o app — mas para o
+  addon o que importa é só o proxy + a chave, não a conta.
+- **Bypass em aberto — SuperEmbed por IMDb ID:** o dex tem
+  `getSuperEmbedUrl` (`https://getsuperembed.link/`), que
+  redireciona para `streamingnow.mov/?error=<base64 "missing
+  video id">`, e `superembed.stream/?video_id=tt0468569` devolve
+  200 (21 KB, página do "SuperEmbed | Free Movie Streaming
+  API — stream movies by IMDB ID", alternativa ao 2embed). O
+  formato do endpoint JSON não estava no HTML estático — sonda
+  própria pendente. PrimeWire no dex:
+  `primewire.tf/filter?s=` + `/links/go/`; PlayersCDN
+  `playerscdn.xyz` (000 da VM). Se algum extractor resolver
+  por IMDb ID sozinho, o CNVS (e a chave) deixam de ser
+  necessários. Próximo passo: captura PCAPdroid durante o play
+  para ver de qual host vem o vídeo (proxy CNVS ou embed
+  direto).
 
 ## 15. Família brasiltv (UniTV, ElephTV, UniTVnet/UVNet) — FECHADO (estático)
 
@@ -597,7 +635,7 @@ veredito inalterado: **só análise dinâmica**.
 | **Cinegato** | Host base `api.hwcty.info` + inventário de endpoints (do relatório de 11-16) — tudo blob cifrado, nada legível |
 | **YouCine** | `POST /api/configCenter/config/get` (só config H5, sem catálogo) |
 | **DeepCine** | **FECHADO definitivamente.** API `deepcineph.7nkznc.com` (raiz `error1`), `api.youngle.site` (405 `invalid uri`); vídeo HLS `79dcd.i3g0e3.com/vod/1/<data>/<hash-16hex>/<NNNN>.ts` com `wsSecret` por segmento (muda a cada segundo; `wsTime` = timestamp hex da requisição, conferido) + header `Badc1` por sessão; S3+CloudFront GRU3; P2P híbrido no play; sem replay da URL (assinatura da sessão do Davi) |
-| **FlixBrasil (MediaFlix)** | **NÃO PORTÁVEL hoje — lead mais forte.** `GET /api/cnvs_proxy?imdbid=<tt>` em `fb.mediaflixvideos.com` responde **200 sem auth**, mas o payload é AES-GCM cifrado (`{"v":1,"iv":...,"ct":...}`); chave fora do dex (vault/Firebase ou nativo). TMDB p/ metadados; extractors SuperEmbed, PrimeWire, PlayersCDN, FileMoon, streambucket; cert pinning; `hosts.bin` ofuscado, não decodificado |
+| **FlixBrasil (MediaFlix)** | **NÃO PORTÁVEL hoje — lead mais forte.** `GET /api/cnvs_proxy?imdbid=<tt>` em `fb.mediaflixvideos.com` responde **200 sem auth**, mas o payload é AES-GCM cifrado (`{"v":1,"iv":...,"ct":...}`); chave fora do dex (vault/Firebase ou nativo). **Teste no celular 19:12–19:22: TOCA SEM LOGIN**, catálogo Premium 20.716+ filmes / 266.809+ séries / 2.578+ canais; "Logado via Google" sem ele ter logado (bug ou auto-login do mod); 12+ servidores (Principal RÁPIDO, WP, EP, EM, SFA, HOST SF/VS/GDP/BV/VST/MV). Bypass em aberto: SuperEmbed por IMDb ID (`superembed.stream/?video_id=` 200, API JSON — formato do endpoint pendente); PrimeWire `filter?s=` + `/links/go/`; PlayersCDN 000. TMDB p/ metadados; cert pinning; `hosts.bin` ofuscado, não decodificado |
 | **Família brasiltv (UniTV, ElephTV, UVNet)** | Nada extraído — mesma base white-label (`com.mobile.brasiltv`), DexGuard/Jiagu, **zero hosts no dex**; `lelink_config` é só lista de receptores de espelhamento. Uni-TV já FECHADO no §11 (ativação paga) |
 | **VeloPlay TV** | Nada extraído — AppGuard, **zero hosts no dex**; routeMap confirma módulos VOD + login; tela anti-tamper "Illegal users" |
 | **EveryCine (EC_mob)** | Nada extraído — Jiagu, **zero hosts no dex**; reconfirmação do §10 (v1.0.2 → v1.0.3) |
@@ -642,6 +680,10 @@ tocando, PT) foi provada.
    (o proxy responde 200 sem auth, cifrado). Captura no celular
    mostraria só hosts (HTTPS + pinning escondem o resto) — a chave
    exigiria RE nativo e aval explícito do Davi para embutir.
+   **Teste feito 19:12–19:22: TOCA SEM LOGIN**, catálogo Premium
+   ~290 mil títulos. Falta: captura PCAPdroid durante o play p/
+   ver de qual host vem o vídeo + sonda do endpoint JSON do
+   SuperEmbed por IMDb ID (bypass do CNVS).
 
 **Não gastar mais sondas em:** CineVS, smart-play, Supercine.tv (VM),
 EveryCine (sem APK), Uni-TV, FuzzTV, família brasiltv (UniTV/Eleph/

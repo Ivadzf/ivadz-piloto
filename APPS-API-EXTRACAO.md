@@ -423,6 +423,36 @@ análise estática na VM, 2026-12-10:
     URL for assinada e o vídeo vier do P2P, fecha; se for URL
     direta com padrão derivável, reabre a análise da API
     (`deepcineph.7nkznc.com` + `api.youngle.site`).
+- **Detalhe de 3 conexões 2026-12-10 18:50–18:51 — VEREDITO
+  FINAL: FECHADO definitivamente.** URLs decodificadas
+  (valores de assinatura omitidos — expiram e não se repetem):
+  - `#88`: `/vod/1/2026/10/31/517ea234f444/0004.ts?wsSecret=…&wsTime=6b1b1ce3` (3,0 MB, 18:42:59)
+  - `#139`: `/vod/1/2026/10/31/517ea234f444/0008.ts?wsSecret=…&wsTime=6b1b1ce8` (3,0 MB, 18:43:04)
+  - `#148`: `/vod/1/2026/10/30/7e63ce6d34b4/0000.ts?wsSecret=…&wsTime=6b1b1cef` (2,8 MB, 18:43:11)
+  - Padrão: `/vod/1/<data>/<hash-16hex>/<NNNN>.ts`, segmentos
+    HLS de ~3 MB. Dois hashes diferentes (um por faixa de
+    áudio — quase certo dublado e legendado, um por hash;
+    qual é qual não dá pra provar daqui). `wsTime` é o
+    timestamp Unix da requisição em hex — conferido:
+    `0x6b1b1ce8` = 2026-12-10 21:43:04 UTC = 18:43:04 -03,
+    exato; `wsSecret` é uma assinatura de 32 hex que muda a
+    cada segmento e a cada segundo (0004 ≠ 0008). Header
+    `Badc1` (token por sessão, mesmo nas 3) + User-Agent
+    `Mozi` (player próprio). Resposta: 200, `Server: AmazonS3`
+    atrás de CloudFront (edge GRU3 São Paulo), `Content-Type:
+    text/vnd.trolltech.linguist` (MIME falso p/ disfarçar o
+    .ts), `Last-Modified` 30–31 out 2026 (uploads recentes).
+  - **Por que fecha:** (1) URL assinada por tempo — o addon
+    não consegue gerar `wsSecret` sem a chave/algoritmo;
+    (2) o ID do vídeo é um hash opaco que só a API conhece —
+    não deriva de título/TMDB; (3) a API
+    (`deepcineph.7nkznc.com`) é HTTPS com paths escondidos e
+    o app é Jiagu — sem paths e sem o auth por sessão, não dá
+    pra chamar; (4) P2P híbrido (parte do vídeo vem dos
+    pares). Não houve replay da URL da VM (assinatura
+    cobre a sessão do Davi; o veredito não depende disso).
+  - **DeepCine FECHADO.** Reabrir só se surgir a API aberta
+    ou o algoritmo de assinatura — improvável.
 
 ## O que foi extraído (resumo das APIs)
 
@@ -433,7 +463,7 @@ análise estática na VM, 2026-12-10:
 | **NexusPlay** | `/api/canais` + `/live/<id>` mapeados (estrutura), API fora do ar (502) |
 | **Cinegato** | Host base `api.hwcty.info` + inventário de endpoints (do relatório de 11-16) — tudo blob cifrado, nada legível |
 | **YouCine** | `POST /api/configCenter/config/get` (só config H5, sem catálogo) |
-| **DeepCine** | Nada extraído no estático — host `api.mythad.com` vivo (raiz 200 Tengine), paths invisíveis (Jiagu); **correção 18:39: app tem filmes/séries em PT-BR (não só drama curto)** — captura 18:42–18:45 mapeou API `deepcineph.7nkznc.com` (raiz `error1`), `api.youngle.site` (405 `invalid uri`), vídeo `79dcd.i3g0e3.com` (bucket privado, HTTP puro — URL visível no detalhe) + P2P durante o play; falta a URL do vídeo p/ decidir |
+| **DeepCine** | **FECHADO definitivamente.** API `deepcineph.7nkznc.com` (raiz `error1`), `api.youngle.site` (405 `invalid uri`); vídeo HLS `79dcd.i3g0e3.com/vod/1/<data>/<hash-16hex>/<NNNN>.ts` com `wsSecret` por segmento (muda a cada segundo; `wsTime` = timestamp hex da requisição, conferido) + header `Badc1` por sessão; S3+CloudFront GRU3; P2P híbrido no play; sem replay da URL (assinatura da sessão do Davi) |
 | **Supercine / CineVS / smart-play / SaimoCell** | Nada extraído |
 
 ## O que vira provider e o que precisa de prova

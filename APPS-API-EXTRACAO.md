@@ -433,3 +433,48 @@ Consequências:
   (catálogo com curadoria de usuários), botão Baixar, Trailer,
   likes (327) e lista de episódios com duração.
 - **Veredito continua FECHADO.**
+
+### Adendo 2026-12-10 17:51 — captura PCAPdroid no celular do Davi
+
+O Davi instalou a YouCine (v1.17.6, do link achado na busca) e
+capturou o tráfego (10 prints, 17:51). O que apareceu:
+
+- **Sem host de API legível.** O app fala com uma nuvem de
+  domínios aleatórios estilo DGA (`t6o8w1v.uqdtmolxi.com`,
+  `afjhl.maqywglrp.com`, `hgff.dtjyszw1q.com`,
+  `vnuqr.rcjfeltso.com`, `dqnuv.ytuhckpdi.com`,
+  `jfalns.vqzykog9.com`, `ovoxle.vqzykog9.com`,
+  `bjria.boqdnwzfk.com`, `rkkli644.agwhk4sdv6g.com`,
+  `s23sdf56.45lc9mx79ab.com`, `uwed.gyzjdmapr.com`,
+  `wzsqlg.ivnezqoya.com`, `yumao.puata.info`) — todos vivos no
+  DNS. É ofuscação anti-bloqueio: sem um host fixo p/ sondar.
+- **Vídeo em HTTP puro, IP direto, porta esquisita** (o fio
+  novo): `HTTP 14697 → 23.227.129.154` (1,7 MB + 229,8 KB +
+  3,4 MB) e `HTTP 32600 → 74.63.237.11` (178,9 KB + 1,9 MB +
+  174 KB). Da VM: os dois são nginx/1.29.0, raiz dá 404
+  (só servem caminho específico). ASN: 23.227.129.154 é
+  AS55081 24 SHELLS (Nova York, VPS); 74.63.237.11 é AS46475
+  Limestone Networks (Dallas, dedicado).
+- Mais UDP: `107.173.23.170:45331` (vários pacotes 304 B /
+  1,9 KB, canal de controle ou QUIC), `187.38.61.251:13919`
+  (723,4 KB) e 1,4 MB rotulado "OpenVPN" (o rótulo do
+  PCAPdroid por porta não é confiável — provavelmente mais
+  vídeo por UDP). Retries mortos: `177.46.140.5:37590`,
+  `201.81.3.249:19151`, `190.106.234.2:32828` (288 B, "Erro",
+  dezenas de vezes — nós mortos).
+- Ruído: Umeng/Alibaba (`*.umeng.com` + `umengacs.m.taobao.com`,
+  analytics), `graph.facebook.com`, Google Ads
+  (`googleads.g.doubleclick.net`, 224 KB + 233 KB), Firebase
+  (crashlytics, in-app messaging, app-measurement), vários
+  DNS-over-TLS (dns.google, cloudflare-dns, quad9, alidns),
+  SSDP 1900 (descoberta DLNA p/ cast), NTP.
+- **Próximo passo:** o vídeo é HTTP puro, então a URL exata
+  está visível — no detalhe da conexão no PCAPdroid (tocar na
+  conexão `23.227.129.154:14697` de 3,4 MB ou na
+  `74.63.237.11:32600` de 1,9 MB) ou exportando o .pcap. A URL
+  sozinha não reabre o caso (falta o mapa título → URL, que
+  segue atrás dos domínios DGA + dex Jiagu), mas é o primeiro
+  fio concreto de vídeo.
+
+**Veredito continua FECHADO.** A captura confirma a ofuscação
+e mostra o vídeo, mas não entrega a API nem o mapa.

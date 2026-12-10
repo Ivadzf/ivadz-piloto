@@ -478,3 +478,46 @@ capturou o tráfego (10 prints, 17:51). O que apareceu:
 
 **Veredito continua FECHADO.** A captura confirma a ofuscação
 e mostra o vídeo, mas não entrega a API nem o mapa.
+
+### Adendo 2026-12-10 17:56 — as duas URLs de vídeo decodificadas
+
+O Davi abriu o detalhe das duas conexões. A cadeia de vídeo da
+YouCine agora está mapeada por completo:
+
+**Conexão #85 — HLS 480p (`23.227.129.154:14697`, 1,7 MB, 7 s):**
+- `GET /ruh/<aleatório>/<aleatório>` — caminho opaco, sem ID
+  de título legível. Autenticação por cookie de sessão `d=`
+  (valor longo, não reproduzido aqui).
+- Resposta 200 `application/vnd.apple.mpegurl`: playlist
+  `#EXTM3U` v3, `#EXT-X-TARGETDURATION:5`,
+  `#EXT-X-MEDIA-SEQUENCE:2330`, segmentos `.ts` 480p com mapa
+  de byte-range próprio (`#EXT-SEGMENT:0-117687,...`) e nomes
+  `m3_<hash>_480p/..._pytsp4_<n>.ts`.
+
+**Conexão #162 — MP4 (`74.63.237.11:32600`, 1,9 MB em 1 s):**
+- `GET /vod/<32-hex>_media.mp4?content_auth2=...&content_license2=...`
+  — arquivo total 6.290.521 bytes, resposta `206 Partial Content`
+  (`video/mp4`, headers DLNA de streaming).
+- Parâmetros decodificados (só os nomes/valores não sensíveis):
+  `content_auth2`: `tag=slb`, `link=icdn`, `sign_type=cs`,
+  `app_id=ycmob`, `app_ver=11704`, `user_id` (o do aparelho),
+  `session_id` vazio, `auth_id=<user>_ycmob__0`,
+  `host=<o próprio IP:porta>`, `client_ip` (o IP público do
+  celular), `expired` (~2026-12-11), `token` (assinatura,
+  não reproduzida). `content_license2`: `tag=slb`,
+  `scheme=MD5-o1`, `media_code` (o hash de 32 hex),
+  `expired` (~2026-12-12), `token` (não reproduzido).
+
+**Por que continua FECHADO:**
+- As duas URLs são **assinadas por sessão, com expiração de ~1
+  dia, amarradas a usuário + IP do cliente + host + versão do
+  app**. O `media_code` e o caminho HLS são hashes opacos — não
+  dá p/ derivar o título deles, e o que gera as URLs (API atrás
+  dos domínios DGA + dex Jiagu cifrado) não é reproduzível.
+- **Não testei as URLs da VM de propósito:** a assinatura cobre
+  o IP do celular do Davi, então daqui daria 403 — e o replay
+  exporia o token de sessão dele. Sem replay.
+- Falta só saber o que ele estava assistindo em cada fluxo
+  (HLS 17:51:25 e MP4 17:51:51) — se o `media_code` for MD5 de
+  algo derivável, isso fecha o último ponto em aberto. Mesmo
+  assim, sem o fluxo de assinatura, não vira provider.

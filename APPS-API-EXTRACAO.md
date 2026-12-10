@@ -326,6 +326,48 @@ centenas por título), PT-BR. Não é IPTV, não é filmes/séries longas, não
 no Nuvio (dramas curtos verticais não têm entrada no TMDB); (2) API
 invisível estaticamente. Não priorizar.
 
+## 13. DeepCine — FECHADO (drama curto, fora de escopo)
+
+APK enviado pelo Davi (`DeepCine_0_wdmb.apk`, 58.582.858 bytes),
+análise estática na VM, 2026-12-10:
+
+- **Identidade:** pacote `com.velvetreel.shorttv` (VelvetReel
+  ShortTV), versão **4.3.0 / 40300**, rótulo DeepCine, minSdk 24 /
+  targetSdk 35, `usesCleartextTraffic: true` (aceita HTTP puro,
+  como a YouCine). Canal de build `app_deepcineDeepcineph_1002Release`
+  — **PH (Filipinas)**.
+- **Repack/template:** a activity principal é
+  `com.mgs.carparking.ui.SplashActivity` (pacote de um jogo de
+  estacionamento reaproveitado); o código próprio vive em
+  `com.mgs.carparking.ui.*` (HomeRecommend, SearchContentVideo,
+  ShortDramaDetail, SpecialDetailNew, VideoPlayDetail,
+  DownloadVideoPlay, Login, Browser, Web). **Assinado com a chave
+  de debug pública do Android** (CN=Android, OU=Android — a chave
+  AOSP de teste), não chave de release. Típico de APK distribuído
+  fora da Play Store.
+- **Conteúdo é drama curto vertical** (ShortDramaDetailActivity,
+  SDK DramaSheel) — episódios de 1–2 min, como o FuzzTV (§12).
+  **Fora do escopo do King Cine** (filmes/séries longos com TMDB)
+  e, sendo PH, provavelmente sem PT-BR.
+- **Hosts:** `api.mythad.com` (em `assets/idc.json`, campo `api`)
+  — vivo, raiz 200 com página padrão Tengine; **nenhum path de API
+  encontrado no dex** (caminhos invisíveis estaticamente). SDKs:
+  `sdkapi-ga.dramasheel.com` (403) e `sdkapi-ga.digyfsrm.top`
+  (OKT SDK, 403). Mediação de ads Mossturbo
+  (`api/tk/adx/ssapi.mossturbo.com`, endpoints `/v2/open/app`,
+  `/v2/open/placement` etc. — só ads). `se.mnbvcxzas.com` 404.
+- **Proteção:** 360 Jiagu (`libjiagu_sdk_pp_hlsProtected.so` +
+  `libpp_hls.so`) — mesmo kit da YouCine; o dex legível só mostra
+  strings de SDKs (AppLovin, InMobi, Unity, Vungle, Pangle,
+  Bigo, Mintegral). Libs nativas: `libsigner.so`, `libsgcore.so`,
+  `libweapon.so`, `libut.so` (Alibaba), `libpglarmor.so`.
+- **Veredito: FECHADO.** Três motivos independentes: (1) drama
+  curto, fora de escopo (mesmo caso do FuzzTV); (2) paths da API
+  invisíveis estaticamente (Jiagu) — só captura dinâmica no
+  celular revelaria; (3) alvo PH, sem indício de PT-BR. Não
+  priorizar; só reabrir se o Davi instalar, capturar e o conteúdo
+  se revelar filme/série em PT-BR — improvável.
+
 ## O que foi extraído (resumo das APIs)
 
 | Fonte | O que foi extraído |
@@ -335,6 +377,7 @@ invisível estaticamente. Não priorizar.
 | **NexusPlay** | `/api/canais` + `/live/<id>` mapeados (estrutura), API fora do ar (502) |
 | **Cinegato** | Host base `api.hwcty.info` + inventário de endpoints (do relatório de 11-16) — tudo blob cifrado, nada legível |
 | **YouCine** | `POST /api/configCenter/config/get` (só config H5, sem catálogo) |
+| **DeepCine** | Nada extraído — host `api.mythad.com` vivo (raiz 200 Tengine), paths invisíveis (Jiagu); drama curto PH, fora de escopo |
 | **Supercine / CineVS / smart-play / SaimoCell** | Nada extraído |
 
 ## O que vira provider e o que precisa de prova

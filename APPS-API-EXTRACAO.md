@@ -374,3 +374,37 @@ tocando, PT) foi provada.
 
 **Não gastar mais sondas em:** CineVS, smart-play, Supercine.tv (VM),
 EveryCine (sem APK), Uni-TV, FuzzTV.
+
+### Adendo 2026-12-10 17:39 — captura PCAPdroid no celular do Davi
+
+O Davi capturou o tráfego do CineVS no PCAPdroid (4 prints, 17:38–
+17:39). O que apareceu, por host:
+
+- `utxptx-api.b-cdn.net` (Bunny CDN) — 341 KB HTTPS às 17:39:22:
+  é o backend da API (painel Laravel "gestor"). A chamada voltou
+  com dados porque o app tem o token de aparelho — o mesmo
+  endpoint que da VM dá 401 "Token não fornecido.".
+- `image.tmdb.org` — 35,6 MB: pôsteres/backdrops.
+- `drive.google.com` + `driveusercontent.google.com` — 7–10 KB:
+  arquivos pequenos do Drive (config ou conteúdo).
+- `youtubei.googleapis.com` + `i.ytimg.com` — YouTube (trailers).
+- `cdn.sportmonks.com` — dados de esportes (o app tem aba de
+  esportes).
+- `cdn.discordapp.com` — 1,3 MB: imagens do CDN do Discord.
+- `firebase-settings.crashlytics.com`,
+  `firebaselogging-pa.googleapis.com` — Firebase (crash/analytics).
+- `urobotsy.com` — **9,6 MB numa única conexão HTTPS às 17:39:23,
+  host não identificado** (Cloudflare na frente, sem informação
+  pública; busca não achou nada sobre ele). É o único ponto
+  aberto da captura: se um vídeo estava tocando nesse horário, é
+  o candidato a host de stream; se era só navegação, pode ser
+  asset/analytics. Falta o Davi dizer o que estava na tela às
+  17:39:23.
+
+O que a captura NÃO faz: o PCAPdroid sem root só vê host + tamanho
+(HTTPS não decifra) — nenhum caminho de API, nenhum corpo. As duas
+barreiras seguem de pé: token de aparelho + streams cifrados
+(`libstream_guard.so`). **Veredito continua FECHADO.** Reabrir só
+com interceptação no celular (root + Frida), com o go explícito
+dele, aceitando que o desfecho mais provável continua sendo o
+fechamento.

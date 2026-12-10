@@ -521,3 +521,13 @@ YouCine agora está mapeada por completo:
   (HLS 17:51:25 e MP4 17:51:51) — se o `media_code` for MD5 de
   algo derivável, isso fecha o último ponto em aberto. Mesmo
   assim, sem o fluxo de assinatura, não vira provider.
+- **Respondido 18:01: era o jogo Milan vs Sunderland — esporte
+  ao vivo, não VOD.** Isso explica o HLS (ao vivo, sequência
+  2330, segmentos de 5 s). O MP4 de 6,3 MB é curto demais p/
+  jogo inteiro — provavelmente clipe/highlight ou trecho curto.
+  Teste MD5 do `media_code` contra 12 variações do título
+  ("Milan vs Sunderland", minúsculo, com hífen, com "x", etc.):
+  **nenhuma bateu** — o código é ID interno opaco, não
+  derivável do título. Último ponto em aberto fechado:
+  **YouCine FECHADO em definitivo.** Bônus: a YouCine tem
+  esporte ao vivo, não só VOD.

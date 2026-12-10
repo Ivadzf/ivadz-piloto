@@ -91,3 +91,66 @@ auth nos títulos testados, e resolve TMDB id → URL direto. Mas
   pela busca aberta do ZappTV (`api.zapptv.fun`) já era conhecida
   e continua sendo o único caminho independente — e o `vtinv`
   sozinho já estava parkado.
+
+## Adendo — recon da outra IA verificado (2026-12-10 13:02)
+
+O Davi mandou o recon dirigido da outra IA. Rodei tudo que era
+rodável da VM e corrigi as premissas com o que já estava provado.
+
+### Service worker e manifest — confirmado
+
+- `/sw.js` existe (7.936 bytes, 183 linhas, escrito à mão, sem
+  Workbox). `NETWORK_ONLY = ['/api/', '/play', '/link-tv',
+  '/admin', '/reseller']` — `/api/` e `/play` são SEMPRE rede.
+  Comentário dele: "o token de player é de uso único, os dados
+  são por sessão". Precache só tem shell (`/offline.html`,
+  manifest, favicon, ícone). Nenhum host de upstream no SW.
+- `/manifest.webmanifest` existe (PWA standalone,
+  `start_url: "/?source=pwa"`). `/robots.txt` existe (`Allow: /`).
+
+### Grep nos chunks — zerado
+
+O grep exato dela (`aiphotoalbum|zapptv|vtinv|baida|pirate|
+Bearer|x-api-key|/api/v[0-9]|Authorization`) nos 24 chunks do
+site (1 MB): **zero ocorrências**. (Um grep anterior bateu por
+engano nos `zapp-*.js` legados do app ZappTV que estavam em `~/`
+— resultado descartado, não é do site.)
+
+### Rotas próprias — não existem
+
+`/api/health`, `/api/auth/session`, `/api/stream?imdb=tt0133093`,
+`/api/stream?type=filme&id=603`: todas devolvem o HTML da SPA
+(fallback do Next). Não há segundo oráculo — as únicas rotas de
+resolve são as 3 do `/api/sources`.
+
+### Correções às premissas dela
+
+1. **"api.zapptv.fun aceita chamada de origem cruzada" — NÃO
+   provado, e o contrário está provado.** O navegador NUNCA chama
+   `api.zapptv.fun`: zero referências nos chunks, e o resolve vai
+   pelo BFF do próprio site (`/api/zapptv/resolve`, server-side).
+   O browser só fala com `kydra-web.vercel.app` e depois direto
+   com o CDN (`aiphotoalbum1.com`) pelo `.m3u8`. Não há caminho
+   CORS aberto p/ o ZappTV — o proxy é dele, no servidor.
+2. **O login é DO SITE, não do ZappTV.** Evidência:
+   `/api/auth/me`, `/api/auth/logout`, `/api/profiles`,
+   `/api/progress` no mesmo domínio; play-token emitido pelo
+   site; cliente usa `credentials: "same-origin"` (cookie de
+   sessão); zero `Bearer`/auth do ZappTV nos chunks; SW diz
+   "dados são por sessão". Se o backend dele usa uma conta
+   ZappTV por trás, isso não é visível de fora — e não importa:
+   usar o site como dependência já foi descartado pelo Davi.
+3. **O HAR não revelaria o upstream.** O que o HAR do celular
+   mostraria: `POST /api/play-token` + `GET /api/zapptv/resolve`
+   (já mapeados e provados) + o `.m3u8` do CDN (já conhecido da
+   resposta do resolve). A chamada servidor→ZappTV/Fênix nunca
+   aparece num HAR. O HAR virou opcional, de baixo valor.
+4. **Criar conta p/ pegar token — NÃO FAZER.** Mesmo que um
+   token funcionasse, um provider não pode rodar em cima de conta
+   de terceiros (caso meuvod, regra dura) — e o Davi já decidiu
+   não usar o Kydra. O token ainda é de uso único (SW), então nem
+   guardar adiantaria.
+5. **Egress/IP-bound — já descartado.** As URLs do
+   `aiphotoalbum1` dão 206 na VM e tocaram no celular do Davi:
+   não são IP-bound. O cuidado com rate limit no Vercel dele é
+   válido, mas não há harvest p/ fazer.

@@ -266,3 +266,45 @@ do endpoint de detalhe (ainda desconhecido) ou do addon do Kdss como
 oráculo (item 4 dela: colher `resId → tag/hash` no `/stream` dele).
 Decisão do Davi: portar só `vtinv` agora, ou esperar o detalhe/Kdss
 p/ cobrir as 3 famílias.
+
+## Adendo 3 — medição de cobertura: vtinv 0/100 + 2 famílias novas (2026-12-10, VM)
+
+**A medição (o número que decide): 0/100.** Amostra aleatória de 100
+filmes do `vod/list?category=movie` (10 páginas sorteadas de 2577;
+99 lançados, ano ≤ 2025): **zero** com `vtinv` em 1080p/720p.
+Validação exaustiva em 3 itens da amostra (4 rendições × n 0–2 = 12
+URLs cada): tudo 404. O número é real.
+
+**Dois erros de medição no caminho (corrigidos):**
+- As rodadas 1 e 2 deram 0/200 e 0/25 com 403 em tudo — não era
+  rate-limit nem cobertura: o CDN bloqueia o User-Agent
+  `Python-urllib` (403). Curl (200), navegador (200) e UA vazio (200)
+  passam. Meus scripts usavam urllib com UA padrão.
+- O "HEAD dá 403" também era o UA: HEAD com UA decente dá 200. O
+  guardrail de checar com HEAD antes de servir está valendo (com UA
+  de navegador). **Lição: probe neste CDN só com UA de navegador.**
+
+**O 0/100 não quer dizer que os títulos não têm vídeo.** Cross-check
+no Kydra: "Ricki and the Flash" (resId 2166817556, item da amostra)
+ESTÁ na biblioteca — mas sob outros padrões:
+- **4ª família — `xp_tv` (áudio INGLÊS):**
+  `/movie/{resId}/1080p/xp_tv/audio_en_es/{rend}/en_English.m3u8`
+  (1080p e 720p). Não serve p/ o King Cine PT (no máximo reserva EN,
+  como o MovieBox).
+- **5ª família — hash curto:**
+  `/movie/db049918/480p/index.m3u8` (hash de 8 hex no lugar do resId).
+- "Joe Bell" (tt10698680): 0 streams no Kydra — fora da biblioteca
+  dele.
+
+**Quadro final:** a biblioteca tem 5+ famílias (`vtinv`, `pirate`,
+`baida`, `xp_tv`, hash curto) e o esquema de URL é por item/lote de
+ingest, não derivável do `resId` em geral. O `vtinv` cobre filmes
+famosos do head (Matrix, CdD, Interstellar, Oppenheimer — 4/6 no
+spot-check viesado) e **~0% do catálogo aleatório**. Os títulos do
+head já têm 14–19 streams cada no King Cine por outros providers.
+
+**Recomendação:** NÃO portar o `vtinv` sozinho. Pela régua dela
+(40% = primeira linha; 5% = complemento que não justifica o probe),
+0/100 no aleatório não justifica. O desbloqueio real continua sendo
+o endpoint de detalhe (que entregaria as 5 famílias de uma vez) ou a
+resposta do Kdss. Decisão do Davi.

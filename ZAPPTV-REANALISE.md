@@ -536,3 +536,9 @@ deve mostrar vídeo até no navegador. Lição p/ o provider: as
 rendições têm codecs diferentes por qualidade (1080p HEVC, 720p
 H.264); o travamento do pirate 2160p no teste anterior tem a mesma
 explicação (HEVC + playlist aninhada).
+
+**720p confirmado no celular (2026-12-10 11:31):** o Matrix `vtinv`
+720p (H.264) TOCA VÍDEO + áudio no navegador do celular do Davi —
+o logo da Warner Bros. aparece no print. Egress 100% confirmado e a
+teoria do codec provada na prática: 1080p HEVC = só áudio no
+navegador; 720p H.264 = vídeo normal.

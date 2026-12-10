@@ -552,3 +552,34 @@ cobre (`pirate`/`baida`/hash-curto). Isso reduz o tráfego no free
 tier do Kdss e a exposição a ele. Nada construído ainda — a série
 de estabilidade (primeira rodada ~16:35 de hoje) decide se o
 snapshot vale a pena.
+
+### Adendo 8 — Kydra DESCARTADO (decisão do Davi, 2026-12-10 12:04)
+
+**Decisão do Davi: melhor não usar o Kydra.** Motivo (observação
+dele no Discord do Kdss): o addon vai trocar de site e começar a
+exigir login. O Kdss está colocando o addon na Vercel — tentou
+criar na BeamUp, mas a chave SSH dava erro na hora de registrar.
+Por enquanto só o site deles está na Vercel
+(`https://kydra-web.vercel.app/?source=pwa` — conferido 2026-12-10:
+abre como "KYDRA - Filmes, Séries e Animes", app JS, sem parede de
+login visível no carregamento; é só o site de streaming, ainda não
+o addon), mas ele também vai mudar o addon e passar a exigir
+login.
+
+**Consequências:**
+- Harvest CANCELADO: nada de snapshot do Kdss, nada de tabela
+  `tt → URL` a partir dele.
+- Série de estabilidade REMOVIDA (cron `zapp-estabilidade-serie`
+  apagado 2026-12-10 12:04 — media a estabilidade de um harvest
+  que não vai existir).
+- Pergunta ao Kdss SEM EFEITO: não há mais o que perguntar sobre
+  tag/hash, pois o oráculo saiu do plano.
+- **Rota ZappTV FECHADA:** sem o oráculo, só resta o `vtinv` — que
+  o Davi já tinha parkado sozinho ("Não porta o vtinv sozinho",
+  2026-12-10 10:33). O detalhe continua sendo só metadados e o
+  playback continua exigindo sessão. Não há provider ZappTV a
+  construir com o que se tem.
+- O que fica: o padrão `vtinv` documentado (1080p HEVC, 720p
+  H.264, PT dublado) e a medição (top 16,7%, quente 4,0%,
+  clássicos 42,9%, união 68% com o Kdss — número histórico, sem
+  uso prático agora).

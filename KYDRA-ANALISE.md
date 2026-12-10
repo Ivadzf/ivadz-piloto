@@ -126,3 +126,26 @@ Streams pedidos no endpoint do addon (cada um ~4–6 s; todos com
   mais nova do app ou caminho de VOD não coberto na análise de 11-16. A
   análise antiga não prova nem desmente o relato.
 - **Veredito NÃO muda:** continua nada portável.
+
+## Adendo — novas fontes no addon (2026-12-10)
+
+O stream de Matrix (`tt0133093`) agora traz **21 entradas** — na análise
+de 2026-12-09 eram 12, só Fênix + biblioteca. As fontes novas, vistas ao
+vivo em 2026-12-10:
+- **fastcine** (`addon.fastcine.cc/p/...`, rótulo "Ligeirinho") — o
+  proxy do FastCine, já fechado como fonte (upstream oculto atrás do
+  proxy do autor).
+- **Painéis Xtream** (rótulo "Bike", vários hosts) — URLs Xtream com
+  usuário/senha embutidos (valores não reproduzidos aqui): **barrados
+  pela regra dura**, mesmo caso do meuvod/BxStream.
+- **ZapZap** (`gb.aiphotoalbum1.com/movie/{resId}/{q}/vtinv/{q}/pt_stream_0.m3u8`)
+  — a biblioteca do Kydra servida por URL direta no CDN, sem token.
+  Padrão provado ao vivo da VM p/ Matrix 1080p (200, HLS válido, 2045
+  segmentos, áudio AAC `por`). O `resId` é o da busca aberta do ZappTV.
+  Ver adendo no `ZAPPTV-REANALISE.md` (padrão direto + inversão por
+  `poster_path` do TMDB + tag por item como trava).
+
+Veredito não muda (nada portável do Kydra em si), mas a origem das
+fontes ficou mais completa: Fênix (proxy fechado) + biblioteca (CDN
+direto, tag por item) + fastcine (proxy fechado) + painéis Xtream
+(credencial embutida, barrados).

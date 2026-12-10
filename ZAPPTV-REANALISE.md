@@ -155,3 +155,57 @@ King Cine.
   playback 2001 sem login/VIP.
 - **Veredito não muda.** A pergunta p/ o Kdss continua de pé (host do
   `playUrl` + id TMDB no detalhe) — esta captura não a responde.
+
+## Adendo — verificação da análise da outra IA (2026-12-10, VM)
+
+O Davi mandou a análise que outra IA fez do addon do Kdss + manifest +
+ZappTV. Verifiquei cada afirmação ao vivo da VM — quase tudo confere,
+com 2 correções importantes.
+
+**Confirmado:**
+- **Busca `resId` = ID da URL do Kydra.** `search?keyword=Matrix`
+  devolve `resId 4079384081`, e o Kydra serve a URL com o mesmo número.
+- **Padrão direto no CDN funciona, sem login, da VM.**
+  `http://gb.aiphotoalbum1.com/movie/4079384081/1080p/vtinv/1080p/pt_stream_0.m3u8`
+  → 200, HLS válido, **2045 segmentos** (~2h+), 1º segmento real
+  (2.006.148 B), **áudio AAC `por`** (vídeo HEVC). O Kydra serve
+  exatamente essa URL como fonte "ZapZap" — ou seja, o Kdss monta a URL
+  direto no CDN, não descobriu o `playUrl`.
+- **O `poster_path` É do TMDB.** Os hashes de pôster da busca (Matrix,
+  Matrix Reloaded, CdD) dão **200 no próprio CDN do TMDB**
+  (`image.tmdb.org/t/p/w600_and_h900_bestv2/...`). A inversão funciona
+  em princípio: TMDB id → `poster_path` (chave do servidor) → busca
+  por título no ZappTV → casa o `posterUrl` → `resId`. Ressalva: nem
+  todo item usa caminho TMDB (o pôster da série CdD T2 vem do
+  `cdn.aiphotoalbum1.com`, `.webp` próprio).
+- **CdD falha com `vtinv`** (720p e 2160p → 404), como ela disse.
+- **Kydra tem mais fontes que na análise de 2026-12-09:** o stream de
+  Matrix agora traz 21 entradas — fastcine, painéis Xtream (vários
+  hosts) e ZapZap, além do Fênix e da biblioteca. Ver adendo no
+  `KYDRA-ANALISE.md`.
+
+**Correções:**
+- **O bundle `index-legacy-DCv9ezc5.js` NÃO tem o endpoint de
+  detalhe.** Baixado (234.706 B) e grepado: zero `vtinv`, `pirate`,
+  `playUrl`; só um caminho `/api/v1/...` (`system/bg/info`). A página
+  de detalhe (`zapptv.fun/detail/{resId}`, 9.213 B) é só o shell e só
+  referencia os mesmos 2 scripts legacy. O passo 1 dela ("o endpoint
+  está lá em texto claro") não se sustenta neste bundle.
+- **Matrix 720p NÃO existe com `vtinv`** (404) — só 1080p respondeu
+  (2160p também 404). A qualidade disponível varia por item, não é só
+  a tag.
+- **Adivinhar a tag não funciona:** CdD com `pirate` dá 404 em 720p e
+  1080p; Matrix 720p com `pirate` também 404. A tag (`vtinv`,
+  `pirate`, ...) é por item e só o detalhe (ou o Kdss) a revela.
+- **Detalhe: todos os palpites 404** (`detail/`, `detailVod/`,
+  `movie/detail/`, `vod/detail/` + `?decode=aes` e header
+  `format: json`). O caminho do endpoint continua desconhecido.
+- **Padrão de série não verificado** (sem hash p/ testar).
+
+**O que muda p/ o King Cine:** a cadeia ficou desenhável — TMDB id →
+`poster_path` → busca por título → `resId` → URL direta no CDN com
+áudio PT, sem token, provada da VM. O que trava é a **tag por item**
+(+ qualidades disponíveis): sem o endpoint de detalhe, o provider
+só acertaria os itens cuja tag já se conhece (Matrix/`vtinv` 1080p).
+A pergunta p/ o Kdss fica mais afiada: qual a tag (ou o padrão
+completo da URL) por item — ou o caminho do endpoint de detalhe.

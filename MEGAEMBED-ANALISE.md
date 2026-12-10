@@ -99,3 +99,26 @@ a partir da playlist (`#EXT-X-MEDIA` quando existir).
 (`mgeb-cdd.html`, `cdd-uq.m3u8`, `cdd-v1.m3u8`, `cdd-a1.m3u8`,
 `duna-direct.txt`, `duna-var.txt`, `duna-seg.woff2`, cobertura em
 `cov-tt*.html`).
+
+## Veredito da probe no vivo + porte (2026-12-09, v0.9.12)
+
+**Probe `/_probe-megaembed` lida no vivo em 2026-12-09 20:52: verdict
+`proxy-blocked` em 220 ms** — embed 200 (14.912 B, 2 sources, proxy
+presente), playlist do `hls.php` HEAD 404 e GET 404 (1.972 B HTML,
+não é playlist), segmento nem testado. **O proxy `hls.php` está
+FECHADO p/ o addon, do BeamUp igual à VM.** A probe foi removida na
+v0.9.12 (mount retirado; `lib/probe.js` apagado em commit separado).
+
+**Decisão do Davi ("Pode portar"): portado na v0.9.12, só com a FONTE
+DIRETA, filmes apenas** (`providers/megaembed.js`, 22 providers).
+A entrega por fonte foi refinada na hora do porte (não estava no
+relatório original): a fonte uqload traz `"noReferrer": true` e o
+master dela EXIGE sem Referer (com Referer do embed vira um master
+degradado, sem #EXT-X-MEDIA e com variante relativa que dá 403 sem a
+query) — por isso vai por URL direta sem Referer (master/variante/
+segmento provados 200 sem Referer; CdD 720p Dublado). A fonte
+marketforecasting exige Referer (404 sem) e vai pelo proxy do addon
+(Duna 2 720p sem rótulo de áudio, master/variante/segmento provados
+200 pelo proxy). O embed usa o id do TMDB (693134 = Duna 2) — o
+numérico do IMDb devolve `var sources = []`. Cobertura segue parcial
+(~2 de 7 filmes) e a fonte direta rotaciona.

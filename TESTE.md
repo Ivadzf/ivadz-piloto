@@ -1,5 +1,72 @@
 # TESTE.md — resultado dos testes do piloto (VM, 2026-12-06)
 
+## v0.9.12 — MegaEmbed direto (filmes) + card do Discord no topo + remove probe (2026-12-09)
+
+**Pedido pelo Davi em 2026-12-09 ("Pode portar" + card no topo).** **O que
+entrou** (`index.js` + `package.json` + `TESTE.md` + `LISTA-PORTAR.md` +
+`MEGAEMBED-ANALISE.md` + `PEACHIFY-ANALISE.md` + `providers/megaembed.js` +
+`lib/proxy.js`): o addon passa a ter **22 providers**.
+
+- **MegaEmbed** (`providers/megaembed.js`, filmes só): `GET
+  https://mgeb.lat/embed/<tmdb>` → `var sources` → só `direct: true`
+  (o proxy `hls.php` fica de fora — a probe no BeamUp, lida no vivo
+  2026-12-09 20:52, deu **proxy-blocked em 220 ms**: embed 200,
+  playlist HEAD 404 e GET 404). **Entrega por fonte** (provado na VM):
+  fonte `noReferrer` (uqload) vai por **URL direta + proxyHeaders só
+  com UA, sem Referer** — o master uqload SEM Referer é o completo
+  (#EXT-X-MEDIA pt+es, variante absoluta com query) e master/variante/
+  segmento dão 200 sem Referer; com Referer do embed ele vira um
+  master degradado (sem áudio, variante relativa `index.m3u8` que dá
+  403 sem a query de auth). Fonte sem `noReferrer` (marketforecasting)
+  vai pelo **proxy do addon** (`/proxy/megaembed/hls/*`, Referer do
+  embed resolvido no servidor) — o master direto termina em `.txt` e
+  o AOTV não detectaria o HLS sem o sufixo `.m3u8` do proxy.
+  **Áudio:** faixa DEFAULT do master — pt → Dublado; outro idioma →
+  Original; sem declaração (Duna 2) → sem rótulo (o formatador mostra
+  só "🎞️ Filme"). **Qualidade:** RESOLUTION da variante arredondada
+  p/ o padrão mais próximo (1280x720 → 720p; 1920x800 → 720p,
+  conservador). **Fresco por request** (URLs com `?t=&s=&e=14400`).
+  O embed usa o id do TMDB (693134 = Duna 2) — o numérico do IMDb
+  devolve `var sources = []`. A fonte direta rotaciona (o embed da
+  Duna já devolveu sources vazio numa leva) — [] temporário é o site.
+- **Card do Discord no topo:** o `streams.push` virou `unshift`
+  (depois do sort, sem mexer na ordem das fontes) — o card abre a
+  lista de todo filme e série. Texto inalterado.
+- **Probe removida:** require de `./lib/probe` + mount `app.use(probeRouter)`
+  retirados do `index.js`. O `lib/probe.js` sai num commit delete
+  separado (push-files não apaga arquivo).
+- **Versão 0.9.12** (`package.json` + `index.js`).
+
+**Teste local (VM, antes do commit):** `node --check` OK em `index.js`,
+`lib/proxy.js` e `providers/megaembed.js`; testes unitários no
+`_test` do provider com a evidência salva em `~/workspace/mega-check/`
+(CdD: 1 direta, noReferrer true, master 720p pt → Dublado; Duna: 1
+direta, sem noReferrer, master 800 sem áudio → 720p sem rótulo; BB:
+0 diretas). **Isolado (sem o teto de 12 s do handler): CdD 1 stream
+720p Dublado via direta em 4,05 s** — master direta 200 #EXTM3U,
+variante direta 200 #EXTM3U (268.390 B), segmento 1 direto 200
+(743.352 B, sync 0x47); **Duna 2 1 stream 720p sem-audio via proxy em
+5,1 s** — master pelo proxy 200 #EXTM3U (816 B), variante 200 #EXTM3U
+(427.778 B), segmento 1 200 (192.888 B, sync 0x47); **BB 1x1 (série)
+0 streams em 0 ms**. **Handler (servidor local): manifest 0.9.12;
+card do Discord em [0] nas 3 respostas; BB 1x1 sem MegaEmbed; probe
+local 404 (mount removido — esperado; no vivo segue até o deploy).**
+
+**Ressalva (registrada, não escondida): no handler o MegaEmbed abortou
+em ~8 s nas 4 tentativas** — o fetch do master uqload é instável da VM
+(hang de 10,9 s observado num teste direto; na sequência, 200 em 1,6 s)
+e a VM estava com contenção de egresso (na mesma leva, a maioria dos
+providers também zerou: CdD total 2 streams = card + 1). O provider
+trata a falha com [] sem derrubar o handler. **O addon no vivo (BeamUp)
+é o decider**, como nos portes anteriores — a probe fez a cadeia
+embed→sources em 220 ms lá, e o egresso do BeamUp é bem mais rápido
+que o da VM.
+
+**Pendente:** deploy (`git pull` + `git push beamup main`, no Termux do
+Davi) + conferência no vivo (manifest 0.9.12, card do Discord em
+primeiro, stream MegaEmbed no CdD e na Duna 2) + teste no celular
+(Duna 2: o áudio é dublado ou original?).
+
 ## v0.9.11 — card do Discord nos resultados (2026-12-09)
 
 **Pedido pelo Davi em 2026-12-09 ("Pode adicionar o card do Discord nos resultados").** **O que entrou** (`index.js` + `package.json` + `TESTE.md`, sem provider novo — continuam 21): um card fixo no fim da lista de streams de todo filme e série, com `externalUrl` para https://discord.gg/MSRnMBA6Cr — clicar abre o convite no navegador (mesmo padrão do BXStreams, visto no print do Davi). Não é stream de vídeo, não entra no sort por áudio nem no cache (montado a cada request, depois do sort). **Versão 0.9.11** (`package.json` + `index.js`).

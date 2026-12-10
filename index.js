@@ -72,6 +72,17 @@
 // Os 2 vieram da leva lietbr (sites do Discord do lietbr, 2026-12-09).
 // O addon passa a ter 21 providers. A v0.9.8 nunca foi deployada (no ar
 // segue a v0.9.7), então a v0.9.9 sobe com os 4 providers novos de uma vez.
+// v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
+// v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
+// convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.12: MegaEmbed (fonte direta do mgeb.lat, filmes só, HLS pelo
+// proxy, rota /proxy/megaembed/hls/*; URLs diretas com ?t=&s=&e=14400,
+// então fresco — ver providers/megaembed.js). O proxy hls.php ficou de
+// fora: a probe no BeamUp (lida no vivo 2026-12-09) deu proxy-blocked
+// (playlist 404) — ver MEGAEMBED-ANALISE.md. O card do Discord sobe p/
+// o TOPO dos resultados (decisão do Davi). A probe temporária
+// /_probe-megaembed SAI (lib/probe.js apagado + mount removido, mesmo
+// padrão das remoções anteriores). O addon passa a ter 22 providers.
 // v0.9.6: registro no stremio-addons.net — o campo `stremioAddonsConfig`
 // (issuer + assinatura JWE do site) entrou no MANIFEST; a versão subiu
 // p/ 0.9.6. Nada muda nos providers (17) nem nos streams.
@@ -135,8 +146,8 @@ const pobreflixdirect = require('./providers/pobreflixdirect');
 const streamberry = require('./providers/streamberry');
 const cinegratis = require('./providers/cinegratis');
 const megafilmeshd50 = require('./providers/megafilmeshd50');
+const megaembed = require('./providers/megaembed');
 const { proxyRouter } = require('./lib/proxy');
-const { probeRouter } = require('./lib/probe');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
 // quando a chave vem de variável de ambiente — nunca embutida no código.
@@ -144,7 +155,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.11',
+  version: '0.9.12',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -244,7 +255,8 @@ function buildAddon() {
     // master assinado do vaiquecol com ~2 h — v0.9.4; RedeCanaisBuilders:
     // URL assinada do R2 com ~5 h — v0.9.5; Streamberry: master assinado
     // do Byse com ~3 h — v0.9.8); Cinegratis: tokens de segmento por request
-// — v0.9.9; MegaFilmesHD50: master assinado do Byse com ~3 h — v0.9.9).
+// — v0.9.9; MegaFilmesHD50: master assinado do Byse com ~3 h — v0.9.9;
+// MegaEmbed: URLs diretas com ?t=&s=&e=14400 — v0.9.12).
     // Rodam a cada request, em paralelo, e entram por último.
     // O FSHD resolve por IMDb id, que chega no 5º argumento (info.imdbId).
     // O FilmeFlix busca por título+ano — chegam no 5º argumento via
@@ -275,6 +287,7 @@ function buildAddon() {
       { name: 'Streamberry', fresh: true, run: () => streamberry.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'Cinegratis', fresh: true, run: () => cinegratis.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'MegaFilmesHD50', fresh: true, run: () => megafilmeshd50.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'MegaEmbed', fresh: true, run: () => megaembed.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
     ];
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
       baseStreams = cached.streams;
@@ -327,18 +340,18 @@ function buildAddon() {
         { name: 'PobreFlixDirect', run: () => pobreflixdirect.getStreams(tmdbId, mediaType, season, episode, info) },
       ];
 
-      // v0.9.3 (a): UMA leva só — os 7 de cache + os 14 frescos no mesmo
+      // v0.9.3 (a): UMA leva só — os 7 de cache + os 15 frescos no mesmo
       // Promise.all, em vez de `await` na fase de cache e depois `await`
       // na fase fresh (as fases se somavam e o frio dava 504). O cache
       // continua guardando SÓ os 7 de cache (índices 0..6); os frescos
-      // (índices 7..20) nunca entram no cache.
+      // (índices 7..21) nunca entram no cache.
       const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
       baseStreams = allResults.slice(0, cacheJobs.length).flat();
       freshStreams = allResults.slice(cacheJobs.length).flat();
       cache.set(cacheKey, { at: Date.now(), streams: baseStreams, tmdbId, display });
     }
 
-    // Ramo quente: a base veio do cache de 10 min; só os 14 frescos rodam.
+    // Ramo quente: a base veio do cache de 10 min; só os 15 frescos rodam.
     // (No ramo frio eles já rodaram na leva única, junto com os 6 de cache.)
     if (freshStreams === undefined) {
       freshStreams = (await runJobs(makeFreshJobs())).flat();
@@ -348,12 +361,13 @@ function buildAddon() {
     // Original, por último outros idiomas — sem tocar no cache nem no
     // formato do cartão (a ordenação acontece na saída, a cada request).
     const streams = sortStreamsByAudio(baseStreams.concat(freshStreams), display);
-    // Card do Discord (2026-12-09, aprovado pelo Davi): entra sempre por
-    // último, depois do sort por áudio, sem mexer na ordem das fontes e
-    // fora do cache (é montado a cada request). Não é stream de vídeo:
-    // é um externalUrl — o Nuvio/Stremio abre o convite no navegador
-    // (mesmo padrão do BXStreams).
-    streams.push({
+    // Card do Discord (2026-12-09, aprovado pelo Davi; no TOPO desde a
+    // v0.9.12, por pedido dele): entra sempre em PRIMEIRO, antes do sort
+    // por áudio — o unshift é depois do sort, então não mexe na ordem
+    // das fontes e fica fora do cache (montado a cada request). Não é
+    // stream de vídeo: é um externalUrl — o Nuvio/Stremio abre o
+    // convite no navegador (mesmo padrão do BXStreams).
+    streams.unshift({
       name: '👑 King Cine | Servidor Discord',
       title: '💬 Entre no servidor do King Cine\n💬 Fique por dentro das notícias e atualizações\nhttps://discord.gg/MSRnMBA6Cr',
       externalUrl: 'https://discord.gg/MSRnMBA6Cr',
@@ -460,10 +474,6 @@ if (require.main === module) {
   // /proxy/<provider>/hls/* e /proxy/fshd/mp4 servem a mídia pelo
   // BeamUp (ver lib/proxy.js).
   app.use(proxyRouter);
-  // Probe temporária do MegaEmbed (2026-12-09, ver lib/probe.js):
-  // /_probe-megaembed testa o proxy hls.php a partir do BeamUp.
-  // Remover depois que o Davi deployar e a probe for lida no vivo.
-  app.use(probeRouter);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

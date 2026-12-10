@@ -178,3 +178,26 @@ apareceu nos logs:
 - **Reabertura:** se os backends `eat-peach.sbs` voltarem um dia, a análise
   pode ser reaberta com um novo teste (Termux ou probe no BeamUp) — nota,
   não pendência. Nenhuma probe foi criada.
+
+## Adendo (2026-12-09 ~21:00) — não era queda temporária, é IP-gate
+
+- **O Davi testou no celular ~21:00 e Deadpool & Wolverine TOCOU no
+  plugin.** Os backends `eat-peach.sbs` voltaram — p/ IP móvel/
+  residencial.
+- **A VM segue dando 000 nos 5 endpoints + raiz** (re-checagem do cron
+  de reteste às 20:44, re-conferência às 20:45 e novamente ~21:00),
+  com `peachify.net/` dando 200. O site está no ar; só os backends
+  seguem sem responder p/ datacenter.
+- **Revisão da hipótese:** a conclusão de 15:49 ("não é gate só de IP
+  de datacenter", porque o celular também deu 000) fica revisada.
+  Naquela hora o celular também deu 000, mas à noite o mesmo celular
+  tocou — ou seja, os backends não estavam mortos, e sim bloqueando
+  datacenter (e, às 15:49, também o celular — instabilidade ou
+  bloqueio temporário por lá). É o **mesmo padrão de Rivo/Superflix**:
+  celular passa, VM não.
+- **Veredito atualizado: precisa de prova (probe BeamUp) p/ addon;
+  candidato a plugin.** Só uma probe no BeamUp decide se o addon
+  passa — não criada (o Davi ainda vai decidir). Como plugin (fetch
+  no celular) é candidato: a cadeia técnica existe, mas nenhuma
+  `sources[]` foi jamais observada e o áudio PT não foi provado.
+  Nada foi portado neste adendo — só documentação.

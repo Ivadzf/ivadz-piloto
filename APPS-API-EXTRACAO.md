@@ -408,3 +408,27 @@ barreiras seguem de pé: token de aparelho + streams cifrados
 com interceptação no celular (root + Frida), com o go explícito
 dele, aceitando que o desfecho mais provável continua sendo o
 fechamento.
+
+### Adendo 2026-12-10 17:46 — de onde veio o urobotsy.com + paywall
+
+O Davi mandou 2 prints da tela de detalhes do Breaking Bad no
+CineVS: o 9,6 MB do `urobotsy.com` veio quando ele entrou nos
+detalhes, tentou reproduzir e abriu os comentários. O segundo
+print mostra o modal **"Conteúdo Exclusivo"**: "Este título faz
+parte do catálogo premium. Assine um plano para assistir sem
+bloqueios." (botões "Ver Planos" / "Agora não").
+
+Consequências:
+- O 9,6 MB **não foi stream do episódio**: nada tocou — o paywall
+  bloqueou antes. O mais provável é preview/trailer carregando
+  sozinho na tela de detalhes, ou mídia dos comentários. Falta
+  confirmar se algum preview rodou sozinho.
+- O `urobotsy.com` segue **não identificado**: busca por
+  "urobotsy" só devolve o UroBot de urologia (nada a ver);
+  certificado é DV genérico, sem dado do operador.
+- **Terceira barreira do CineVS:** além do token de aparelho e
+  dos streams cifrados, os títulos populares são premium e exigem
+  plano pago (Pix). A tela ainda mostra "Atualizado por Shelby"
+  (catálogo com curadoria de usuários), botão Baixar, Trailer,
+  likes (327) e lista de episódios com duração.
+- **Veredito continua FECHADO.**

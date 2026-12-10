@@ -367,6 +367,26 @@ análise estática na VM, 2026-12-10:
   celular revelaria; (3) alvo PH, sem indício de PT-BR. Não
   priorizar; só reabrir se o Davi instalar, capturar e o conteúdo
   se revelar filme/série em PT-BR — improvável.
+- **CORREÇÃO 2026-12-10 18:39 — o Davi me corrigiu com prints
+  do app instalado: eu estava errado em (1) e (3).** O app NÃO é
+  só drama curto: as abas são Início, Séries, Filmes, Animes,
+  Novelas, Dramas + Shorts (o drama curto é só uma aba). A UI
+  está em **PT-BR** ("Mudança de idioma", "Minha coleção", "Meu
+  download", "Recomendados para Você") e a busca mostra "Cidade
+  de Deus: A Luta Não Para". Catálogo visível: Dexter:
+  Resurrection T2, Percy Jackson, LOTR: Os Anéis de Poder,
+  Maxton Hall, Arcanjo Renegado, Naruto Shippuden (500 eps),
+  The Chosen, The Man with the Bag; fileira "Streaming" com
+  Netflix, Disney+, Globoplay. O APK é **modificado pelo
+  TekMods (KanonTK, tekmods.com)** — popup amarelo no detalhe,
+  VIP liberado (validade 232324-07-26, data falsa de mod).
+  Detalhe Dexter: "2026 | 603115 2026 Crime/Drama/Pânico" (o
+  603115 é ID interno, não TMDB). **Só o motivo (2) fica de pé:**
+  paths da API invisíveis estaticamente (Jiagu). O caminho agora
+  é captura dinâmica no celular (PCAPdroid, como YouCine/CineVS)
+  — e agora vale a pena, porque o conteúdo é filme/série em
+  PT-BR. Veredito revisado: **FECHADO no estático, REABRIR SÓ
+  COM CAPTURA**.
 
 ## O que foi extraído (resumo das APIs)
 
@@ -377,7 +397,7 @@ análise estática na VM, 2026-12-10:
 | **NexusPlay** | `/api/canais` + `/live/<id>` mapeados (estrutura), API fora do ar (502) |
 | **Cinegato** | Host base `api.hwcty.info` + inventário de endpoints (do relatório de 11-16) — tudo blob cifrado, nada legível |
 | **YouCine** | `POST /api/configCenter/config/get` (só config H5, sem catálogo) |
-| **DeepCine** | Nada extraído — host `api.mythad.com` vivo (raiz 200 Tengine), paths invisíveis (Jiagu); drama curto PH, fora de escopo |
+| **DeepCine** | Nada extraído no estático — host `api.mythad.com` vivo (raiz 200 Tengine), paths invisíveis (Jiagu); **correção 18:39: app tem filmes/séries em PT-BR (não só drama curto)** — reabrir só com captura dinâmica |
 | **Supercine / CineVS / smart-play / SaimoCell** | Nada extraído |
 
 ## O que vira provider e o que precisa de prova

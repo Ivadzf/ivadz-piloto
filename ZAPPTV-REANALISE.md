@@ -313,3 +313,46 @@ resposta do Kdss. Decisão do Davi.
 Com a medição de 0/100 no aleatório, o `vtinv` fica como fonte
 conhecida mas não portada. O desbloqueio real continua sendo o
 endpoint de detalhe ou a resposta do Kdss (tag/hash por item).
+
+## Adendo 4 — hunt do chunk de rota (2026-12-10, VM)
+
+O Davi perguntou se o hunt do chunk foi feito. Foi — e achou o
+endpoint de detalhe. Correção de premissa: o site **não é Nuxt**, é
+**Vite SPA** (build legacy). O `index-legacy-DCv9ezc5.js` tem a tabela
+de rotas com dynamic import; o chunk da rota é
+`Detail-legacy-BRVQA-ni.js` e o do player,
+`Player-legacy-B2DaKrKP.js`. Os endpoints vivem no chunk
+compartilhado `video-legacy-BZLYmDCE.js`.
+
+**Endpoints mapeados (todos no JS público do site):**
+- `GET https://api.zapptv.fun/api/v1/video/detail?id={resId}&format=json&decode=aes`
+  (+ header `channel: demo`) — **FUNCIONA SEM LOGIN**. Retorna
+  `baseInfo` (título, ano, gêneros, diretores, atores, pôsteres,
+  duração, episódios), `previewDuration: 480`, `subtitles` e `audios`
+  (listas de idiomas). Provado p/ Matrix e CdD. **Não traz URL de
+  vídeo, tag nem hash.**
+- `GET /v1/video/episodes?id={seriesResId}` — **FUNCIONA SEM LOGIN**.
+  CdD T1 (334684) → 6 episódios, cada um com seu próprio `resId`
+  (1922248, 2435692...). É assim que série navega: série → episódios
+  → detalhe do episódio.
+- Outros: `/v1/search`, `/v1/video/rec`, `/movie/list`, `/tv/list`,
+  `/home/recommend`, `/v1/blocks`, `/v1/block/{id}`,
+  `/v1/live/channels`, `/v1/dealer/contact`,
+  `/api/v1/system/bg/info`.
+
+**Não existe `playUrl` no frontend.** Nenhum chunk (Detail, Player,
+Search, Live, Home, Category, Anime, video, axios, vendor) tem
+`playback`, `playUrl`, `vtinv`, `pirate`, `.m3u8` ou `aiphotoalbum1`.
+O chunk Player nem tem elemento `<video>` (zero Hls/videojs/src) —
+é só a casca da UI (controles, backdrop, modal de download do APK).
+A URL de vídeo só sai do backend de playback com sessão:
+`/v1/video/playback?id=...` testado direto → **2001 "Dados de
+reprodução não disponíveis"**, mesmo com `channel: demo`.
+
+**O que muda:** o detalhe dá a lista de áudios por título (Matrix:
+en + pt_BR; CdD: es + pt_BR) — diz quais idiomas existem, mas não a
+tag/hash. `pirate`/`baida` continuam trancados sem o Kdss. O retry
+com sessão não é fazível da VM (não há login; o app trava na
+autorização de dispositivo) — e sessão logada é acesso com login,
+fora das regras do addon. A decisão de não portar o `vtinv` sozinho
+está mantida.

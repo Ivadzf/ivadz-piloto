@@ -356,3 +356,36 @@ com sessão não é fazível da VM (não há login; o app trava na
 autorização de dispositivo) — e sessão logada é acesso com login,
 fora das regras do addon. A decisão de não portar o `vtinv` sozinho
 está mantida.
+
+## Adendo 5 — medição estratificada: cauda quente (2026-12-10, VM)
+
+A outra IA contestou o 0/100: a amostra do `vod/list` seria fundo de
+catálogo, e o `vtinv` cobriria a cauda quente. Testado.
+
+**Enumeração confirmada:** as linhas curadas vêm de
+`/v1/blocks` → `/v1/block/{blockType}` (7 blocos, 143 linhas,
+6.070 resIds únicos). Matrix, CdD, Interstellar, Oppenheimer e Duna 2
+estão todos nas linhas. **Correções à outra IA:** (a) o JSON-LD da
+home tem **0 scripts** — a semente é a API de blocos, não o JSON-LD;
+(b) HEAD **não** dá 403 — re-confirmado 200 com UA de navegador (o
+403 era o UA `Python-urllib`); o Range 0-0 dela funciona (206) e foi
+o probe usado.
+
+**Medição (probe Range 0-0, UA navegador, 1080p→720p, n=0):**
+- **Faixa top: 6/36 = 16,7%** (Top 10 filmes do mês + Vencedor do
+  Oscar + Recomendado; todos os 6 em 1080p). Acertos: O Fim da Rua
+  (2026), Top Gun: Maverick (2022), Um Filme Minecraft (2025),
+  Homem-Aranha: Um Novo Dia (2026), Supergirl (2026), Demon Slayer:
+  Castelo Infinito (2025).
+- **Amostra quente: 4/100 = 4,0%** (100 filmes curados aleatórios
+  do bloco Filmes, 1.746 únicos). Acertos: Harry Potter e a Pedra
+  Filosofal, O Grande Hotel Budapeste, O Drama (2026), Sobre Meninos
+  e Lobos. Zero rate-limit/erro nas duas.
+
+**Aplicando a régua dela** (≥30% no top → porta como "quentes";
+<10% → parka e foca no detalhe): 16,7% cai no meio — "decide pelo
+tempo que você tem". **Recomendação: parkar o `vtinv`.** 16,7% não
+limpa os 30%; 4% no quente geral é baixo; os 6 acertos do top são
+títulos que os outros providers já cobrem; e o detalhe (adendo 4) é
+o desbloqueio de verdade (as 5 famílias, todos os títulos). Decisão
+do Davi.

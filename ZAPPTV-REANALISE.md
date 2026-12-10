@@ -522,3 +522,17 @@ está decidido nem construído: a série de estabilidade mede se as
 URLs copiadas vivem o bastante p/ valer a pena; se morrerem rápido,
 a ideia morre. A decisão de construir (e a ordem do fallback) é do
 Davi.
+
+**Egress confirmado + codec (2026-12-10 11:27):** o Matrix `vtinv`
+1080p TOCA no navegador do celular do Davi (0:06 / 2:16:17, áudio
+funcionando) — o CDN serve da rede dele, egress provado. O vídeo
+fica preto porque o 1080p é **HEVC (H.265) + AAC** (confirmado
+lendo o PMT do 1º segmento: stream 0x24 + 0x0f) e o Chrome no
+Android não decodifica HEVC no player do navegador — o áudio
+(AAC) toca, o vídeo fica preto. NÃO é problema da fonte: no Nuvio
+(ExoPlayer/libmpv + decodificador de hardware) o HEVC normalmente
+toca. O `vtinv` 720p do mesmo título é **H.264 (AVC) + AAC** — esse
+deve mostrar vídeo até no navegador. Lição p/ o provider: as
+rendições têm codecs diferentes por qualidade (1080p HEVC, 720p
+H.264); o travamento do pirate 2160p no teste anterior tem a mesma
+explicação (HEVC + playlist aninhada).

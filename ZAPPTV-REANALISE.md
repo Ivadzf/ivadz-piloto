@@ -444,3 +444,51 @@ População: IMDb Top 25 (tt + título + ano lidos de imdb.com/chart/top).
   durável (camada principal); se rotacionar, TTL curto (só cache).
   Snapshot em disco, refresh agendado, o addon NUNCA chama o Kdss
   em runtime.
+
+### Adendo 7 — Intra-sessão + união + protocolo de estabilidade (2026-12-10)
+
+**Intra-sessão (feito 2026-12-10 11:15): DETERMINÍSTICO.** 3 fetches
+seguidas do mesmo tt, 1 por família, todas idênticas: Matrix
+(`vtinv`, 2 URLs), Shawshank (`pirate`, 3), GoodFellas
+(hash-curto, 3), Duna 2 (`baida`, 2). Tabela é possível — o hash
+não varia entre requests seguidos.
+
+**União (Top 25): 17/25 = 68% — o `vtinv` soma ZERO.** Os 8 sem URL
+viva foram todos testados no `vtinv` e nenhum tem: Inception NÃO,
+Seven NÃO, Green Mile NÃO (resId 1482951149, achado pela busca por
+"Milagre" — a busca por título completo falha, por palavra única
+funciona), Schindler NÃO (resId 334785853, já era conhecido do
+piloto). Correções à análise dela: (a) a hipótese "Inception/Seven/
+Green Mile são o perfil onde o `vtinv` tende a existir" está ERRADA
+— os 3 não têm `vtinv`; (b) "os 5 vazios são ausência" está PARCIALMENTE
+ERRADA — Schindler e Green Mile ESTÃO no catálogo do ZappTV (só não
+têm URL `aiphoto` no Kdss nem `vtinv`); 12 Angry Men (1957), Seven
+Samurai, A Felicidade Não Se Compra e Três Homens em Conflito não
+estão mesmo ("Doze Homens em Fúria" é o remake de 1997, Friedkin).
+
+**Protocolo de estabilidade (série criada 2026-12-10, cron
+`zapp-estabilidade-serie`, a cada 6h, até 2026-12-17):** amostra =
+os 20 tt com `aiphoto` do piloto. Por rodada: re-busca o tt
+(determinismo do hash), probe Range 0-0 na URL GUARDADA
+(persistência; 206/200 vivo, 403/404 morto, 5xx transitório com 1
+retry), se morreu re-resolve e probe (ressurreição). Métricas
+separadas: troca de hash, morte, ressurreição. Log em
+`ZAPPTV-ESTABILIDADE.jsonl`. Relatos só nos marcos +24h, +72h, +7d.
+Egress: a VM (outro VPS, não o Render) já dá 206 nas URLs — NÃO
+são IP-bound ao egress do Kdss; falta o teste no 4G do Davi (URL
+viva p/ abrir no celular:
+`http://gb.aiphotoalbum1.com/pirate/100788ee706be966df0c82a968531417/2160p/pt_audio_1.m3u8`
+— Shawshank, 206 da VM em 2026-12-10).
+
+**Guardrails do snapshot (p/ quando o provider for construído):**
+artefato versionado (jsonl com data de coleta), gerado por comando,
+nunca editado à mão; coluna `last_ok` por linha, serve só o
+validado na janela; refresh agendado independente do tráfego;
+health check do Kdss (se cair, o addon serve o snapshot válido +
+`vtinv`, só o refresh pausa); rate limit 1 req/s no harvest.
+
+**Decisão pendente do Davi:** ordem do fallback — `vtinv` primeiro
+(recomendação dela: economiza dependência externa e tráfego no free
+tier do Kdss) ou Kdss primeiro (mais cobertura, mais risco). Na
+prática a cobertura da união é a mesma (68%); muda qual fonte serve
+os 11 títulos que têm as duas.

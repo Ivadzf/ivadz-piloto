@@ -558,6 +558,33 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
   necessários. Próximo passo: captura PCAPdroid durante o play
   para ver de qual host vem o vídeo (proxy CNVS ou embed
   direto).
+- **Adendo 2026-12-10 20:32 — sonda do SuperEmbed FEITA, bypass NÃO resolve.**
+  `getsuperembed.link/?video_id=<tt>` responde **200 sem auth** da VM
+  (CdD `tt0263978`, Shawshank `tt0111161`, BB `tt0903747` com
+  `s=1&e=1` e com `season=1&episode=1`): devolve
+  `https://streamingnow.mov/?play=<base64>` — mas o base64 decodifica
+  para um **blob cifrado, não uma URL de vídeo**. Para séries o token
+  muda entre os dois formatos de parâmetro, mas como é opaco não dá
+  para confirmar que `s/e` ou `season/episode` são honrados.
+  `streamingnow.mov/?play=<token>` da VM → **403, challenge do
+  Cloudflare** (página "Just a moment...") — a página do player não
+  é legível da VM, e passar o challenge é barrado; o BeamUp
+  provavelmente bateria no mesmo. Ou seja, o bypass só **troca a
+  fechadura**: em vez da chave do CNVS, falta abrir o player do
+  streamingnow.mov atrás do Cloudflare — e mesmo aberto, ainda
+  faltaria extrair a URL do vídeo de dentro dele. **A chave do CNVS
+  continua sendo o único caminho real.**
+- **Adendo 2026-12-10 20:32 — `cnvs_proxy` re-sondado, com uma
+  esquisitice.** Shawshank `tt0111161`, Duna 2 `tt15239678` e Matrix
+  `tt0133093` → **200, JSON cifrado** (`{"v":1,"iv":...,"ct":...}`),
+  como antes. Mas **Cidade de Deus `tt0263978` → 404
+  `{"error":"Video not found"}` (duas vezes)** — justo o título de
+  teste, que está no catálogo do app. Hipóteses sem prova: o proxy
+  indexa CdD por outro ID (o dex tem o fallback "usando TMDB ID como
+  IMDb ID"), ou o título não está na base do proxy. Não muda o
+  veredito: sem a chave, a resposta é opaca de qualquer jeito.
+  **FlixBrasil segue NÃO PORTÁVEL hoje; lead continua sendo a chave
+  do CNVS.**
 - **Detecção de VPN (2026-12-10 19:37) — o app detecta VPN
   mesmo com o hook "Remove VPN and system proxy detection"
   ligado.** Análise do dex: a detecção é **Java, não nativa**

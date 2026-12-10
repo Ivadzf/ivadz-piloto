@@ -129,3 +129,29 @@ real desta re-análise é a confirmação da proveniência do Kydra — o
 CDN `aiphotoalbum1.com` é do Zapp TV — e a prova de que a "API
 extraída" do Kdss é o catálogo legível, não o vídeo. Nada muda no
 King Cine.
+
+## Adendo — captura PCAPdroid no celular do Davi (2026-12-10 ~08:15)
+
+- O Davi capturou o tráfego do ZappTV com o PCAPdroid enquanto o app
+  travava na tela "O dispositivo não está autorizado".
+- **Hosts do ZappTV vistos na captura:** `cdn.myzapptv.com` (DNS +
+  HTTP 80, 68,8 KB) e telemetria Umeng: `cnlogs.umeng.com`,
+  `oslogs.umeng.com`, `utoken.umeng.com`, `errnewlog.umeng.com` (+
+  `firebaselogging-pa.googleapis.com`).
+- **NÃO apareceram:** `api.zapptv.fun`, `api.myzapptv.com`,
+  `api.zapptv.co` — porque o app nunca passou da autorização de
+  dispositivo, então nenhuma chamada de API aconteceu. A captura **não
+  revela o host do `playUrl`** nem o endpoint de detalhe.
+- **Host novo:** `cdn.myzapptv.com` não estava no dex nem no relatório
+  de 11-16. Sonda da VM: HTTPS 000, HTTP 403 XML (453 B) — host de
+  CDN/armazenamento que bloqueia datacenter; no celular serviu 68,8 KB
+  por HTTP. Provavelmente imagens/config, não vídeo.
+- **Verificação de VPN/Proxy + autorização de dispositivo:** o Davi
+  desativou a verificação de VPN/Proxy com root e o app continuou
+  detectando — a tela "dispositivo não autorizado" é uma checagem de
+  dispositivo à parte (mostra deviceId + uuid; valores não registrados
+  aqui). Contorno: app aberto em segundo plano + VPN ligada depois →
+  entra no app, mas **nenhum conteúdo toca** — consistente com o
+  playback 2001 sem login/VIP.
+- **Veredito não muda.** A pergunta p/ o Kdss continua de pé (host do
+  `playUrl` + id TMDB no detalhe) — esta captura não a responde.

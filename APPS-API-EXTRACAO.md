@@ -454,7 +454,7 @@ análise estática na VM, 2026-12-10:
   - **DeepCine FECHADO.** Reabrir só se surgir a API aberta
     ou o algoritmo de assinatura — improvável.
 
-## 14. FlixBrasil (MediaFlix) — o mais promissor do lote; NÃO PORTÁVEL hoje, falta a chave
+## 14. FlixBrasil (MediaFlix) — PORTADO (filmes) na v0.9.13 como CNVS; séries fora
 
 Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_xqqj.apk`,
 47.721.281 bytes), análise estática na VM:
@@ -754,6 +754,41 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
   app faz assim) e NÃO embutir a chave estática. **Depende do
   aval do Davi** (chave + Firebase de terceiro no addon) e do
   teste no celular.
+- **Adendo 2026-12-10 22:18 — SÉRIES: mesma chave, sem segunda
+  chave; PROVIDER CNVS NA v0.9.13 (aval do Davi).** Séries: a
+  MESMA `api_enc_key` decifra o payload da série (BB
+  `tt0903747` verificado) — não há segunda chave p/ séries. O
+  template do proxy só tem `imdbid` (log `NEW_V3` no dex:
+  `Requesting from: .../cnvs_proxy?imdbid=`); não há param de
+  temporada/episódio, e IMDb IDs de episódios dão 404 ao vivo
+  (`tt0959621`, BB S1E1 → `{"error":"Video not found"}`) — o
+  call site não foi achável pelo androguard (ofuscação NP). As
+  constantes base64 de 44 chars do dex (38 únicas no padrão
+  43+`=`): 3 decodificam como texto PT (strings de UI do
+  Discord, codificadas p/ ofuscação) e as demais como binário —
+  em grande parte fragmentos de blobs base64 maiores (ex.: PNG)
+  — sem call site que as ligue a decrypt e sem evidência de
+  segunda chave; e nenhuma é necessária, porque o bloqueio das
+  séries é o endpoint (1 URL, sem como endereçar episódio),
+  não a chave. **Provider CNVS na v0.9.13, filmes só, aprovado
+  pelo Davi:** `providers/cnvs.js` — busca a chave no Remote
+  Config em runtime (pré-aquecida no boot do addon; refresh se
+  o decrypt falhar), `cnvs_proxy?imdbid=` fresco a cada request
+  (a URL tem token por request, fora do cache de 10 min),
+  MP4 direto `server-1.cnvods.com`, sem rótulo de áudio/
+  qualidade (o proxy não declara) e legenda PT (.srt) em
+  `subtitles`. Chave e app ID do Firebase por env vars no
+  servidor (`FLIXBRASIL_FIREBASE_API_KEY`,
+  `FLIXBRASIL_FIREBASE_APP_ID`); sem elas, o provider devolve
+  `[]` (fail-closed). Teste ao vivo do provider (VM,
+  2026-12-10): CdD → 1 stream MP4 + legenda PT; BB série →
+  `[]`. **Ressalva do teste:** o smoke do addon inteiro na VM
+  abortou TODOS os providers em paralelo (egress da VM degrada
+  com concorrência: 2 paralelos OK, 10 já abortam — até
+  google.com); não é bug do CNVS — o provider isolado funciona
+  e o cartão foi validado via `toStremioStream` (nome
+  "👑 King Cine", "⚡ Servidor: CNVS", legenda preservada).
+  Teste no celular do Davi pendente.
 - **Detecção de VPN (2026-12-10 19:37) — o app detecta VPN
   mesmo com o hook "Remove VPN and system proxy detection"
   ligado.** Análise do dex: a detecção é **Java, não nativa**

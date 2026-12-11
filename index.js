@@ -2,7 +2,7 @@
 //
 // Manifest: resources ["stream"], types ["movie","series"], idPrefixes ["tt"],
 // sem catálogo. O Stremio/Nuvio pede /stream/<movie|series>/<tt-id>[:S:E].json
-// e o addon resolve o título no Cinemeta (sem chave), roda os 21 providers em
+// e o addon resolve o título no Cinemeta (sem chave), roda os 23 providers em
 // paralelo e devolve as streams no formato do protocolo Stremio.
 //
 // Providers (ordem de prioridade na resposta): MovieBox, PrimeFlix, BRFlix,
@@ -75,6 +75,16 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.13: CNVS (FlixBrasil/MediaFlix — ver providers/cnvs.js):
+// filmes só, MP4 direto do server-1.cnvods.com via proxy cifrado
+// (AES-256-GCM; a chave vem do Firebase Remote Config em runtime,
+// das env vars FLIXBRASIL_FIREBASE_API_KEY e
+// FLIXBRASIL_FIREBASE_APP_ID — nunca embutida); a URL tem token por
+// request, então fresco — ver providers/cnvs.js. Séries fora: o proxy
+// devolve 1 vídeo por série, sem como endereçar episódio. Áudio e
+// qualidade desconhecidos (sem rótulo, como o MegaEmbed quando não
+// sabe); legenda PT (.srt) vai em `subtitles`. O addon passa a ter
+// 23 providers.
 // v0.9.12: MegaEmbed (fonte direta do mgeb.lat, filmes só, HLS pelo
 // proxy, rota /proxy/megaembed/hls/*; URLs diretas com ?t=&s=&e=14400,
 // então fresco — ver providers/megaembed.js). O proxy hls.php ficou de
@@ -147,6 +157,7 @@ const streamberry = require('./providers/streamberry');
 const cinegratis = require('./providers/cinegratis');
 const megafilmeshd50 = require('./providers/megafilmeshd50');
 const megaembed = require('./providers/megaembed');
+const cnvs = require('./providers/cnvs');
 const { proxyRouter } = require('./lib/proxy');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
@@ -155,7 +166,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.12',
+  version: '0.9.13',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -256,7 +267,8 @@ function buildAddon() {
     // URL assinada do R2 com ~5 h — v0.9.5; Streamberry: master assinado
     // do Byse com ~3 h — v0.9.8); Cinegratis: tokens de segmento por request
 // — v0.9.9; MegaFilmesHD50: master assinado do Byse com ~3 h — v0.9.9;
-// MegaEmbed: URLs diretas com ?t=&s=&e=14400 — v0.9.12).
+// MegaEmbed: URLs diretas com ?t=&s=&e=14400 — v0.9.12; CNVS: URL com
+// token por request — v0.9.13).
     // Rodam a cada request, em paralelo, e entram por último.
     // O FSHD resolve por IMDb id, que chega no 5º argumento (info.imdbId).
     // O FilmeFlix busca por título+ano — chegam no 5º argumento via
@@ -288,6 +300,7 @@ function buildAddon() {
       { name: 'Cinegratis', fresh: true, run: () => cinegratis.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'MegaFilmesHD50', fresh: true, run: () => megafilmeshd50.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'MegaEmbed', fresh: true, run: () => megaembed.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'CNVS', fresh: true, run: () => cnvs.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
     ];
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
       baseStreams = cached.streams;

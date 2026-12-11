@@ -75,6 +75,9 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.16: as URLs do proxy derivam a base do host da requisição
+// (lib/proxy.js) — na Render apontavam p/ a BeamUp morta e o Abyss
+// (FSHD-filmes/FilmeFlix), o PobreFlixDirect e as legendas quebravam.
 // v0.9.15: a landing deriva a URL do manifest do host da requisição
 // (antes era fixa na BeamUp — na Render mostrava o link errado).
 // v0.9.14: corte do proxy HLS p/ o teste na Render (decisão do Davi
@@ -170,7 +173,7 @@ const cinegratis = require('./providers/cinegratis');
 const megafilmeshd50 = require('./providers/megafilmeshd50');
 const megaembed = require('./providers/megaembed');
 const cnvs = require('./providers/cnvs');
-const { proxyRouter } = require('./lib/proxy');
+const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
 // quando a chave vem de variável de ambiente — nunca embutida no código.
@@ -178,7 +181,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.15',
+  version: '0.9.16',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -487,6 +490,16 @@ if (require.main === module) {
   const port = Number(process.env.PORT) || 7000;
   const builder = buildAddon();
   const app = express();
+  // Registra o host público p/ as URLs do proxy (lib/proxy.js):
+  // sem isso, num host novo (Render) as URLs do Abyss/PobreFlix/
+  // legendas apontariam p/ o fallback antigo da BeamUp.
+  app.use((req, res, next) => {
+    const host = req.get('host') || '';
+    if (host && !/^(localhost|127\.)/.test(host)) {
+      setPublicBaseUrl('https://' + host);
+    }
+    next();
+  });
   // Landing antes do router do SDK: "/" e "/configure" servem a página;
   // o manifest e as streams continuam no router, sem mudança.
   const serveLanding = (req, res) => {

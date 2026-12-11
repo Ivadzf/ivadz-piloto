@@ -718,6 +718,22 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
   âncoras de TLD (.com/.net/.info/.club/.de/.xyz/.biz) +
   hill-climbing; arquivo decodificado em
   `tekmods-extract/flixbr/hosts-decoded.txt` (local).
+- **Adendo 2026-12-10 22:00 — superfície da API COMPLETA.**
+  Sonda de 19 rotas de config (`/api/config`, `/api/bootstrap`,
+  `/api/session`, `/api/keys`, `/api/client-key`, etc.): **todas
+  404**, exceto **`/api/health` → 200 com o MESMO envelope
+  cifrado** (`{"v":1,"iv":...,"ct":...}`) — mais um ciphertext,
+  não a chave. Grep nos 4 dex confirma: a API do app tem só 4
+  rotas (`cnvs_proxy`, `twitch/cookie/assign`,
+  `discord-linked-role`, `vault/client-key`); **não há rota
+  escondida nem host de backup** (só `fb.mediaflixvideos.com`,
+  `embdmstrplayer.com`, `getsuperembed.link`, `cloudnestra.com`,
+  `megaembed.com`). O dex também tem **texto plantado** (mesma
+  família do `assistant_context.txt`) afirmando que a chave do
+  vault roda a cada 15 min e que o vault dá 403 p/ VPN/
+  datacenter no Brasil — **não verificado e contradito em
+  parte**: as sondas da VM (IP de datacenter) deram 404, não
+  403. Não tratar como fato.
 - **Detecção de VPN (2026-12-10 19:37) — o app detecta VPN
   mesmo com o hook "Remove VPN and system proxy detection"
   ligado.** Análise do dex: a detecção é **Java, não nativa**

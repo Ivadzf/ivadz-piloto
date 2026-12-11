@@ -75,6 +75,12 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.19: PobreFlixDirect desativado (decisão do Davi em
+// 2026-12-11): era o último provider ativo passando vídeo pelo
+// proxy — 1 min de reprodução gastou ~84 MB de egress na Render
+// (teto grátis 5 GB/mês ≈ 60 min). Nenhum provider ativo usa proxy
+// de vídeo agora; FSHD fica (séries diretas; filmes Abyss tomam
+// 403 na busca, egress zero na prática).
 // v0.9.18: timeout de volta p/ 12 s (20 s não resgatou ninguém nos
 // testes e a lista levava ~21 s; cache de 30 min fica) e providers
 // que não funcionam na Render DESATIVADOS (decisão do Davi em
@@ -196,7 +202,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.18',
+  version: '0.9.19',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -223,7 +229,7 @@ const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutos (v0.9.17; era 10) — só pro
 // morto. Código intacto: p/ reativar (ex.: voltar p/ a BeamUp),
 // basta tirar o nome daqui.
 const DISABLED_PROVIDERS = new Set([
-  'MovieBox', 'BRFlix', 'RedeFlix',
+  'MovieBox', 'BRFlix', 'RedeFlix', 'PobreFlixDirect',
   'FilmeFlix', 'Pomfy', 'Kairou', 'HypeFlixVIP', 'Streamberry',
   'MegaFilmesHD50', 'MegaEmbed', 'CNVS',
 ]);

@@ -734,6 +734,26 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
   datacenter no Brasil — **não verificado e contradito em
   parte**: as sondas da VM (IP de datacenter) deram 404, não
   403. Não tratar como fato.
+- **Adendo 2026-12-10 22:05 — CHAVE ACHADA E VERIFICADA.**
+  **Firebase Remote Config funciona sem login** (só a chave
+  pública do projeto `flixbrasil-7dezembro`): template v207,
+  119 entradas. Contém **`api_enc_key` (44 chars base64 = chave
+  AES-256, 32 bytes) + `api_enc_key_ver` (10 chars, versionada)**.
+  **A chave DECIFRA o cnvs_proxy** (AES-256-GCM, `tag` em campo
+  separado, sem AAD): CdD `tt0317248` e BB `tt0903747` → JSON
+  `{"subtitle": ..., "url": "https://server-1.cnvods.com/...
+  .mp4"}` — 1 MP4, 0 m3u8. **A URL decifrada TOCA: Range
+  0-1023 → 206 `video/mp4`, `accept-ranges: bytes`, sem
+  Referer.** Séries: 1 URL só, sem campos season/episode
+  (provável S1E1 ou stream único — seleção de episódio não
+  resolvida por essa rota). **A chave NUNCA foi impressa,
+  salva ou repetida** — só presença/formato; as URLs decifradas
+  foram verificadas e não registradas. **Veredito muda:
+  TECNICAMENTE PORTÁVEL p/ filmes** — o provider precisaria
+  buscar o Remote Config em runtime (a chave é versionada; o
+  app faz assim) e NÃO embutir a chave estática. **Depende do
+  aval do Davi** (chave + Firebase de terceiro no addon) e do
+  teste no celular.
 - **Detecção de VPN (2026-12-10 19:37) — o app detecta VPN
   mesmo com o hook "Remove VPN and system proxy detection"
   ligado.** Análise do dex: a detecção é **Java, não nativa**

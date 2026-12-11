@@ -817,6 +817,18 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
   (fonte) o Davi tocou os 2 episódios** — é o dado que decide
   entre as duas leituras. Não muda o provider (filmes só, URL
   do cnvs_proxy).
+- **Resolução 2026-12-10 22:34 — FONTE PRINCIPAL confirmada
+  pelo Davi.** Os 2 episódios foram tocados no Principal. Teste
+  de redirect (VM, curl): a URL do cnvs (filme CdD E série BB)
+  faz **1 redirect `server-1.cnvods.com` → `play-1.cnvods.com`
+  e serve 206 lá** — NÃO termina no R2. Logo, o vídeo da série
+  NÃO veio pela URL do cnvs: **o fluxo de série do Principal
+  resolve os episódios direto p/ o R2** (o bucket é o
+  armazenamento; o app deve pegar o caminho do episódio de
+  outra fonte — a planilha é a suspeita nº 1, lida 3x na
+  sessão, ID desconhecido). Não muda o provider (filmes só: a
+  URL do cnvs serve vídeo real, 206 provado, e o player do
+  Nuvio segue redirect).
 - **Detecção de VPN (2026-12-10 19:37) — o app detecta VPN
   mesmo com o hook "Remove VPN and system proxy detection"
   ligado.** Análise do dex: a detecção é **Java, não nativa**

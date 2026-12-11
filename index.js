@@ -539,41 +539,6 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
-  // PROBE TEMPORÁRIA (2026-12-11, pedido do Davi): teste simples do
-  // redecanais.by do IP da Render. URL fixa, sem proxy aberto; devolve
-  // só status/tamanho/marcadores, nunca o corpo. REMOVER após o veredito.
-  app.get('/_probe-render', async (req, res) => {
-    const targets = [
-      ['RedeCanaisBy', 'https://redecanais.by/', {}],
-    ];
-    const markers = ['challenge', 'attention required', 'sorry, you have been blocked',
-      'just a moment', 'acesso proibido', 'host is blacklisted', '#extm3u', '.mp4',
-      'servers', 'sources', 'turnstile', 'captcha', 'wp-content', 'dooplay'];
-    const results = await Promise.all(targets.map(async ([name, url, extraHeaders]) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10000);
-      try {
-        const r = await fetch(url, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', Accept: '*/*', ...(extraHeaders || {}) },
-          signal: controller.signal,
-          redirect: 'follow',
-        });
-        const body = await r.text();
-        const lower = body.toLowerCase();
-        return {
-          name, status: r.status, bytes: body.length,
-          contentType: r.headers.get('content-type') || '',
-          markers: markers.filter((mk) => lower.includes(mk)),
-        };
-      } catch (err) {
-        return { name, status: 0, error: err && err.message ? err.message : String(err) };
-      } finally {
-        clearTimeout(timer);
-      }
-    }));
-    res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ probe: 'redecanais-by', results }));
-  });
   // Proxy de mídia (v0.6.0 FSHD, v0.8.0 Pomfy) antes do router do SDK:
   // /proxy/<provider>/hls/* e /proxy/fshd/mp4 servem a mídia pelo
   // BeamUp (ver lib/proxy.js).

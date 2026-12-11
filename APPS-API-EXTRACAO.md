@@ -789,6 +789,34 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
   e o cartão foi validado via `toStremioStream` (nome
   "👑 King Cine", "⚡ Servidor: CNVS", legenda preservada).
   Teste no celular do Davi pendente.
+- **Adendo 2026-12-10 22:24–22:27 — CAPTURA DE SÉRIE (2 episódios,
+  mesma série, mesma fonte, PCAPdroid).** O vídeo dos episódios
+  veio do **bucket R2 do app**
+  (`flixbrasil01...r2.cloudflarestorage.com`): 4 transferências
+  grandes (26,8 MB 22:25:33; 14,1 MB 22:25:38; 36,3 MB 22:26:03;
+  20,6 MB 22:26:14) — compatível com 2 episódios. O host
+  `server-1.cnvods.com` (URL do cnvs_proxy decifrada) **NÃO
+  aparece na captura**; o `fb.mediaflixvideos.com` foi chamado
+  (17,8 KB; 5,4 KB; 5,2 KB — chamadas de API, tamanho de
+  cnvs_proxy). Na mesma sessão o app consultou os extractors:
+  `getsuperembed.link` (6,6 KB) → `streamingnow.mov` (35,3 +
+  5,7 KB HTTPS, 45,7 KB QUIC) e `www.primewire.tf` (7,1 + 7,0
+  KB), e bateu no **challenge Cloudflare**
+  (`challenges.cloudflare.com` 36,7 KB HTTPS + 39,3 KB QUIC;
+  `static.cloudflareinsights.com` 28,6 KB) — coerente com o 403
+  da VM no streamingnow.mov. Planilha lida 3x
+  (`sheets.googleapis.com` 49,1 KB; 7,0 KB; 4,1 KB);
+  `accounts.google.com` (9,1 KB — o "Logado via Google");
+  `api.themoviedb.org` 587,7 KB; trailers no YouTube. QUIC de
+  vídeo p/ IPs sem hostname: 177.36.184.248 (15,2 MB) e
+  172.217.29.46 (6,6 MB, faixa Google) — não atribuídos.
+  **Leitura:** o vídeo da série é servido do R2 do app, não do
+  host da URL do cnvs_proxy — ou os episódios foram tocados num
+  servidor cujo vídeo é R2 (não o Principal/CNVS), ou o fluxo
+  de série do cnvs resolve p/ R2. **Falta saber em qual servidor
+  (fonte) o Davi tocou os 2 episódios** — é o dado que decide
+  entre as duas leituras. Não muda o provider (filmes só, URL
+  do cnvs_proxy).
 - **Detecção de VPN (2026-12-10 19:37) — o app detecta VPN
   mesmo com o hook "Remove VPN and system proxy detection"
   ligado.** Análise do dex: a detecção é **Java, não nativa**

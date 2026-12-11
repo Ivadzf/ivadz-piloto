@@ -75,6 +75,8 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.15: a landing deriva a URL do manifest do host da requisição
+// (antes era fixa na BeamUp — na Render mostrava o link errado).
 // v0.9.14: corte do proxy HLS p/ o teste na Render (decisão do Davi
 // em 2026-12-11 — o egress do proxy derrubou o BeamUp e não cabe em
 // host medido): FSHD-séries, Pomfy, DoramaOnline, HypeFlixVIP,
@@ -176,7 +178,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.14',
+  version: '0.9.15',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -405,10 +407,10 @@ function buildAddon() {
 
 module.exports = { buildAddon, MANIFEST };
 
-// URL pública do manifest (a mesma do deploy na Baby BeamUp). É o link
-// que a landing mostra para copiar e o que o botão "Instalar no Stremio"
-// usa — não é a URL local: instalar pelo localhost não funciona fora da VM.
-const PUBLIC_MANIFEST_URL = 'https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/manifest.json';
+// A URL pública do manifest é derivada do host da requisição (ver
+// serveLanding): a landing mostra o link do host onde o addon está
+// rodando (Render, BeamUp, ...) e o botão "Instalar no Stremio" usa
+// o mesmo link. Nada de URL fixa — trocar de host não exige mexer aqui.
 
 // Landing / página de configuração (rotas "/" e "/configure"), no estilo
 // da página do King VOD: logo, nome, descrição, caixa com o link do
@@ -417,7 +419,7 @@ const PUBLIC_MANIFEST_URL = 'https://cf2d369ae40b-ivadz-piloto.baby-beamup.club/
 // por isso o servidor é montado aqui com Express + getRouter do SDK,
 // e a landing é servida antes do router (o manifest e as streams
 // continuam no router, sem mudança).
-function landingHTML() {
+function landingHTML(manifestUrl) {
   const m = MANIFEST;
   return '<!DOCTYPE html>\n' +
     '<html lang="pt-BR">\n' +
@@ -460,12 +462,12 @@ function landingHTML() {
     '    <div class="box">\n' +
     '      <label>📦 LINK DO MANIFEST</label>\n' +
     '      <div class="row">\n' +
-    '        <input id="manifestUrl" type="text" readonly value="' + PUBLIC_MANIFEST_URL + '">\n' +
+    '        <input id="manifestUrl" type="text" readonly value="' + manifestUrl + '">\n' +
     '        <button type="button" onclick="copyManifest()">Copiar</button>\n' +
     '      </div>\n' +
     '      <div class="copied" id="copied">Link copiado!</div>\n' +
     '    </div>\n' +
-    '    <a class="install" href="stremio://' + PUBLIC_MANIFEST_URL.replace(/^https?:\/\//, '') + '">👑 Instalar no Stremio</a>\n' +
+    '    <a class="install" href="stremio://' + manifestUrl.replace(/^https?:\/\//, '') + '">👑 Instalar no Stremio</a>\n' +
     '    <div class="badges"><span>Filmes Dublados</span><span>Séries Dubladas</span><span>Alta Qualidade</span></div>\n' +
     '  </div>\n' +
     '  <script>\n' +
@@ -488,8 +490,13 @@ if (require.main === module) {
   // Landing antes do router do SDK: "/" e "/configure" servem a página;
   // o manifest e as streams continuam no router, sem mudança.
   const serveLanding = (req, res) => {
+    // Manifest do host atual: https no deploy público (Render/BeamUp
+    // terminam o TLS), http só no localhost de desenvolvimento.
+    const host = req.get('host') || '';
+    const proto = /^(localhost|127\.)/.test(host) ? 'http' : 'https';
+    const manifestUrl = proto + '://' + host + '/manifest.json';
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end(landingHTML());
+    res.end(landingHTML(manifestUrl));
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);

@@ -704,6 +704,20 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
     (sem HTTPS visível no trecho).
   - **O aviso de VPN continua aparecendo**, mas não impediu
     as chamadas de boot — a captura funcionou mesmo com ele.
+- **Adendo 2026-12-10 21:31 — `hosts.bin` DECODIFICADO.**
+  Substituição monoalfabética de 41 bytes sobre texto CRLF:
+  **21.618 domínios, um por linha** — lista de bloqueio de
+  anúncios/rastreadores/adulto (doubleclick, adnxs, pubmatic,
+  advertising.com, crashlytics, adultfriendfinder, porntrack,
+  300 subdomínios cloudfront, etc.). **Zero hosts de vídeo:**
+  filemoon, streamtape, mixdrop, upstream, megaembed,
+  watchplay, embedmaster, streambucket, playerscdn, primewire,
+  superembed, mediaflix = 0. É a blocklist do app (WebView),
+  não um mapa de fontes — **não ajuda no porte e o fio do
+  `hosts.bin` fecha aqui**. A decodificação usou frequência +
+  âncoras de TLD (.com/.net/.info/.club/.de/.xyz/.biz) +
+  hill-climbing; arquivo decodificado em
+  `tekmods-extract/flixbr/hosts-decoded.txt` (local).
 - **Detecção de VPN (2026-12-10 19:37) — o app detecta VPN
   mesmo com o hook "Remove VPN and system proxy detection"
   ligado.** Análise do dex: a detecção é **Java, não nativa**

@@ -679,6 +679,31 @@ Lote TekMods 2026-12-10 (`FlixBrasil_Filmes_Ser_es_v2.2.3_MOD_-_TekMods.com_20_x
     decidir se o vault é fluxo ou constante.
   - **Veredito segue: NÃO PORTÁVEL hoje; bloqueio = chave do
     CNVS.**
+- **Adendo 2026-12-10 21:27 — captura de boot FEITA (Davi).**
+  O app **chama `fb.mediaflixvideos.com` no boot: HTTPS 5,9 KB
+  às 21:27:21** (DNS 168 B no mesmo segundo), 1 s depois do
+  RTDB e 3 s depois de abrir. **Existe chamada de sessão/auth/
+  config no boot** — o vault provavelmente abre por ela (ou a
+  chave vem nela). O caminho é invisível (HTTPS), então o nome
+  da rota continua sem prova.
+  - **O RTDB do projeto é outro:** `flixbrasil-7dezembro-
+    default-rtdb.firebaseio.com` (HTTPS 7,0 KB às 21:27:20;
+    projeto `flixbrasil-7dezembro`). O `s-gke-usc1-nssi3-56`
+    da captura de playback é uma segunda instância (outra
+    função). **Sondado o host certo: também FECHADO** — todos
+    os paths (`/.json?shallow=true`, `/.json`, `/config.json`,
+    `/vault.json`, `/keys.json`, `/app.json`, `/remote.json`,
+    `/flixbrasil.json`) → `{"error":"Permission denied"}`.
+    Sem frontend web (`flixbrasil-7dezembro.firebaseapp.com`
+    e `.web.app` → 404).
+  - **Planilha lida no boot:** `sheets.googleapis.com` HTTPS
+    6,7 KB às 21:27:19 — é config carregada na abertura. O ID
+    da planilha continua desconhecido (não está no dex).
+  - **OneSignal no boot:** `api.onesignal.com` HTTPS 7,5 KB
+    às 21:27:24 (registro de push). TMDB só DNS às 21:27:18
+    (sem HTTPS visível no trecho).
+  - **O aviso de VPN continua aparecendo**, mas não impediu
+    as chamadas de boot — a captura funcionou mesmo com ele.
 - **Detecção de VPN (2026-12-10 19:37) — o app detecta VPN
   mesmo com o hook "Remove VPN and system proxy detection"
   ligado.** Análise do dex: a detecção é **Java, não nativa**

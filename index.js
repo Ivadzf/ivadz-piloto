@@ -75,6 +75,15 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.18: timeout de volta p/ 12 s (20 s não resgatou ninguém nos
+// testes e a lista levava ~21 s; cache de 30 min fica) e providers
+// que não funcionam na Render DESATIVADOS (decisão do Davi em
+// 2026-12-11 — retirar, não apagar: código intacto, reativa tirando
+// do DISABLED_PROVIDERS): 403 de IP (CNVS, FilmeFlix, BRFlix,
+// Kairou), timeout (MovieBox, Pomfy), 404/zero (MegaFilmesHD50,
+// HypeFlixVIP, Streamberry, MegaEmbed) e RedeFlix (morto). FSHD
+// fica (séries tocam; filmes tomam 403 na busca), Seudorama e
+// DoramaOnline ficam (nicho dorama, zero rápido fora dele).
 // v0.9.17: otimização p/ a Render (decisão do Davi em 2026-12-11):
 // timeout por provider 12 s -> 20 s (na Render não há o corte de
 // ~13,5 s da BeamUp; CPU 0.15 deixava Pomfy/MovieBox estourarem) e
@@ -187,7 +196,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.17',
+  version: '0.9.18',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -205,8 +214,19 @@ const MANIFEST = {
   },
 };
 
-const PROVIDER_TIMEOUT_MS = 20000; // v0.9.17: era 12 s (corte da BeamUp); Render não tem esse corte
+const PROVIDER_TIMEOUT_MS = 12000; // v0.9.18: 20 s não resgatou ninguém; 12 s + cache é melhor
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutos (v0.9.17; era 10) — só providers de URL estável
+// Providers desativados NESTE host (v0.9.18, decisão do Davi): na
+// Render eles só gastam tempo/CPU — 403 de IP datacenter (CNVS,
+// FilmeFlix, BRFlix, Kairou), timeout (MovieBox, Pomfy), 404/zero
+// (MegaFilmesHD50, HypeFlixVIP, Streamberry, MegaEmbed) e RedeFlix
+// morto. Código intacto: p/ reativar (ex.: voltar p/ a BeamUp),
+// basta tirar o nome daqui.
+const DISABLED_PROVIDERS = new Set([
+  'MovieBox', 'BRFlix', 'RedeFlix',
+  'FilmeFlix', 'Pomfy', 'Kairou', 'HypeFlixVIP', 'Streamberry',
+  'MegaFilmesHD50', 'MegaEmbed', 'CNVS',
+]);
 // "<type>:<id>" -> { at, streams }
 const cache = new Map();
 // v0.9.3 (fix do 504): cache de meta separado, TTL 24 h — guarda SÓ o
@@ -322,7 +342,7 @@ function buildAddon() {
       { name: 'MegaFilmesHD50', fresh: true, run: () => megafilmeshd50.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'MegaEmbed', fresh: true, run: () => megaembed.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'CNVS', fresh: true, run: () => cnvs.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
-    ];
+    ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
       baseStreams = cached.streams;
       tmdbId = cached.tmdbId;
@@ -372,7 +392,7 @@ function buildAddon() {
         { name: 'EmbedMovies', run: () => embedmovies.getStreams(tmdbId, mediaType, season, episode, info) },
         { name: 'RedeFlix', run: () => redeflix.getStreams(tmdbId, mediaType, season, episode, info) },
         { name: 'PobreFlixDirect', run: () => pobreflixdirect.getStreams(tmdbId, mediaType, season, episode, info) },
-      ];
+      ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
 
       // v0.9.3 (a): UMA leva só — os 7 de cache + os 15 frescos no mesmo
       // Promise.all, em vez de `await` na fase de cache e depois `await`

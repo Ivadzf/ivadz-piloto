@@ -75,6 +75,12 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.17: otimização p/ a Render (decisão do Davi em 2026-12-11):
+// timeout por provider 12 s -> 20 s (na Render não há o corte de
+// ~13,5 s da BeamUp; CPU 0.15 deixava Pomfy/MovieBox estourarem) e
+// cache de streams 10 -> 30 min (só providers de URL estável; os
+// frescos continuam fora). Pomfy: fetch timeout 10 s -> 16 s. CNVS:
+// logs de diagnóstico nas falhas antes silenciosas (sem valores).
 // v0.9.16: as URLs do proxy derivam a base do host da requisição
 // (lib/proxy.js) — na Render apontavam p/ a BeamUp morta e o Abyss
 // (FSHD-filmes/FilmeFlix), o PobreFlixDirect e as legendas quebravam.
@@ -181,7 +187,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.16',
+  version: '0.9.17',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -199,8 +205,8 @@ const MANIFEST = {
   },
 };
 
-const PROVIDER_TIMEOUT_MS = 12000;
-const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutos, igual ao cache do MovieBox
+const PROVIDER_TIMEOUT_MS = 20000; // v0.9.17: era 12 s (corte da BeamUp); Render não tem esse corte
+const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutos (v0.9.17; era 10) — só providers de URL estável
 // "<type>:<id>" -> { at, streams }
 const cache = new Map();
 // v0.9.3 (fix do 504): cache de meta separado, TTL 24 h — guarda SÓ o

@@ -104,12 +104,22 @@ async function fetchApiKey() {
     method: 'POST',
     body,
   }, RC_TIMEOUT_MS);
-  if (!res.ok) return null;
+  if (!res.ok) {
+    console.warn('[CNVS] Remote Config HTTP ' + res.status);
+    return null;
+  }
   const json = await res.json();
   const encKey = json && json.entries && json.entries.api_enc_key;
-  if (typeof encKey !== 'string' || encKey.length !== 44) return null;
+  if (typeof encKey !== 'string' || encKey.length !== 44) {
+    console.warn('[CNVS] Remote Config sem api_enc_key válida');
+    return null;
+  }
   const key = Buffer.from(encKey, 'base64');
-  if (key.length !== 32) return null;
+  if (key.length !== 32) {
+    console.warn('[CNVS] api_enc_key com tamanho inválido');
+    return null;
+  }
+  console.log('[CNVS] chave obtida do Remote Config');
   return key;
 }
 
@@ -194,9 +204,15 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     const res = await fetchTimeout(CNVS_BASE + encodeURIComponent(String(imdbId)), {
       headers: { 'User-Agent': UA, Accept: 'application/json' },
     }, PROXY_TIMEOUT_MS);
-    if (!res.ok) return [];
+    if (!res.ok) {
+      console.warn('[CNVS] cnvs_proxy HTTP ' + res.status + ' p/ ' + imdbId);
+      return [];
+    }
     const envelope = await res.json();
-    if (!envelope || typeof envelope.ct !== 'string') return [];
+    if (!envelope || typeof envelope.ct !== 'string') {
+      console.warn('[CNVS] envelope do cnvs_proxy inválido p/ ' + imdbId);
+      return [];
+    }
 
     // 2) Decifra; se a tag falhar, a chave pode ter rodado: busca de
     // novo e tenta mais uma vez com o MESMO envelope.
@@ -216,7 +232,10 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     }
 
     const parsed = parsePayload(plaintext);
-    if (!parsed) return [];
+    if (!parsed) {
+      console.warn('[CNVS] payload inválido p/ ' + imdbId);
+      return [];
+    }
     let host = '';
     try { host = new URL(parsed.url).hostname; } catch (_) { host = ''; }
     console.log(`[CNVS] filme ${imdbId} MP4 (${host})${parsed.subtitles.length ? ' + legenda PT' : ''} em ${Date.now() - t0}ms`);

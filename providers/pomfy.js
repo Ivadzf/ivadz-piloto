@@ -38,7 +38,7 @@ const { proxyHlsFileUrl, isProxiableHlsUrl } = require('../lib/proxy');
 
 const BASE = 'https://pomfy.my';
 const POMFY_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const FETCH_TIMEOUT_MS = 10000;
+const FETCH_TIMEOUT_MS = 16000; // v0.9.17: era 10 s — na CPU 0.15 da Render abortava
 
 async function fetchTimeout(url, { headers = {}, method = 'GET' } = {}) {
   const controller = new AbortController();

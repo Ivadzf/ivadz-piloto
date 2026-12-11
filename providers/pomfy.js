@@ -18,10 +18,10 @@
 //      #EXT-X-MEDIA TYPE=AUDIO (pt + outra língua = Dublado; só pt numa
 //      série = Dublado; só pt num filme BR = Original) e `lang/por` na URL
 //      = Dublado; legenda PT (SUBTITLES, lang pt) vai p/ stream.subtitles.
-//   4. O HLS passa pelo proxy do addon (lib/proxy.js, rotas
-//      /proxy/pomfy/hls/*): os segmentos do CDN exigem UA de navegador +
-//      Referer, e o player do celular não manda nenhum dos dois (lição do
-//      FSHD — sem proxy o episódio entra em loop).
+//   4. O master vai DIRETO (v0.9.14, corte do proxy p/ o teste na
+//      Render): os segmentos do CDN exigem UA do cliente + Referer, que
+//      vão em proxyHeaders (lib/streams.js) p/ o player enviar. Só as
+//      legendas continuam pelo proxy (lib/proxy.js, rota /hls/file).
 //
 // O master expira em 15 min (expires_at do playback) — por isso o
 // provider roda fresco a cada request (freshJobs), fora do cache de
@@ -34,7 +34,7 @@
 // (nunca hardcodada) e logada; se for >12, lib/byse.js avisa no log.
 
 const { resolveByse } = require('../lib/byse');
-const { proxyHlsMasterUrl, proxyHlsFileUrl, isProxiableHlsUrl } = require('../lib/proxy');
+const { proxyHlsFileUrl, isProxiableHlsUrl } = require('../lib/proxy');
 
 const BASE = 'https://pomfy.my';
 const POMFY_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -189,10 +189,6 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     if (masterRes.status !== 200) return [];
     const masterText = await masterRes.text();
     if (!masterText.startsWith('#EXTM3U')) return [];
-    if (!isProxiableHlsUrl(best.url, 'pomfy')) {
-      console.warn(`[Pomfy] master fora da allowlist do proxy, descartado: ${best.url.split('?')[0]}`);
-      return [];
-    }
     const parsed = parseMaster(masterText);
     const audio = audioLabel(parsed, best.url, isTv ? 'tv' : 'movie');
     const quality = qualityLabel(parsed, best);
@@ -216,10 +212,10 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     return [{
       name: 'Pomfy',
       title: audio,
-      // O UA do cliente Android vai na URL do proxy: o CDN do Pomfy
-      // exige esse UA no master/variante/segmentos (o de Windows dá 404
-      // — provado 2026-12-06). O proxy usa ele no upstream.
-      url: proxyHlsMasterUrl(best.url, byse.embedUrl, 'pomfy', resolved.userAgent),
+      // Master DIRETO (v0.9.14): o UA do cliente Android + Referer do
+      // embed vão em proxyHeaders — o CDN exige esse UA no
+      // master/variante/segmentos (o de Windows dá 404 — 2026-12-06).
+      url: best.url,
       quality,
       headers: { 'User-Agent': resolved.userAgent, Referer: byse.embedUrl },
       ...(subtitles.length ? { subtitles } : {}),

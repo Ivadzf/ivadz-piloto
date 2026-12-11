@@ -67,7 +67,6 @@
 // (nunca hardcodada) e logada pelo lib/byse.js.
 
 const { resolveByse } = require('../lib/byse');
-const { proxyHlsMasterUrl, isProxiableHlsUrl } = require('../lib/proxy');
 
 const BASE = 'https://www.megafilmeshd.center';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -269,18 +268,13 @@ async function resolveByseCode(byseBase, code, parentPage, audio) {
   if (masterRes.status !== 200) return null;
   const masterText = await masterRes.text();
   if (!masterText.startsWith('#EXTM3U')) return null;
-  if (!isProxiableHlsUrl(best.url, 'megafilmeshd50')) {
-    console.warn(`[MegaFilmesHD50] master fora da allowlist do proxy, descartado: ${best.url.split('?')[0]}`);
-    return null;
-  }
   return {
     name: 'MegaFilmesHD50',
     title: audio,
-    // O UA do cliente Android vai na URL do proxy: o CDN exige esse
-    // UA no master/variante/segmentos (o de Windows dá 404 no mesmo
-    // CDN — provado no Streamberry, 2026-12-09). O proxy usa ele no
-    // upstream.
-    url: proxyHlsMasterUrl(best.url, embedUrl, 'megafilmeshd50', resolved.userAgent),
+    // Master DIRETO (v0.9.14): o UA do cliente Android + Referer do
+    // embed vão em proxyHeaders — o CDN exige esse UA no
+    // master/variante/segmentos (o de Windows dá 404 — 2026-12-09).
+    url: best.url,
     quality: qualityFromMaster(masterText),
     language: audio,
     headers: { 'User-Agent': resolved.userAgent, Referer: embedUrl },

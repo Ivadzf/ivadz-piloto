@@ -46,7 +46,6 @@
 // Retry no JSON do booonceivu (500/502/503) por causa do 500 visto.
 
 const { resolutionFromTs } = require('../lib/h264');
-const { proxyHlsMasterUrl, isProxiableHlsUrl } = require('../lib/proxy');
 
 const BASE = 'https://doramasonline.net';
 const AJAX_URL = BASE + '/wp-admin/admin-ajax.php';
@@ -242,17 +241,12 @@ async function resolveOption(episodeUrl, option) {
     seenSub.add(u);
     subs.push({ url: u, lang: 'pt' });
   }
-  // 4. Cada mídia: valida o master + lê a qualidade; só entra o que o
-  // proxy do addon serve (allowlist em lib/proxy.js — se o host mudou
-  // ou a fiação ainda não entrou, a mídia é descartada, não vira
-  // stream morta, mesmo padrão do Pomfy).
+  // 4. Cada mídia: valida o master + lê a qualidade (probeQuality
+  // busca o master com UA + Referer e exige #EXTM3U; mídia que não
+  // valida é descartada, não vira stream morta).
   const out = [];
   for (const media of data.midias) {
     if (!media || typeof media.url !== 'string' || !/^https:\/\//.test(media.url)) continue;
-    if (!isProxiableHlsUrl(media.url, 'doramasonline')) {
-      console.warn(`[DoramaOnline] master fora da allowlist do proxy, descartado: ${media.url.split('?')[0]}`);
-      continue;
-    }
     const probe = await probeQuality(media.url, episodeUrl);
     if (!probe.masterOk) continue;
     const quality = probe.quality !== 'Auto' ? probe.quality : qualityFallback(media.qualidade);
@@ -316,9 +310,9 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
       const stream = {
         name: 'DoramaOnline',
         title: v.audio,
-        // HLS pelo proxy do addon (o player não manda UA nos segmentos
-        // e o CDN dá 403 sem UA — o proxy resolve o UA no servidor).
-        url: proxyHlsMasterUrl(v.videoUrl, ep.url, 'doramasonline'),
+        // Master DIRETO (v0.9.14, corte do proxy): UA + Referer vão
+        // em proxyHeaders — o CDN dá 403 sem UA nos segmentos.
+        url: v.videoUrl,
         quality: v.quality,
         headers: { 'User-Agent': UA, Referer: ep.url },
       };

@@ -72,10 +72,8 @@
 // Sem credencial embutida, sem rota de probe, sem login, sem captcha.
 // Os hosts diretos são efêmeros (strm<N>.uqload.vc,
 // <sub>.marketforecasting.cfd) — o provider sempre lê o embed, nunca
-// fixa o host; o gate fail-closed (isProxiableHlsUrl) devolve [] se o
-// host sair da allowlist do proxy (só vale p/ o caminho via proxy).
-
-const { proxyHlsMasterUrl, isProxiableHlsUrl } = require('../lib/proxy');
+// fixa o host. v0.9.14: as duas fontes vão DIRETO (corte do proxy);
+// o Referer do embed, quando exigido, vai em proxyHeaders.
 
 const BASE = 'https://mgeb.lat';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -241,9 +239,9 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
 
       const audio = audioLabel(parsed);
       const quality = qualityLabel(parsed.bestH);
-      // 3) Entrega por fonte (ver o cabeçalho do arquivo):
-      //   - noReferrer + master .m3u8 -> URL DIRETA, sem Referer.
-      //   - demais -> PROXY do addon (Referer do embed no servidor).
+      // 3) Entrega por fonte — tudo DIRETO (v0.9.14, corte do proxy):
+      //   - noReferrer + master .m3u8 -> URL direta, SEM Referer.
+      //   - demais -> URL direta, Referer do embed em proxyHeaders.
       //   - noReferrer sem .m3u8 -> sem caminho provado, descarta.
       let url;
       let headers;
@@ -259,16 +257,9 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
         headers = { 'User-Agent': UA };
         via = 'direta';
       } else {
-        // Gate do proxy: sem a entrada `megaembed` no HLS_PROVIDERS, [].
-        if (!isProxiableHlsUrl(master, 'megaembed')) {
-          let host = '';
-          try { host = new URL(master).hostname; } catch (_) { host = ''; }
-          console.warn('[MegaEmbed] master fora da allowlist do proxy: ' + host);
-          continue;
-        }
-        url = proxyHlsMasterUrl(master, embedUrl, 'megaembed', UA);
+        url = master;
         headers = { 'User-Agent': UA, Referer: embedUrl };
-        via = 'proxy';
+        via = 'direta';
       }
       console.log(`[MegaEmbed] filme tmdb=${id} ${quality || '?'} ${audio || 'sem-audio'} via ${via} em ${Date.now() - t0}ms`);
       out.push({

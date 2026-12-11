@@ -57,7 +57,7 @@
 //     pelo Cinemeta ("City of God") e a busca não acha; com a chave,
 //     funciona.
 
-const { proxyHlsMasterUrl, proxyHlsFileUrl, isProxiableHlsUrl } = require('../lib/proxy');
+const { proxyHlsFileUrl, isProxiableHlsUrl } = require('../lib/proxy');
 
 const BASE = 'https://www.hypeflixvip.com';
 const UA =
@@ -386,10 +386,6 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     const mres = await fetchTimeout(securedLink, { headers: headers({ Referer: embedUrl }) });
     const masterText = await mres.text();
     if (!mres.ok || !masterText.startsWith('#EXTM3U')) return [];
-    if (!isProxiableHlsUrl(securedLink, 'hypeflixvip')) {
-      console.warn('[HypeFlixVIP] master fora da allowlist do proxy, descartado');
-      return [];
-    }
     const parsed = parseMaster(masterText);
     const audio = audioLabel(parsed);
     const quality = qualityLabel(parsed);
@@ -404,10 +400,9 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     return [{
       name: 'HypeFlixVIP',
       title: audio,
-      // HLS pelo proxy do addon (Referer do embed resolvido no
-      // servidor): o player do celular não manda Referer/UA nos
-      // segmentos. Sufixo .m3u8 (v0.8.1) p/ o player do AOTV.
-      url: proxyHlsMasterUrl(securedLink, embedUrl, 'hypeflixvip'),
+      // Master DIRETO (v0.9.14, corte do proxy): Referer do embed +
+      // UA vão em proxyHeaders p/ o player enviar nos segmentos.
+      url: securedLink,
       quality,
       headers: { 'User-Agent': UA, Referer: embedUrl },
       ...(subtitles.length ? { subtitles } : {}),

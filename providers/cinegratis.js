@@ -55,8 +55,6 @@
 // (503) e NÃO é usado. Domínio-base configurável (BASE): o .tv morreu
 // (parking) e o .co é o atual em 2026-12-09.
 
-const { proxyHlsMasterUrl, isProxiableHlsUrl } = require('../lib/proxy');
-
 const BASE = 'https://cinegratis.co';
 const EMBED_BASE = 'https://watch.brstream.cc';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -341,18 +339,15 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     const variantText = await variantRes.text();
     if (!variantText.startsWith('#EXTM3U')) return [];
 
-    // 5) Gate do proxy: sem a entrada `cinegratis` no HLS_PROVIDERS, [].
-    if (!isProxiableHlsUrl(master, 'cinegratis')) {
-      console.warn('[Cinegratis] master fora da allowlist do proxy (falta a entrada cinegratis em lib/proxy.js): ' + master.split('?')[0]);
-      return [];
-    }
     const audio = audioLabel(mirror.label, metaLabel, parsed, isTv ? 'tv' : 'movie');
     const quality = qualityLabel(parsed);
     console.log(`[Cinegratis] ${isTv ? 'S' + s + 'E' + e : 'filme'} "${title}" ${quality} ${audio} em ${Date.now() - t0}ms`);
     return [{
       name: 'Cinegratis',
       title: audio,
-      url: proxyHlsMasterUrl(master, embedUrl, 'cinegratis', UA),
+      // Master DIRETO (v0.9.14, corte do proxy): UA + Referer do
+      // embed vão em proxyHeaders p/ o player enviar nos segmentos.
+      url: master,
       quality,
       headers: { 'User-Agent': UA, Referer: embedUrl },
     }];

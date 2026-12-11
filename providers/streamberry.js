@@ -59,7 +59,7 @@
 // CdD (tmdb 598) e BB (tmdb 1396) NÃO estão no catálogo Streamberry.
 
 const { resolveByse } = require('../lib/byse');
-const { proxyHlsMasterUrl, proxyHlsFileUrl, isProxiableHlsUrl } = require('../lib/proxy');
+const { proxyHlsFileUrl, isProxiableHlsUrl } = require('../lib/proxy');
 
 const BASE = 'https://streamberry.com.br';
 const API = BASE + '/api/v1';
@@ -230,10 +230,6 @@ async function resolveBysePlayer(player, parentPage) {
   if (masterRes.status !== 200) return null;
   const masterText = await masterRes.text();
   if (!masterText.startsWith('#EXTM3U')) return null;
-  if (!isProxiableHlsUrl(best.url, 'streamberry')) {
-    console.warn(`[Streamberry] master fora da allowlist do proxy, descartado: ${best.url.split('?')[0]}`);
-    return null;
-  }
   const parsed = parseMaster(masterText);
   const audio = audioLabel(player);
   const quality = qualityLabel(player, best, parsed);
@@ -256,10 +252,10 @@ async function resolveBysePlayer(player, parentPage) {
   return {
     name: 'Streamberry',
     title: audio,
-    // O UA do cliente Android vai na URL do proxy: o CDN exige esse
-    // UA no master/variante/segmentos (o de Windows dá 404 — provado
-    // 2026-12-09). O proxy usa ele no upstream.
-    url: proxyHlsMasterUrl(best.url, embedUrl, 'streamberry', resolved.userAgent),
+    // Master DIRETO (v0.9.14): o UA do cliente Android + Referer do
+    // embed vão em proxyHeaders — o CDN exige esse UA no
+    // master/variante/segmentos (o de Windows dá 404 — 2026-12-09).
+    url: best.url,
     quality,
     headers: { 'User-Agent': resolved.userAgent, Referer: embedUrl },
     ...(subtitles.length ? { subtitles } : {}),

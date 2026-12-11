@@ -75,6 +75,16 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.14: corte do proxy HLS p/ o teste na Render (decisão do Davi
+// em 2026-12-11 — o egress do proxy derrubou o BeamUp e não cabe em
+// host medido): FSHD-séries, Pomfy, DoramaOnline, HypeFlixVIP,
+// Streamberry, Cinegratis, MegaFilmesHD50 e MegaEmbed devolvem o
+// master DIRETO; Referer/UA vão em behaviorHints.proxyHeaders
+// (lib/streams.js) e o player (Stremio/Nuvio) os envia. O proxy
+// continua p/ o Abyss (FSHD-filmes + FilmeFlix — decrypt no
+// servidor), o PobreFlixDirect (host http) e as legendas. Ressalva:
+// o AOTV ignora proxyHeaders — os 8 param lá até o fix no app.
+// Sem provider novo: 23 providers.
 // v0.9.13: CNVS (FlixBrasil/MediaFlix — ver providers/cnvs.js):
 // filmes só, MP4 direto do server-1.cnvods.com via proxy cifrado
 // (AES-256-GCM; a chave vem do Firebase Remote Config em runtime,
@@ -166,7 +176,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.13',
+  version: '0.9.14',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',

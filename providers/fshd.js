@@ -27,7 +27,7 @@
 // 404) devolve [], sem quebrar o pedido.
 
 const { resolveAbyssMedia, buildAbyssMediaUrls } = require('../lib/abyss');
-const { proxyHlsMasterUrl, proxyMp4Url } = require('../lib/proxy');
+const { proxyMp4Url } = require('../lib/proxy');
 
 const BASE = 'https://fshd.link';
 const UA =
@@ -181,10 +181,10 @@ async function getSeriesStreams(imdbId, season, episode) {
       streams.push({
         name: 'FSHD',
         title: audio,
-        // v0.6.0: o master vai pelo proxy do addon (lib/proxy.js) — o
-        // host dos segmentos exige Referer e o player do celular não o
-        // manda; pelo proxy, o Referer é resolvido no servidor.
-        url: proxyHlsMasterUrl(masterUrl, playerUrl),
+        // v0.9.14: master DIRETO (corte do proxy p/ o teste na
+        // Render) — Referer/UA vão em proxyHeaders (lib/streams.js) e
+        // o player (Stremio/Nuvio) os envia nos segmentos.
+        url: masterUrl,
         quality,
         headers: { 'User-Agent': UA, Referer: playerUrl },
       });

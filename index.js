@@ -75,6 +75,12 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.20: rota do proxy DESMONTADA (2026-12-11): mesmo com os
+// providers de proxy desativados, URLs antigas do PobreFlix (listas
+// de antes da v0.9.19) continuavam tocando pelo /proxy e gastando
+// egress na Render (~600 MB em poucas horas). Nenhum provider ativo
+// usa proxy; lib/proxy.js fica intacto p/ remontar se voltar p/ um
+// host sem teto de banda.
 // v0.9.19: PobreFlixDirect desativado (decisão do Davi em
 // 2026-12-11): era o último provider ativo passando vídeo pelo
 // proxy — 1 min de reprodução gastou ~84 MB de egress na Render
@@ -202,7 +208,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.19',
+  version: '0.9.20',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -545,10 +551,10 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
-  // Proxy de mídia (v0.6.0 FSHD, v0.8.0 Pomfy) antes do router do SDK:
-  // /proxy/<provider>/hls/* e /proxy/fshd/mp4 servem a mídia pelo
-  // BeamUp (ver lib/proxy.js).
-  app.use(proxyRouter);
+  // Proxy de mídia DESMONTADO na v0.9.20 (ver changelog no topo):
+  // nenhum provider ativo usa proxy e URLs antigas ainda gastavam
+  // egress na Render. P/ remontar: app.use(proxyRouter);
+  // app.use(proxyRouter);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

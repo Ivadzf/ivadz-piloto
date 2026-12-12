@@ -212,6 +212,7 @@ const megaembed = require('./providers/megaembed');
 const cnvs = require('./providers/cnvs');
 const oneplayer = require('./providers/oneplayer');
 const seekee = require('./providers/seekee');
+const carnaval = require('./providers/carnaval');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
@@ -220,7 +221,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.23',
+  version: '0.9.24',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -263,6 +264,7 @@ const DISABLED_PROVIDERS = new Set([
 //   OnePlayer 30 min (MP4 estável sem token; segmento do caminho pode
 //     rotacionar um dia — 30 min limita o estrago)
 //   Seekee 30 min (HLS Cuevana sem expires conhecido)
+//   Carnaval 30 min (HLS film-api sem expires conhecido)
 //   TopFlix 60 min (segmentos assinados ~3 h)
 //   RedeCanaisBuilders 60 min (URL R2 assinada 5 h)
 //   DoramaOnline 60 min (segmentos ~40 h, master ~7 dias)
@@ -276,7 +278,7 @@ const MIN = 60 * 1000;
 const PROVIDER_TTL_MS = {
   WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 5 * MIN,
   TopFilmes: 10 * MIN, Seudorama: 30 * MIN, OnePlayer: 30 * MIN,
-  Seekee: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
+  Seekee: 30 * MIN, Carnaval: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 60 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
@@ -418,6 +420,9 @@ function buildAddon() {
       // Seekee (v0.9.22): busca assinada -> ficha Cuevana -> HLS direto
       // dublado/legendado PT, resolvido fresco por request.
       { name: 'Seekee', fresh: true, run: () => seekee.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      // Carnaval (v0.9.24): film-api do CarnavalFlicks -> HLS direto
+      // dublado PT ate 1080p; excecao aprovada pelo Davi (ver provider).
+      { name: 'Carnaval', fresh: true, run: () => carnaval.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
     const allStreams = allResults.flat();

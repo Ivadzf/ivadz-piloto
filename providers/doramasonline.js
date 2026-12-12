@@ -46,6 +46,7 @@
 // Retry no JSON do booonceivu (500/502/503) por causa do 500 visto.
 
 const { resolutionFromTs } = require('../lib/h264');
+const probeCache = require('../lib/probecache');
 
 const BASE = 'https://doramasonline.net';
 const AJAX_URL = BASE + '/wp-admin/admin-ajax.php';
@@ -174,13 +175,16 @@ function qualityFallback(label) {
 
 // Valida o master (#EXTM3U) e lê a qualidade do SPS do 1º segmento.
 // Devolve {quality, segments, masterOk}.
-async function probeQuality(masterUrl, referer) {
+async function probeQuality(masterUrl, referer, cacheKey) {
   try {
     const mres = await fetchTimeout(masterUrl, { headers: { 'User-Agent': UA, Referer: referer } });
     const master = await mres.text();
     if (!mres.ok || !master.startsWith('#EXTM3U')) return { quality: 'Auto', segments: 0, masterOk: false };
     const segLines = master.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#') && /\.ts(\?|$)/i.test(l));
     if (!segLines.length) return { quality: 'Auto', segments: 0, masterOk: true };
+    // v0.9.23: qualidade já conhecida — pula o Range de 64 KB (banda).
+    const cachedQuality = cacheKey ? probeCache.get(cacheKey) : null;
+    if (cachedQuality) return { quality: cachedQuality, segments: segLines.length, masterOk: true };
     const firstSeg = new URL(segLines[0], masterUrl).toString();
     const sres = await fetchTimeout(firstSeg, {
       headers: { 'User-Agent': UA, Referer: masterUrl, Range: 'bytes=0-65535' },
@@ -188,7 +192,9 @@ async function probeQuality(masterUrl, referer) {
     if (!sres.ok && sres.status !== 206) return { quality: 'Auto', segments: segLines.length, masterOk: true };
     const buf = Buffer.from(await sres.arrayBuffer());
     const res = resolutionFromTs(buf);
-    return { quality: qualityFromHeight(res && res.height), segments: segLines.length, masterOk: true };
+    const quality = qualityFromHeight(res && res.height);
+    if (cacheKey) probeCache.set(cacheKey, quality);
+    return { quality, segments: segLines.length, masterOk: true };
   } catch (err) {
     console.error('[DoramaOnline] probe de qualidade falhou:', err && err.message ? err.message : err);
     return { quality: 'Auto', segments: 0, masterOk: false };
@@ -247,7 +253,8 @@ async function resolveOption(episodeUrl, option) {
   const out = [];
   for (const media of data.midias) {
     if (!media || typeof media.url !== 'string' || !/^https:\/\//.test(media.url)) continue;
-    const probe = await probeQuality(media.url, episodeUrl);
+    const probe = await probeQuality(media.url, episodeUrl,
+      'dorama:' + episodeUrl + ':' + audio + ':' + String(media.qualidade || ''));
     if (!probe.masterOk) continue;
     const quality = probe.quality !== 'Auto' ? probe.quality : qualityFallback(media.qualidade);
     out.push({ videoUrl: media.url, quality, audio, subtitles: subs });

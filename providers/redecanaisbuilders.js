@@ -31,6 +31,7 @@
 // O caminho direto (vid por TMDB id) não tem essa limitação.
 
 const { parseSps, removeEmulationPrevention } = require('../lib/h264');
+const probeCache = require('../lib/probecache');
 
 const BASE = 'https://redecanais.builders';
 const UA =
@@ -107,7 +108,23 @@ function resolutionFromAvcc(buf) {
 // content-type não-vídeo ou sem ftyp) descarta a stream; erro de rede/
 // timeout NÃO descarta (o resolve já devolveu ok:true com src — mesmo
 // padrão do TopFilmes).
-async function probeMp4(url) {
+async function probeMp4(url, cacheKey) {
+  // v0.9.23: qualidade já conhecida deste vid/áudio — valida com
+  // Range de 1 byte em vez de baixar 64 KB (banda da Render).
+  const cachedQuality = cacheKey ? probeCache.get(cacheKey) : null;
+  if (cachedQuality) {
+    try {
+      const res = await fetchTimeout(url, {
+        method: 'GET',
+        headers: { 'User-Agent': UA, Range: 'bytes=0-0' },
+      }, PROBE_TIMEOUT_MS);
+      try { if (res.body) await res.body.cancel(); } catch (_) {}
+      if (res.status >= 400) return { ok: false };
+      return { ok: true, quality: cachedQuality };
+    } catch (_) {
+      return { ok: true, quality: cachedQuality };
+    }
+  }
   try {
     const res = await fetchTimeout(url, {
       method: 'GET',
@@ -120,7 +137,9 @@ async function probeMp4(url) {
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length < 12 || buf.toString('latin1', 4, 8) !== 'ftyp') return { ok: false };
     const res2 = resolutionFromAvcc(buf);
-    return { ok: true, quality: qualityFromHeight(res2 && res2.height) };
+    const quality = qualityFromHeight(res2 && res2.height);
+    if (cacheKey) probeCache.set(cacheKey, quality);
+    return { ok: true, quality };
   } catch (err) {
     console.error('[RedeCanaisBuilders] probe falhou (mantendo stream):', err && err.message ? err.message : err);
     return { ok: true, quality: 'Auto' };
@@ -140,7 +159,7 @@ async function resolveVid(vid, audio) {
     return null;
   }
   if (!json || json.ok !== true || typeof json.src !== 'string' || !json.src) return null;
-  const probe = await probeMp4(json.src);
+  const probe = await probeMp4(json.src, 'builders:' + vid + ':' + audio);
   if (!probe.ok) return null;
   return { url: json.src, quality: probe.quality };
 }

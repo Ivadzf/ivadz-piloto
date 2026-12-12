@@ -39,6 +39,7 @@
 // Cinemeta ("City of God") e a busca não acha; com a chave, funciona.
 
 const { resolutionFromTs } = require('../lib/h264');
+const probeCache = require('../lib/probecache');
 
 const BASE = 'https://topflix.actor';
 const UA =
@@ -152,13 +153,18 @@ function qualityFromHeight(h) {
   return Math.round(h) + 'p';
 }
 
-async function probeQuality(masterUrl, pageUrl) {
+async function probeQuality(masterUrl, pageUrl, cacheKey) {
   try {
     const mres = await fetchTimeout(masterUrl, { headers: { 'User-Agent': UA, Referer: pageUrl } });
     const master = await mres.text();
     if (!mres.ok || !master.startsWith('#EXTM3U')) return { quality: 'Auto', segments: 0, masterOk: false };
     const segLines = master.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#') && /\.ts(\?|$)/i.test(l));
     if (!segLines.length) return { quality: 'Auto', segments: 0, masterOk: true };
+    // v0.9.23: qualidade já conhecida deste título/versão — pula o
+    // Range de 64 KB do 1º segmento (banda da Render). O master acima
+    // já validou que a stream está viva.
+    const cachedQuality = cacheKey ? probeCache.get(cacheKey) : null;
+    if (cachedQuality) return { quality: cachedQuality, segments: segLines.length, masterOk: true };
     const firstSeg = new URL(segLines[0], masterUrl).toString();
     const sres = await fetchTimeout(firstSeg, {
       headers: { 'User-Agent': UA, Referer: pageUrl, Range: 'bytes=0-65535' },
@@ -166,7 +172,9 @@ async function probeQuality(masterUrl, pageUrl) {
     if (!sres.ok && sres.status !== 206) return { quality: 'Auto', segments: segLines.length, masterOk: true };
     const buf = Buffer.from(await sres.arrayBuffer());
     const res = resolutionFromTs(buf);
-    return { quality: qualityFromHeight(res && res.height), segments: segLines.length, masterOk: true };
+    const quality = qualityFromHeight(res && res.height);
+    if (cacheKey) probeCache.set(cacheKey, quality);
+    return { quality, segments: segLines.length, masterOk: true };
   } catch (err) {
     console.error('[TopFlix] probe de qualidade falhou:', err && err.message ? err.message : err);
     return { quality: 'Auto', segments: 0, masterOk: false };
@@ -254,7 +262,8 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     if (!uniq.length) return [];
     // 4. Valida o master e lê a qualidade de cada versão (em paralelo).
     const probed = await Promise.all(uniq.map(async (v) => {
-      const probe = await probeQuality(v.videoUrl, hit.url);
+      const probe = await probeQuality(v.videoUrl, hit.url,
+        'topflix:' + itemId + ':' + v.audio + ':' + (mediaType === 'tv' ? (Number(season)||1) + 'x' + (Number(episode)||1) : 'filme'));
       if (!probe.masterOk) return null;
       const stream = {
         name: 'TopFlix',

@@ -75,6 +75,16 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.23: pacote de economia de banda (go do Davi em 2026-12-12 —
+// teto grátis da Render 5 GB/mês, Service-Initiated crescendo
+// ~130 MB/dia): (1) cache curto POR PROVIDER p/ os "frescos", com TTL
+// conservador frente à vida do token de cada um (ver PROVIDER_TTL_MS)
+// — antes eles rodavam em TODA lista, mesmo com a base em cache;
+// (2) cache de qualidade dos probes de 64 KB (lib/probecache.js —
+// TopFlix/DoramaOnline/RedeCanaisBuilders não baixam 64 KB de vídeo
+// por lista p/ ler o SPS); (3) dedupe de requisições simultâneas do
+// mesmo título. Resultado vazio cacheia só 2 min; erro/timeout não
+// cacheia. Fluxo TMDB e formatador intactos.
 // v0.9.20: rota do proxy DESMONTADA (2026-12-11): mesmo com os
 // providers de proxy desativados, URLs antigas do PobreFlix (listas
 // de antes da v0.9.19) continuavam tocando pelo /proxy e gastando
@@ -210,7 +220,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.22',
+  version: '0.9.23',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -241,8 +251,44 @@ const DISABLED_PROVIDERS = new Set([
   'FilmeFlix', 'Pomfy', 'Kairou', 'HypeFlixVIP', 'Streamberry',
   'MegaFilmesHD50', 'MegaEmbed', 'CNVS',
 ]);
-// "<type>:<id>" -> { at, streams }
-const cache = new Map();
+// v0.9.23: cache POR PROVIDER (substitui o cache compartilhado da base):
+// "<Provider>:<type>:<id>" -> { at, streams } (streams já normalizadas).
+// TTL por provider, conservador frente à vida do token/URL de cada um
+// (confirmado nos comentários de cada provider):
+//   WatchPlay 4 min (assinatura nginx de 10 min)
+//   FSHD 5 min (video_url token de vida curta, duração não provada)
+//   Cinegratis 5 min (token de segmento opaco, estabilidade não provada)
+//   TopFilmes 10 min (URL /direct com ?expires=, duração não provada)
+//   Seudorama 30 min (expire= do Google Video em horas)
+//   OnePlayer 30 min (MP4 estável sem token; segmento do caminho pode
+//     rotacionar um dia — 30 min limita o estrago)
+//   Seekee 30 min (HLS Cuevana sem expires conhecido)
+//   TopFlix 60 min (segmentos assinados ~3 h)
+//   RedeCanaisBuilders 60 min (URL R2 assinada 5 h)
+//   DoramaOnline 60 min (segmentos ~40 h, master ~7 dias)
+//   desativados, p/ quando reativarem: FilmeFlix 10 min (Abyss),
+//     Pomfy 5 min (master 15 min), Kairou 4 min (mediaToken curto),
+//     HypeFlixVIP 30 min (master ~2 h), Streamberry/MegaFilmesHD50
+//     60 min (master ~3 h), MegaEmbed 60 min (e=14400 = 4 h),
+//     CNVS 5 min (token por request)
+// Quem não está no mapa usa CACHE_TTL_MS (30 min, URL estável).
+const MIN = 60 * 1000;
+const PROVIDER_TTL_MS = {
+  WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 5 * MIN,
+  TopFilmes: 10 * MIN, Seudorama: 30 * MIN, OnePlayer: 30 * MIN,
+  Seekee: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
+  DoramaOnline: 60 * MIN,
+  FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
+  HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
+  MegaEmbed: 60 * MIN, CNVS: 5 * MIN,
+};
+// Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
+// mas repetir a busca inteira a cada lista também gasta banda.
+const EMPTY_TTL_MS = 2 * MIN;
+const providerCache = new Map();
+// Dedupe (v0.9.23): "<type>:<id>" -> Promise da lista em andamento.
+// Duas requisições simultâneas do mesmo título compartilham o trabalho.
+const inflight = new Map();
 // v0.9.3 (fix do 504): cache de meta separado, TTL 24 h — guarda SÓ o
 // `info` do resolveInfo (tmdbId/título/ano/idioma), nunca URLs de stream.
 // O cache de streams de 10 min já guarda o display junto; o de meta só
@@ -262,83 +308,93 @@ function withTimeout(promise, ms, name) {
 function buildAddon() {
   const builder = new addonBuilder(MANIFEST);
 
-  builder.defineStreamHandler(async ({ type, id }) => {
-    const m = /^(tt\d+)(?::(\d+):(\d+))?$/.exec(String(id || ''));
-    if (!m || (type !== 'movie' && type !== 'series')) return { streams: [] };
-    const imdbId = m[1];
-    const season = m[2] ? parseInt(m[2], 10) : undefined;
-    const episode = m[3] ? parseInt(m[3], 10) : undefined;
+  // v0.9.23: o trabalho de montar a lista mora em computeStreams; o
+  // handler só valida o id e faz o dedupe de requisições simultâneas.
+  async function computeStreams(type, id, imdbId, season, episode) {
     const mediaType = type === 'series' ? 'tv' : 'movie';
     const cacheKey = type + ':' + id;
-
     const started = Date.now();
-
-    // Cache compartilhado (10 min) guarda SÓ os providers de URL estável.
-    // WatchPlay, FSHD, FilmeFlix, Pomfy, TopFlix, TopFilmes, Seudorama,
-    // DoramaOnline, Kairou, HypeFlixVIP, RedeCanaisBuilders e Streamberry ficam fora: as URLs deles são tokens de vida
-    // curta (assinatura de 10 min no WatchPlay, video_url cifrado no
-    // FSHD, URLs Abyss no FilmeFlix, master com 15 min de vida no Pomfy,
-    // segmentos assinados com ~3 h no TopFlix, URL direta com ?expires=
-    // no TopFilmes, token do Blogger/Google Video no Seudorama, tokens
-    // assinados por episódio no DoramaOnline, mediaToken de vida curta
-    // no /api/proxy do Kairou, master assinado com ~2 h no HypeFlixVIP,
-    // URL assinada do R2 com ~5 h no RedeCanaisBuilders, master
-    // assinado com ~3 h no Streamberry), então uma URL guardada no cache pode
-    // expirar antes do uso (403 no play).
-    // Por isso o cache guarda também tmdbId/display — no acerto de cache
-    // os dois rodam frescos sem precisar resolver o meta de novo.
-    const cached = cache.get(cacheKey);
-    let baseStreams;
     let tmdbId;
     let display;
-    let freshStreams;
+
     // Roda uma lista de jobs em paralelo, cada um com o teto de
-    // PROVIDER_TIMEOUT_MS; `job.fresh` marca os frescos (log "(fresco)").
-    // Devolve um array de streams por job, na mesma ordem da lista.
+    // PROVIDER_TIMEOUT_MS. Antes de rodar, consulta o cache por
+    // provider (v0.9.23): acerto devolve as streams normalizadas sem
+    // gastar banda buscando ficha/probe de novo. Sucesso cacheia com
+    // o TTL do provider (vazio: EMPTY_TTL_MS); erro/timeout NÃO
+    // cacheia (a próxima lista tenta de novo).
     const runJobs = (jobs) => Promise.all(jobs.map(async (job) => {
+      const ttl = PROVIDER_TTL_MS[job.name] || CACHE_TTL_MS;
+      const pKey = job.name + ':' + cacheKey;
+      const hit = providerCache.get(pKey);
+      if (hit && Date.now() - hit.at < hit.ttl) {
+        console.log('[stream] ' + cacheKey + ' ' + job.name + ': cache (' + hit.streams.length + ' streams)');
+        return hit.streams.slice();
+      }
       const t0 = Date.now();
       try {
         const list = await withTimeout(Promise.resolve().then(job.run), PROVIDER_TIMEOUT_MS, job.name);
         const arr = Array.isArray(list) ? list : [];
         console.log('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ': ' + arr.length +
           ' streams em ' + (Date.now() - t0) + 'ms');
-        return arr.map((s) => toStremioStream(s, job.name, imdbId, display)).filter(Boolean);
+        const normalized = arr.map((st) => toStremioStream(st, job.name, imdbId, display)).filter(Boolean);
+        providerCache.set(pKey, {
+          at: Date.now(),
+          streams: normalized,
+          ttl: normalized.length ? ttl : EMPTY_TTL_MS,
+        });
+        return normalized.slice();
       } catch (err) {
         console.error('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ' falhou em ' + (Date.now() - t0) +
           'ms: ' + (err && err.message ? err.message : err));
         return [];
       }
     }));
-    // WatchPlay, FSHD, FilmeFlix, Pomfy, TopFlix, TopFilmes, Seudorama,
-    // DoramaOnline, Kairou, HypeFlixVIP, RedeCanaisBuilders e Streamberry: sempre frescos, fora do cache
-    // (URLs com token de vida curta — WatchPlay: assinatura de 10 min;
-    // FSHD: video_url cifrado que expira; FilmeFlix: URLs Abyss; Pomfy:
-    // master com 15 min de vida; TopFlix: segmentos assinados com ~3 h;
-    // TopFilmes: URL direta com ?expires=; Seudorama: token do Blogger
-    // e URLs do Google Video assinadas por request; DoramaOnline: tokens
-    // assinados por episódio; Kairou: mediaToken de vida curta no
-    // /api/proxy — v0.9.1, saiu do cache de 10 min; HypeFlixVIP:
-    // master assinado do vaiquecol com ~2 h — v0.9.4; RedeCanaisBuilders:
-    // URL assinada do R2 com ~5 h — v0.9.5; Streamberry: master assinado
-    // do Byse com ~3 h — v0.9.8); Cinegratis: tokens de segmento por request
-// — v0.9.9; MegaFilmesHD50: master assinado do Byse com ~3 h — v0.9.9;
-// MegaEmbed: URLs diretas com ?t=&s=&e=14400 — v0.9.12; CNVS: URL com
-// token por request — v0.9.13).
-    // Rodam a cada request, em paralelo, e entram por último.
-    // O FSHD resolve por IMDb id, que chega no 5º argumento (info.imdbId).
-    // O FilmeFlix busca por título+ano — chegam no 5º argumento via
-    // `display` (title/year do meta), que existe nos dois ramos (cache
-    // quente ou frio). O Pomfy resolve por TMDB id (1º argumento).
-    // O TopFlix busca por título+ano, como o FilmeFlix. O TopFilmes e o
-    // DoramaOnline buscam por título+ano, como o FilmeFlix. O Seudorama
-    // resolve por TMDB id (1º argumento), como o Pomfy. O Kairou usa o
-    // 5º argumento p/ o título (`{ title: display.title }` — o `info`
-    // do resolveInfo só existe no ramo de cache frio; o `display`
-    // existe nos dois ramos, e o provider só lê `.title` dele).
-    // O HypeFlixVIP busca por título+ano, como o FilmeFlix (filmes só).
-    // O RedeCanaisBuilders resolve por TMDB id (1º argumento), como o
-    // Pomfy — o vid é construtível (m<tmdb>.mp4 / e<tmdb>-<s>-<e>.mp4);
-    // a busca por título+ano é só fallback (5º argumento, como o FilmeFlix).
+
+    // Cache de meta (24 h) antes do resolveInfo — guarda só o `info`,
+    // nunca URLs de stream. No acerto, pula o Cinemeta (+TMDB).
+    const metaKey = type + ':' + imdbId;
+    const metaHit = metaCache.get(metaKey);
+    let info;
+    if (metaHit && Date.now() - metaHit.at < META_CACHE_TTL_MS) {
+      info = metaHit.info;
+      console.log('[stream] ' + cacheKey + ': meta em cache (tmdb=' + info.tmdbId + ')');
+    } else {
+      try {
+        info = await resolveInfo(imdbId, type);
+      } catch (err) {
+        console.error('[stream] ' + cacheKey + ': meta falhou: ' + (err && err.message ? err.message : err));
+        return { streams: [] };
+      }
+      metaCache.set(metaKey, { at: Date.now(), info });
+    }
+    tmdbId = info.tmdbId;
+    console.log('[stream] ' + cacheKey + ': tmdb=' + tmdbId + ' titulo="' + info.title +
+      '" ano=' + info.year + ' fonte=' + info.source);
+
+    // O que o formatador de streams precisa (ver lib/streams.js).
+    display = {
+      title: info.title,
+      year: info.year,
+      type: type,
+      season: season,
+      episode: episode,
+      originalLanguage: info.originalLanguage || null,
+    };
+
+    // Providers de URL estável (TTL padrão de 30 min no cache por
+    // provider) + "frescos" (TTL curto por provider — PROVIDER_TTL_MS).
+    // UMA leva só em paralelo, como desde a v0.9.3.
+    const cacheJobs = [
+      { name: 'MovieBox', run: () => moviebox.getStreams(tmdbId, mediaType, season, episode, info) },
+      { name: 'PrimeFlix', run: () => primeflix.getStreams(tmdbId, mediaType, season, episode, info) },
+      { name: 'BRFlix', run: () => brflix.getStreams(tmdbId, mediaType, season, episode, info) },
+      { name: 'CineAgora', run: () => cineagora.getStreams(tmdbId, mediaType, season, episode, info) },
+      { name: 'EmbedMovies', run: () => embedmovies.getStreams(tmdbId, mediaType, season, episode, info) },
+      { name: 'RedeFlix', run: () => redeflix.getStreams(tmdbId, mediaType, season, episode, info) },
+      { name: 'PobreFlixDirect', run: () => pobreflixdirect.getStreams(tmdbId, mediaType, season, episode, info) },
+    ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
+
     const makeFreshJobs = () => [
       { name: 'WatchPlay', fresh: true, run: () => watchplay.getStreams(tmdbId, mediaType, season, episode) },
       { name: 'FSHD', fresh: true, run: () => fshd.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
@@ -363,84 +419,14 @@ function buildAddon() {
       // dublado/legendado PT, resolvido fresco por request.
       { name: 'Seekee', fresh: true, run: () => seekee.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
-    if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
-      baseStreams = cached.streams;
-      tmdbId = cached.tmdbId;
-      display = cached.display;
-      console.log('[stream] ' + cacheKey + ': cache (' + baseStreams.length + ' streams)');
-    } else {
-      // v0.9.3 (d): cache de meta (24 h) antes do resolveInfo — guarda
-      // só o `info`, nunca URLs de stream. No acerto, pula o Cinemeta
-      // (+TMDB, quando há chave) e economiza ~0,5–2 s no frio.
-      const metaKey = type + ':' + imdbId;
-      const metaHit = metaCache.get(metaKey);
-      let info;
-      if (metaHit && Date.now() - metaHit.at < META_CACHE_TTL_MS) {
-        info = metaHit.info;
-        console.log('[stream] ' + cacheKey + ': meta em cache (tmdb=' + info.tmdbId + ')');
-      } else {
-        try {
-          info = await resolveInfo(imdbId, type);
-        } catch (err) {
-          console.error('[stream] ' + cacheKey + ': meta falhou: ' + (err && err.message ? err.message : err));
-          return { streams: [] };
-        }
-        metaCache.set(metaKey, { at: Date.now(), info });
-      }
-      tmdbId = info.tmdbId;
-      console.log('[stream] ' + cacheKey + ': tmdb=' + tmdbId + ' titulo="' + info.title +
-        '" ano=' + info.year + ' fonte=' + info.source);
+    const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
+    const allStreams = allResults.flat();
 
-      // O que o formatador de streams precisa para montar o título em 3 linhas
-      // (ver lib/streams.js): título, ano, tipo e, p/ séries, temporada/episódio.
-      // originalLanguage alimenta a bandeira do idioma original no cartão
-      // (Legendado/Original — v0.9.1); vem do TMDB quando a chave existe.
-      display = {
-        title: info.title,
-        year: info.year,
-        type: type,
-        season: season,
-        episode: episode,
-        originalLanguage: info.originalLanguage || null,
-      };
-
-      const cacheJobs = [
-        { name: 'MovieBox', run: () => moviebox.getStreams(tmdbId, mediaType, season, episode, info) },
-        { name: 'PrimeFlix', run: () => primeflix.getStreams(tmdbId, mediaType, season, episode, info) },
-        { name: 'BRFlix', run: () => brflix.getStreams(tmdbId, mediaType, season, episode, info) },
-        { name: 'CineAgora', run: () => cineagora.getStreams(tmdbId, mediaType, season, episode, info) },
-        { name: 'EmbedMovies', run: () => embedmovies.getStreams(tmdbId, mediaType, season, episode, info) },
-        { name: 'RedeFlix', run: () => redeflix.getStreams(tmdbId, mediaType, season, episode, info) },
-        { name: 'PobreFlixDirect', run: () => pobreflixdirect.getStreams(tmdbId, mediaType, season, episode, info) },
-      ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
-
-      // v0.9.3 (a): UMA leva só — os 7 de cache + os 15 frescos no mesmo
-      // Promise.all, em vez de `await` na fase de cache e depois `await`
-      // na fase fresh (as fases se somavam e o frio dava 504). O cache
-      // continua guardando SÓ os 7 de cache (índices 0..6); os frescos
-      // (índices 7..21) nunca entram no cache.
-      const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
-      baseStreams = allResults.slice(0, cacheJobs.length).flat();
-      freshStreams = allResults.slice(cacheJobs.length).flat();
-      cache.set(cacheKey, { at: Date.now(), streams: baseStreams, tmdbId, display });
-    }
-
-    // Ramo quente: a base veio do cache de 10 min; só os 15 frescos rodam.
-    // (No ramo frio eles já rodaram na leva única, junto com os 6 de cache.)
-    if (freshStreams === undefined) {
-      freshStreams = (await runJobs(makeFreshJobs())).flat();
-    }
-
-    // v0.4.1 (ideia do Davi): Dublado primeiro, depois Legendado, depois
-    // Original, por último outros idiomas — sem tocar no cache nem no
-    // formato do cartão (a ordenação acontece na saída, a cada request).
-    const streams = sortStreamsByAudio(baseStreams.concat(freshStreams), display);
-    // Card do Discord (2026-12-09, aprovado pelo Davi; no TOPO desde a
-    // v0.9.12, por pedido dele): entra sempre em PRIMEIRO, antes do sort
-    // por áudio — o unshift é depois do sort, então não mexe na ordem
-    // das fontes e fica fora do cache (montado a cada request). Não é
-    // stream de vídeo: é um externalUrl — o Nuvio/Stremio abre o
-    // convite no navegador (mesmo padrão do BXStreams).
+    // Dublado primeiro, depois Legendado, depois Original (v0.4.1) —
+    // ordenação na saída, a cada request, sem tocar no cache.
+    const streams = sortStreamsByAudio(allStreams, display);
+    // Card do Discord no TOPO (v0.9.12): unshift depois do sort, fora
+    // do cache (montado a cada request).
     streams.unshift({
       name: '👑 King Cine | Servidor Discord',
       title: '💬 Entre no servidor do King Cine\n💬 Fique por dentro das notícias e atualizações\nhttps://discord.gg/MSRnMBA6Cr',
@@ -449,6 +435,30 @@ function buildAddon() {
     console.log('[stream] ' + cacheKey + ': total ' + streams.length +
       ' streams em ' + (Date.now() - started) + 'ms');
     return { streams };
+  }
+
+  builder.defineStreamHandler(async ({ type, id }) => {
+    const m = /^(tt\d+)(?::(\d+):(\d+))?$/.exec(String(id || ''));
+    if (!m || (type !== 'movie' && type !== 'series')) return { streams: [] };
+    const imdbId = m[1];
+    const season = m[2] ? parseInt(m[2], 10) : undefined;
+    const episode = m[3] ? parseInt(m[3], 10) : undefined;
+    // Dedupe (v0.9.23): requisição simultânea do mesmo título espera
+    // a que já está rodando em vez de disparar os providers de novo.
+    const key = type + ':' + id;
+    const pending = inflight.get(key);
+    if (pending) {
+      console.log('[stream] ' + key + ': dedupe (aguardando requisição em andamento)');
+      const result = await pending;
+      return { streams: result.streams.slice() };
+    }
+    const promise = computeStreams(type, id, imdbId, season, episode);
+    inflight.set(key, promise);
+    try {
+      return await promise;
+    } finally {
+      inflight.delete(key);
+    }
   });
 
   return builder;

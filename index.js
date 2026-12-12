@@ -201,6 +201,7 @@ const megafilmeshd50 = require('./providers/megafilmeshd50');
 const megaembed = require('./providers/megaembed');
 const cnvs = require('./providers/cnvs');
 const oneplayer = require('./providers/oneplayer');
+const seekee = require('./providers/seekee');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
@@ -209,7 +210,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.21',
+  version: '0.9.22',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -358,6 +359,9 @@ function buildAddon() {
       // OnePlayer (v0.9.21): MP4 direto dublado resolvido pela página do
       // player a cada request (segmento do caminho pode rotacionar).
       { name: 'OnePlayer', fresh: true, run: () => oneplayer.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
+      // Seekee (v0.9.22): busca assinada -> ficha Cuevana -> HLS direto
+      // dublado/legendado PT, resolvido fresco por request.
+      { name: 'Seekee', fresh: true, run: () => seekee.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
       baseStreams = cached.streams;

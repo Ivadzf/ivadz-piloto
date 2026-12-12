@@ -574,6 +574,67 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
+  // ROTA TEMPORÁRIA DE PROBE — PipocaTube (2026-12-12, go do Davi).
+  // Título FIXO (Cidade de Deus, 2002), sem parâmetros do usuário:
+  // não é proxy aberto. Testa se o IP deste host passa no host de
+  // mídia do pipocatube.site (da VM a mídia deu 403 Cloudflare).
+  // Responde só status por etapa + host/content-type da mídia;
+  // nunca devolve streamUrl nem token. REMOVER após o veredito.
+  app.get('/_probe-pipoca', async (req, res) => {
+    const out = { probe: 'pipocatube', titulo: 'Cidade de Deus (2002)' };
+    const headers = {
+      'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36',
+      'X-Requested-With': 'com.pipoca.tube',
+    };
+    const get = (url, extra) => fetch(url, {
+      headers: { ...headers, ...(extra || {}) },
+      signal: AbortSignal.timeout(8000),
+      redirect: 'follow',
+    });
+    try {
+      // 1) Busca JSON e escolha do hit de 2002.
+      const rBusca = await get('https://pipocatube.site/api/search.php?q=' + encodeURIComponent('Cidade de Deus'));
+      out.busca = rBusca.status;
+      const busca = await rBusca.json().catch(() => null);
+      const hit = ((busca && busca.results) || []).find((h) => String(h.year) === '2002' && /filme/i.test(h.type || ''));
+      if (!hit) { out.erro = 'hit 2002 nao encontrado na busca'; return res.json(out); }
+      out.hit = { id: hit.id, ano: hit.year, tipo: hit.type };
+      // 2) Ficha (rótulos de áudio/qualidade, se houver).
+      const rFicha = await get('https://pipocatube.site/pages/detalhes.php?id=' + hit.id + '&type=filme');
+      out.ficha = rFicha.status;
+      const fichaHtml = await rFicha.text().catch(() => '');
+      // 3) Player e streamUrl do SECURE_CONFIG (não devolvida).
+      const playerUrl = 'https://pipocatube.site/player/player.php?id=' + hit.id + '&type=filme';
+      const rPlayer = await get(playerUrl);
+      out.player = rPlayer.status;
+      const playerHtml = await rPlayer.text().catch(() => '');
+      const mUrl = playerHtml.match(/streamUrl\s*:\s*"([^"]+)"/) || playerHtml.match(/"streamUrl"\s*:\s*"([^"]+)"/);
+      const mTmdb = playerHtml.match(/tmdbId\s*:\s*"?(\d+)"?/);
+      out.tmdbConfere = !!(mTmdb && mTmdb[1] === '598');
+      const rotulos = (html) => ({
+        dublado: /dublado/i.test(html),
+        legendado: /legendado/i.test(html),
+        q1080: /1080p/i.test(html),
+        q720: /720p/i.test(html),
+        hd: /\bHD\b/.test(html),
+      });
+      out.rotulosFicha = rotulos(fichaHtml);
+      out.rotulosPlayer = rotulos(playerHtml);
+      if (!mUrl) { out.erro = 'streamUrl nao encontrada no player'; return res.json(out); }
+      const streamUrl = mUrl[1].replace(/\\\//g, '/');
+      try { out.midiaHost = new URL(streamUrl).host; } catch { out.midiaHost = null; }
+      // 4) Mídia: Range 0-0, sem baixar o vídeo.
+      const rMidia = await get(streamUrl, { Range: 'bytes=0-0', Referer: playerUrl });
+      out.midia = rMidia.status;
+      out.midiaContentType = rMidia.headers.get('content-type');
+      out.midiaContentRange = rMidia.headers.get('content-range');
+      if (rMidia.body) rMidia.body.cancel().catch(() => {});
+      return res.json(out);
+    } catch (e) {
+      out.erro = String((e && e.message) || e).slice(0, 200);
+      return res.json(out);
+    }
+  });
   // Proxy de mídia DESMONTADO na v0.9.20 (ver changelog no topo):
   // nenhum provider ativo usa proxy e URLs antigas ainda gastavam
   // egress na Render. P/ remontar: app.use(proxyRouter);

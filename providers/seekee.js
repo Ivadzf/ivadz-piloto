@@ -35,7 +35,7 @@
 const crypto = require('node:crypto');
 
 const UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
-const MIRRORS = ['es.cuevana4br.com', 'play.cuevana19.com', 'flixlat.com', 'latino.solo-latino.com', 'video.playspelis.com', 'www3.dramasfree.com', 'ww20.321moviesfree.com'];
+const MIRRORS = ['es.cuevana4br.com', 'play.cuevana19.com', 'flixlat.com', 'latino.solo-latino.com', 'video.playspelis.com', 'www3.dramasfree.com', 'ww20.321moviesfree.com', 'peliculaplay.com', 'ver.123pelicula.com'];
 const SEARCH_URL = 'https://h5-api.otv.cc/quan/h5/search/search';
 const TIMEOUT_MS = 8000;
 // Módulo RSA público do protocolo do app (fonte pública do provider).

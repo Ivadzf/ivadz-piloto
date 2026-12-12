@@ -3,10 +3,10 @@
 // GUIREPO-PROVIDERS-ANALISE.md §8.
 //
 // Séries (provado com curl, BB 1x1 — 720p Dublado):
-//   GET /serie/<imdb>/<s>/<e> -> data-contentid do episódio
-//   POST /api/options {content_id, content_type: 2} -> options [{ID, type}]
+//   GET /serie/<tmdb>/<s>/<e> -> data-contentid do episódio
+//   POST /api/options {content_id, content_type: "2"} -> options [{ID, type}]
 //     (type 1 = Dublado, 2 = Legendado)
-//   POST /api/players {content_info, content_type: 2, video_id} -> video_url
+//   POST /api/players {content_info, content_type: "2", video_id} -> video_url
 //   GET video_url -> redirect JS p/ o player (host efêmero)
 //   GET página do player -> packer JS com videoUrl "/hls/<vhash>/master.txt"
 //   A URL final é o master.txt (HLS 720p, segmentos TS disfarçados de .jpg).
@@ -15,16 +15,32 @@
 // 206 e MP4 válido):
 //   GET /filme/<imdb> -> CONTENT_INFO, CONTENT_TYPE e as opções já no HTML
 //     (server-selector data-id/data-lang; lang 1 = Dublado, 2 = Legendado)
-//   POST /api/players {content_info, content_type: 1, video_id} -> video_url
+//   POST /api/players {content_info, content_type: "1", video_id} -> video_url
 //   GET video_url -> redirect JS p/ o player Abyss (abyssplayer.com)
 //   GET página do Abyss -> blob `datas` -> decrypt (lib/abyss.js) -> URL
 //     direta da mídia (MP4 720p; rota legacy como fallback).
 //
-// O video_url do FSHD é um token de vida curta — o provider é resolvido
-// fresco a cada request, fora do cache de 10 min (mesmo padrão do
-// WatchPlay, ver index.js). Hosts efêmeros são extraídos em runtime,
-// nunca hardcodados. Título sem fonte no FSHD (ex.: Cidade de Deus,
-// 404) devolve [], sem quebrar o pedido.
+// O video_url do FSHD é um token de vida curta — cache curto por
+// provider no index.js (FSHD: 5 min; v0.9.23). Hosts efêmeros são
+// extraídos em runtime, nunca hardcodados. Título sem fonte no FSHD
+// (ex.: Cidade de Deus, 404) devolve [], sem quebrar o pedido.
+//
+// v0.9.25 (correção de instabilidade, go do Davi 2026-12-12 — ver
+// FSHD-INSTABILIDADE.md): no King Cine as streams apareciam e sumiam,
+// enquanto no plugin (celular, IP próprio) ficavam. Causas tratadas:
+//   1. Falha transitória (429/403/5xx/timeout/rede/redirect/player)
+//      NÃO vira mais []: o provider LANÇA o erro e o handler não
+//      cacheia erro — antes o [] era cacheado por 2 min e escondia
+//      o FSHD mesmo depois de a fonte voltar. [] só em vazio
+//      legítimo (página 404, sem contentid, sem opções).
+//   2. Log por etapa (status + tempo, sem URL/token) p/ diagnosticar
+//      em produção onde a cadeia quebra.
+//   3. Requisição igual à do plugin: TMDB ID na rota da série (com
+//      fallback IMDb), content_type como string e headers completos
+//      (Origin, X-Requested-With, Accept) nas chamadas ao fshd.link.
+//   4. Validação do master suavizada: se baixar o master falhar, a
+//      stream é entregue mesmo assim (qualidade fallback 720p), como
+//      o plugin faz — a validação vira só leitura de resolução/log.
 
 const { resolveAbyssMedia, buildAbyssMediaUrls } = require('../lib/abyss');
 const { proxyMp4Url } = require('../lib/proxy');
@@ -34,6 +50,18 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const FETCH_TIMEOUT_MS = 10000;
 
+// Headers no formato do plugin (v0.9.25): o fshd.link recebe Origin,
+// X-Requested-With e Accept, como um XHR de navegador de verdade.
+const SITE_HEADERS = {
+  Accept: 'application/json, text/javascript, */*; q=0.01',
+  Origin: BASE,
+  'X-Requested-With': 'XMLHttpRequest',
+};
+const PAGE_HEADERS = {
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+};
+
 function fetchWithTimeout(url, options, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || FETCH_TIMEOUT_MS);
@@ -41,20 +69,46 @@ function fetchWithTimeout(url, options, timeoutMs) {
     .finally(() => clearTimeout(timer));
 }
 
-async function fetchText(url, headers, timeoutMs) {
-  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': UA, ...headers } }, timeoutMs);
-  const text = await res.text();
-  return { status: res.status, text };
+// Log por etapa (v0.9.25): status e tempo, nunca URL/token.
+function logStage(kind, stage, status, t0) {
+  console.log('[FSHD] ' + kind + ' ' + stage + '=' + status + ' ' + (Date.now() - t0) + 'ms');
 }
 
-async function fetchJson(url, body, referer, timeoutMs) {
-  const res = await fetchWithTimeout(url, {
-    method: 'POST',
-    headers: { 'User-Agent': UA, 'Content-Type': 'application/json', Referer: referer },
-    body: JSON.stringify(body),
-  }, timeoutMs);
+async function fetchText(kind, stage, url, headers, timeoutMs) {
+  const t0 = Date.now();
+  try {
+    const res = await fetchWithTimeout(url, { headers: { 'User-Agent': UA, ...headers } }, timeoutMs);
+    const text = await res.text();
+    logStage(kind, stage, res.status, t0);
+    return { status: res.status, text };
+  } catch (err) {
+    logStage(kind, stage, 'erro-rede', t0);
+    throw err;
+  }
+}
+
+async function fetchJson(kind, stage, url, body, referer, timeoutMs) {
+  const t0 = Date.now();
+  let res;
+  try {
+    res = await fetchWithTimeout(url, {
+      method: 'POST',
+      headers: {
+        'User-Agent': UA, 'Content-Type': 'application/json', Referer: referer, ...SITE_HEADERS,
+      },
+      body: JSON.stringify(body),
+    }, timeoutMs);
+  } catch (err) {
+    logStage(kind, stage, 'erro-rede', t0);
+    throw err;
+  }
   const text = await res.text();
-  if (res.status !== 200) throw new Error(`HTTP ${res.status} em ${url}`);
+  logStage(kind, stage, res.status, t0);
+  if (res.status !== 200) {
+    const err = new Error(`HTTP ${res.status} em ${stage}`);
+    err.status = res.status;
+    throw err;
+  }
   return JSON.parse(text);
 }
 
@@ -134,16 +188,16 @@ function extractContentId(html, season, episode) {
 // --- Séries ---------------------------------------------------------------
 
 async function resolveSeriesPlayer(contentId, pageUrl, option) {
-  const pl = await fetchJson(BASE + '/api/players',
-    { content_info: contentId, content_type: 2, video_id: Number(option.ID) }, pageUrl);
+  const pl = await fetchJson('tv', 'players', BASE + '/api/players',
+    { content_info: contentId, content_type: '2', video_id: Number(option.ID) }, pageUrl);
   const videoUrl = pl && typeof pl.video_url === 'string' ? pl.video_url : '';
   if (!/^https?:\/\//.test(videoUrl)) throw new Error('video_url inválido no /api/players');
-  const vpage = await fetchText(videoUrl, { Referer: pageUrl });
+  const vpage = await fetchText('tv', 'video', videoUrl, { Referer: pageUrl, ...PAGE_HEADERS });
   if (vpage.status !== 200) throw new Error(`página do vídeo HTTP ${vpage.status}`);
   const redir = vpage.text.match(/window\.location\.href\s*=\s*["']([^"']+)["']/)?.[1] ||
     vpage.text.match(/location\.replace\(["']([^"']+)["']\)/)?.[1];
   if (!redir || !/^https?:\/\//.test(redir)) throw new Error('redirect p/ o player não achado');
-  const playerPage = await fetchText(redir, { Referer: videoUrl });
+  const playerPage = await fetchText('tv', 'player', redir, { Referer: videoUrl, ...PAGE_HEADERS });
   if (playerPage.status !== 200) throw new Error(`página do player HTTP ${playerPage.status}`);
   const masterPath = extractMasterPath(playerPage.text, redir);
   if (!masterPath) throw new Error('videoUrl não achado na página do player');
@@ -155,29 +209,52 @@ async function resolveSeriesPlayer(contentId, pageUrl, option) {
   return { masterUrl, playerUrl: redir };
 }
 
-async function getSeriesStreams(imdbId, season, episode) {
+async function getSeriesStreams(tmdbId, imdbId, season, episode) {
   const s = Number(season) || 1;
   const e = Number(episode) || 1;
-  const pageUrl = `${BASE}/serie/${imdbId}/${s}/${e}`;
-  const page = await fetchText(pageUrl, { Referer: BASE + '/' });
-  if (page.status === 404) return [];
-  if (page.status !== 200) throw new Error(`página da série HTTP ${page.status}`);
-  const contentId = extractContentId(page.text, s, e);
-  if (!contentId) return [];
-  const opt = await fetchJson(BASE + '/api/options',
-    { content_id: contentId, content_type: 2 }, pageUrl);
+  // v0.9.25: TMDB ID primeiro, como o plugin; IMDb é fallback se a
+  // rota TMDB der 404 ou vier sem contentid.
+  const ids = [];
+  if (tmdbId) ids.push(String(tmdbId));
+  if (imdbId && !ids.includes(imdbId)) ids.push(imdbId);
+  let pageUrl = null;
+  let contentId = null;
+  for (const id of ids) {
+    const url = `${BASE}/serie/${id}/${s}/${e}`;
+    const page = await fetchText('tv', 'page', url, { Referer: BASE + '/', ...PAGE_HEADERS });
+    if (page.status === 404) continue;
+    // 429/403/5xx na página é transitório: lança p/ não cachear vazio.
+    if (page.status !== 200) throw new Error(`página da série HTTP ${page.status}`);
+    contentId = extractContentId(page.text, s, e);
+    if (contentId) { pageUrl = url; break; }
+  }
+  if (!contentId) return []; // vazio legítimo: sem página/contentid
+  const opt = await fetchJson('tv', 'options', BASE + '/api/options',
+    { content_id: contentId, content_type: '2' }, pageUrl);
   const options = Array.isArray(opt.options) ? opt.options : [];
-  if (!options.length) return [];
+  if (!options.length) return []; // vazio legítimo: sem opções
   const streams = [];
+  const failures = [];
   await Promise.all(options.map(async (option) => {
     try {
       const audio = audioLabel(option.type);
       const { masterUrl, playerUrl } = await resolveSeriesPlayer(contentId, pageUrl, option);
-      // Valida o master (evita devolver stream morto): tem que ser #EXTM3U.
-      const master = await fetchText(masterUrl, { Referer: playerUrl });
-      if (master.status !== 200 || !master.text.startsWith('#EXTM3U')) return;
-      const res = master.text.match(/RESOLUTION=\d+x(\d+)/);
-      const quality = res ? res[1] + 'p' : '720p';
+      // v0.9.25: master só p/ ler a resolução. Se a validação falhar
+      // (host efêmero limitando o IP, lentidão), entrega a stream
+      // mesmo assim com qualidade fallback — como o plugin, que não
+      // valida. Antes, essa falha descartava a opção inteira.
+      let quality = '720p';
+      try {
+        const master = await fetchText('tv', 'master', masterUrl, { Referer: playerUrl });
+        if (master.status === 200 && master.text.startsWith('#EXTM3U')) {
+          const res = master.text.match(/RESOLUTION=\d+x(\d+)/);
+          if (res) quality = res[1] + 'p';
+        } else {
+          console.log('[FSHD] tv master não validou (HTTP ' + master.status + '), entregando mesmo assim');
+        }
+      } catch (err) {
+        console.log('[FSHD] tv master falhou (' + (err && err.message ? err.message : err) + '), entregando mesmo assim');
+      }
       streams.push({
         name: 'FSHD',
         title: audio,
@@ -189,26 +266,30 @@ async function getSeriesStreams(imdbId, season, episode) {
         headers: { 'User-Agent': UA, Referer: playerUrl },
       });
     } catch (err) {
+      failures.push(err);
       console.error('[FSHD] opção série falhou:', err && err.message ? err.message : err);
     }
   }));
+  // v0.9.25: havia opções mas nenhuma resolveu = falha transitória,
+  // não ausência. Lança p/ o handler não cachear o vazio por 2 min.
+  if (!streams.length && failures.length) throw failures[0];
   return streams;
 }
 
 // --- Filmes (Abyss) --------------------------------------------------------
 
 async function resolveMoviePlayer(contentInfo, contentType, pageUrl, option) {
-  const pl = await fetchJson(BASE + '/api/players',
-    { content_info: contentInfo, content_type: contentType, video_id: Number(option.id) }, pageUrl);
+  const pl = await fetchJson('movie', 'players', BASE + '/api/players',
+    { content_info: contentInfo, content_type: String(contentType), video_id: Number(option.id) }, pageUrl);
   const videoUrl = pl && typeof pl.video_url === 'string' ? pl.video_url : '';
   if (!/^https?:\/\//.test(videoUrl)) throw new Error('video_url inválido no /api/players');
-  const vpage = await fetchText(videoUrl, { Referer: pageUrl });
+  const vpage = await fetchText('movie', 'video', videoUrl, { Referer: pageUrl, ...PAGE_HEADERS });
   if (vpage.status !== 200) throw new Error(`página do vídeo HTTP ${vpage.status}`);
   const redir = vpage.text.match(/window\.location\.href\s*=\s*["']([^"']+)["']/)?.[1] ||
     vpage.text.match(/location\.replace\(["']([^"']+)["']\)/)?.[1];
   if (!redir || !/abyssplayer/i.test(redir)) throw new Error('redirect p/ o Abyss não achado');
   const playerUrl = redir.split('?')[0];
-  const ab = await fetchText(playerUrl, { Referer: videoUrl });
+  const ab = await fetchText('movie', 'player', playerUrl, { Referer: videoUrl, ...PAGE_HEADERS });
   if (ab.status !== 200 || ab.text.length < 1000) throw new Error(`página Abyss HTTP ${ab.status}`);
   const { data, media } = resolveAbyssMedia(ab.text);
   const urls = buildAbyssMediaUrls(media, data);
@@ -223,7 +304,7 @@ async function resolveMoviePlayer(contentInfo, contentType, pageUrl, option) {
 
 async function getMovieStreams(imdbId) {
   const pageUrl = `${BASE}/filme/${imdbId}`;
-  const page = await fetchText(pageUrl, { Referer: BASE + '/' });
+  const page = await fetchText('movie', 'page', pageUrl, { Referer: BASE + '/', ...PAGE_HEADERS });
   if (page.status === 404) return [];
   if (page.status !== 200) throw new Error(`página do filme HTTP ${page.status}`);
   const ci = page.text.match(/CONTENT_INFO\s*=\s*['"]?(\d+)/)?.[1];
@@ -233,20 +314,20 @@ async function getMovieStreams(imdbId) {
   let options = [...page.text.matchAll(/server-selector[^>]*data-id="(\d+)"[^>]*data-lang="(\d+)"/g)]
     .map((o) => ({ id: Number(o[1]), lang: Number(o[2]) }));
   if (!options.length) {
-    // Fallback: /api/options (mesmo formato das séries).
-    try {
-      const opt = await fetchJson(BASE + '/api/options',
-        { content_id: Number(ci), content_type: Number(ct) }, pageUrl);
-      options = (Array.isArray(opt.options) ? opt.options : [])
-        .map((o) => ({ id: Number(o.ID), lang: Number(o.type) }));
-    } catch (_) { /* sem opções */ }
+    // Fallback: /api/options (mesmo formato das séries). Falha aqui é
+    // transitória (429/5xx/rede): lança em vez de fingir vazio.
+    const opt = await fetchJson('movie', 'options', BASE + '/api/options',
+      { content_id: Number(ci), content_type: String(ct) }, pageUrl);
+    options = (Array.isArray(opt.options) ? opt.options : [])
+      .map((o) => ({ id: Number(o.ID), lang: Number(o.type) }));
   }
   if (!options.length) return [];
   const streams = [];
+  const failures = [];
   await Promise.all(options.map(async (option) => {
     try {
       const audio = audioLabel(option.lang);
-      const { urls, playerUrl, subtitles } = await resolveMoviePlayer(Number(ci), Number(ct), pageUrl, option);
+      const { urls, playerUrl, subtitles } = await resolveMoviePlayer(Number(ci), ct, pageUrl, option);
       const stream = {
         name: 'FSHD',
         title: audio,
@@ -262,22 +343,24 @@ async function getMovieStreams(imdbId) {
       if (subtitles) stream.subtitles = subtitles;
       streams.push(stream);
     } catch (err) {
+      failures.push(err);
       console.error('[FSHD] opção filme falhou:', err && err.message ? err.message : err);
     }
   }));
+  if (!streams.length && failures.length) throw failures[0];
   return streams;
 }
 
 async function getStreams(tmdbId, mediaType, season, episode, info) {
-  try {
-    const imdbId = info && typeof info.imdbId === 'string' ? info.imdbId : '';
-    if (!/^tt\d+$/.test(imdbId)) return [];
-    if (mediaType === 'tv') return await getSeriesStreams(imdbId, season, episode);
-    return await getMovieStreams(imdbId);
-  } catch (error) {
-    console.error('[FSHD] Erro:', error && error.message ? error.message : error);
-    return [];
+  const imdbId = info && typeof info.imdbId === 'string' ? info.imdbId : '';
+  // v0.9.25: erro transitório SOBE p/ o handler (que não cacheia
+  // erro). Antes tudo virava [] e o vazio ficava 2 min no cache.
+  if (mediaType === 'tv') {
+    if (!tmdbId && !/^tt\d+$/.test(imdbId)) return [];
+    return getSeriesStreams(tmdbId, imdbId, season, episode);
   }
+  if (!/^tt\d+$/.test(imdbId)) return [];
+  return getMovieStreams(imdbId);
 }
 
 module.exports = { getStreams };

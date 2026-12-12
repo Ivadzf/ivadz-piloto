@@ -42,6 +42,17 @@
 //      stream é entregue mesmo assim (qualidade fallback 720p), como
 //      o plugin faz — a validação vira só leitura de resolução/log.
 
+// v0.9.27 (OOM + 429 constante na Render, prints do Davi em
+// 2026-12-12): o /api/players passou a responder 429 em praticamente
+// TODA chamada sob uso real (IP compartilhado da Render), e como erro
+// não cacheia (v0.9.25), cada lista repetia page+options+players p/
+// falhar de novo — martelando a fonte, gastando banda/CPU e mantendo
+// o limite quente. Circuit breaker global do provider: ao tomar 429,
+// para de chamar a fonte por 10 min (retorna [] sem rede); depois,
+// UMA chamada de prova (meia-abertura) — se passar sem 429, fecha;
+// se tomar 429 de novo, reabre por mais 10 min. Não é cache de vazio
+// por título: é pausa global p/ o limite resetar.
+
 const { resolveAbyssMedia, buildAbyssMediaUrls } = require('../lib/abyss');
 const { proxyMp4Url } = require('../lib/proxy');
 
@@ -351,8 +362,78 @@ async function getMovieStreams(imdbId) {
   return streams;
 }
 
+// --- Circuit breaker (v0.9.27) -------------------------------------------
+// Estado global do provider (não por título): abertoAté = timestamp em
+// que a pausa termina; provando = já há uma chamada de prova em voo.
+const BREAKER_PAUSE_MS = 10 * 60 * 1000; // 10 min sem chamar a fonte
+const breaker = { openUntil: 0, probing: false, lastSkipLogAt: 0 };
+
+function is429(err) {
+  return !!err && (err.status === 429 || /\b429\b/.test(String(err.message || '')));
+}
+
+// Decide se esta chamada pode ir à rede. Aberto: não. Pausa vencida:
+// a primeira chamada vira prova (meia-abertura) e as outras esperam
+// o veredito retornando [] — sem fila, a próxima lista já pega o
+// estado novo.
+function breakerGate() {
+  const now = Date.now();
+  if (now < breaker.openUntil) {
+    if (now - breaker.lastSkipLogAt > 60 * 1000) {
+      breaker.lastSkipLogAt = now;
+      console.log('[FSHD] breaker aberto (429), pulando sem rede por mais ' +
+        Math.ceil((breaker.openUntil - now) / 1000) + 's');
+    }
+    return { allowed: false, probe: false };
+  }
+  if (breaker.openUntil > 0) {
+    if (breaker.probing) return { allowed: false, probe: false };
+    breaker.probing = true;
+    console.log('[FSHD] breaker meia-aberto: chamada de prova');
+    return { allowed: true, probe: true };
+  }
+  return { allowed: true, probe: false };
+}
+
+function breakerTrip() {
+  const wasOpen = Date.now() < breaker.openUntil;
+  breaker.openUntil = Date.now() + BREAKER_PAUSE_MS;
+  breaker.probing = false;
+  if (!wasOpen) {
+    console.log('[FSHD] breaker ABERTO: 429 da fonte, pausa de ' +
+      (BREAKER_PAUSE_MS / 60000) + ' min sem chamar o fshd.link');
+  }
+}
+
+function breakerSuccess(wasProbe) {
+  if (wasProbe) console.log('[FSHD] breaker FECHADO: prova passou sem 429');
+  breaker.openUntil = 0;
+  breaker.probing = false;
+}
+
+// Prova falhou por outro motivo (rede/5xx): não fecha nem reabre —
+// libera a próxima chamada p/ provar de novo.
+function breakerReleaseProbe() {
+  breaker.probing = false;
+}
+
 async function getStreams(tmdbId, mediaType, season, episode, info) {
   const imdbId = info && typeof info.imdbId === 'string' ? info.imdbId : '';
+  // Circuit breaker (v0.9.27): aberto = [] imediato, sem rede.
+  const gate = breakerGate();
+  if (!gate.allowed) return [];
+  try {
+    const streams = await getStreamsInner(tmdbId, mediaType, season, episode, imdbId);
+    breakerSuccess(gate.probe);
+    return streams;
+  } catch (err) {
+    if (is429(err)) breakerTrip();
+    else if (gate.probe) breakerReleaseProbe();
+    throw err;
+  }
+}
+
+async function getStreamsInner(tmdbId, mediaType, season, episode, imdbId) {
   // v0.9.25: erro transitório SOBE p/ o handler (que não cacheia
   // erro). Antes tudo virava [] e o vazio ficava 2 min no cache.
   if (mediaType === 'tv') {
@@ -366,4 +447,4 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
 module.exports = { getStreams };
 
 // Exportado só para testes em Node (não usado pelo addon).
-module.exports._test = { extractContentId, extractMasterPath, unpackPacker, audioLabel };
+module.exports._test = { extractContentId, extractMasterPath, unpackPacker, audioLabel, breaker, is429 };

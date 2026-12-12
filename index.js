@@ -75,6 +75,15 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.27: OOM na Render (instância morta 3x em 2026-12-12, teto
+// 512 MB) + FSHD tomando 429 em toda chamada. Correções: (1) circuit
+// breaker no FSHD (ver providers/fshd.js); (2) tetos de entradas nos
+// caches em memória — antes providerCache/metaCache cresciam sem
+// limite e entrada vencida nunca era apagada (só ignorada na
+// leitura), ou seja, vazamento lento garantido sob uso real;
+// (3) semáforo global de listas simultâneas — cada lista dispara 16
+// providers em paralelo e, na CPU 0.15 da Render, listas empilham
+// segurando HTMLs/DOMs/buffers até estourar a memória.
 // v0.9.26: VisionCine (visioncine.lol -> watch.brstream.cc, filmes
 // + séries 720p Dublado, casamento por IMDb ID — ver
 // providers/visioncine.js) e frameXTV (API por TMDB id, filmes +
@@ -231,7 +240,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.26',
+  version: '0.9.27',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -313,12 +322,95 @@ const inflight = new Map();
 const META_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
 const metaCache = new Map();
 
+// Tetos de memória (v0.9.27, teto da Render grátis = 512 MB; boot
+// ~86 MB de RSS medido): entrada do providerCache guarda as streams
+// normalizadas de 1 provider p/ 1 título (~1-2 KB); 3000 entradas
+// ≈ 180 títulos × 16 providers ≈ poucos MB. metaCache guarda só o
+// `info` (centenas de bytes); 2000 títulos. probecache já tinha teto
+// (2000, lib/probecache.js). Sem teto, os dois Maps cresciam p/
+// sempre: entrada vencida era ignorada na leitura, mas nunca apagada.
+const PROVIDER_CACHE_MAX = 3000;
+const META_CACHE_MAX = 2000;
+
+// Insere respeitando o teto: se passar, apaga as entradas mais
+// antigas (ordem de inserção do Map) até voltar a 90% do teto.
+// Re-inserir chave existente a move p/ o fim (mais recente).
+function cacheSet(map, key, value, max) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  if (map.size > max) {
+    const target = Math.floor(max * 0.9);
+    for (const k of map.keys()) {
+      if (map.size <= target) break;
+      map.delete(k);
+    }
+  }
+}
+
+// Varredura periódica: apaga vencidas mesmo sem leitura (antes elas
+// ficavam p/ sempre). unref p/ não segurar o processo no shutdown.
+const sweepTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of providerCache) {
+    if (now - v.at >= v.ttl) providerCache.delete(k);
+  }
+  for (const [k, v] of metaCache) {
+    if (now - v.at >= META_CACHE_TTL_MS) metaCache.delete(k);
+  }
+}, 10 * 60 * 1000);
+if (sweepTimer.unref) sweepTimer.unref();
+
 function withTimeout(promise, ms, name) {
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error('timeout de ' + ms + 'ms')), ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+// Semáforo global de listas (v0.9.27): cada lista dispara 16
+// providers em paralelo (dezenas de fetches segurando HTML/JSON/DOM).
+// Sem limite, N usuários simultâneos = N× isso empilhado na CPU 0.15
+// da Render — listas de 55 s medidas localmente com 10 simultâneas e
+// OOM em produção. Teto de 4 listas computando ao mesmo tempo; o
+// resto espera numa fila curta (quem espera demais provavelmente já
+// desistiu no player — devolve vazio em vez de derrubar a instância
+// p/ todo mundo). Dedupe continua antes: mesmo título não ocupa vaga.
+const MAX_LISTAS_SIMULTANEAS = 4;
+const MAX_FILA_LISTAS = 24;
+const ESPERA_FILA_MS = 25000;
+let listasRodando = 0;
+const filaListas = [];
+
+function adquirirVagaLista(key) {
+  if (listasRodando < MAX_LISTAS_SIMULTANEAS) {
+    listasRodando++;
+    return Promise.resolve(true);
+  }
+  if (filaListas.length >= MAX_FILA_LISTAS) {
+    console.error('[stream] ' + key + ': fila cheia (' + filaListas.length + '), devolvendo vazio');
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const item = { resolve, timer: null };
+    item.timer = setTimeout(() => {
+      const i = filaListas.indexOf(item);
+      if (i >= 0) filaListas.splice(i, 1);
+      console.error('[stream] ' + key + ': esperou ' + ESPERA_FILA_MS + 'ms na fila, devolvendo vazio');
+      resolve(false);
+    }, ESPERA_FILA_MS);
+    filaListas.push(item);
+  });
+}
+
+function liberarVagaLista() {
+  const proximo = filaListas.shift();
+  if (proximo) {
+    clearTimeout(proximo.timer);
+    proximo.resolve(true); // vaga passa direto p/ quem esperava
+  } else {
+    listasRodando--;
+  }
 }
 
 function buildAddon() {
@@ -347,6 +439,7 @@ function buildAddon() {
         console.log('[stream] ' + cacheKey + ' ' + job.name + ': cache (' + hit.streams.length + ' streams)');
         return hit.streams.slice();
       }
+      if (hit) providerCache.delete(pKey); // vencida: apaga, não acumula
       const t0 = Date.now();
       try {
         const list = await withTimeout(Promise.resolve().then(job.run), PROVIDER_TIMEOUT_MS, job.name);
@@ -354,11 +447,11 @@ function buildAddon() {
         console.log('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ': ' + arr.length +
           ' streams em ' + (Date.now() - t0) + 'ms');
         const normalized = arr.map((st) => toStremioStream(st, job.name, imdbId, display)).filter(Boolean);
-        providerCache.set(pKey, {
+        cacheSet(providerCache, pKey, {
           at: Date.now(),
           streams: normalized,
           ttl: normalized.length ? ttl : EMPTY_TTL_MS,
-        });
+        }, PROVIDER_CACHE_MAX);
         return normalized.slice();
       } catch (err) {
         console.error('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ' falhou em ' + (Date.now() - t0) +
@@ -382,7 +475,7 @@ function buildAddon() {
         console.error('[stream] ' + cacheKey + ': meta falhou: ' + (err && err.message ? err.message : err));
         return { streams: [] };
       }
-      metaCache.set(metaKey, { at: Date.now(), info });
+      cacheSet(metaCache, metaKey, { at: Date.now(), info }, META_CACHE_MAX);
     }
     tmdbId = info.tmdbId;
     console.log('[stream] ' + cacheKey + ': tmdb=' + tmdbId + ' titulo="' + info.title +
@@ -477,7 +570,15 @@ function buildAddon() {
       const result = await pending;
       return { streams: result.streams.slice() };
     }
-    const promise = computeStreams(type, id, imdbId, season, episode);
+    const promise = (async () => {
+      const vaga = await adquirirVagaLista(key);
+      if (!vaga) return { streams: [] };
+      try {
+        return await computeStreams(type, id, imdbId, season, episode);
+      } finally {
+        liberarVagaLista();
+      }
+    })();
     inflight.set(key, promise);
     try {
       return await promise;
@@ -490,6 +591,8 @@ function buildAddon() {
 }
 
 module.exports = { buildAddon, MANIFEST };
+// Só p/ testes locais (não usado pelo addon).
+module.exports._test = { cacheSet, providerCache, metaCache, PROVIDER_CACHE_MAX, META_CACHE_MAX };
 
 // A URL pública do manifest é derivada do host da requisição (ver
 // serveLanding): a landing mostra o link do host onde o addon está

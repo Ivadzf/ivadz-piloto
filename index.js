@@ -75,6 +75,13 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.28: FSHD tocando só ~10 s no Nuvio (print do Davi 2026-12-12):
+// a playlist está completa, mas os segmentos exigem o Referer do
+// player — e nenhum outro provider ativo tem segmento barrado sem
+// Referer (medido), então a propagação do proxyHeaders até o
+// segmento nunca tinha sido provada no caminho addon. Correção
+// barata: espelhar headers no campo `headers` estilo plugin
+// (lib/streams.js) + sufixo #video.m3u8 no master .txt do FSHD.
 // v0.9.27: OOM na Render (instância morta 3x em 2026-12-12, teto
 // 512 MB) + FSHD tomando 429 em toda chamada. Correções: (1) circuit
 // breaker no FSHD (ver providers/fshd.js); (2) tetos de entradas nos
@@ -240,7 +247,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.27',
+  version: '0.9.28',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',

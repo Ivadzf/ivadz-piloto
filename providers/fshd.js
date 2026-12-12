@@ -272,7 +272,13 @@ async function getSeriesStreams(tmdbId, imdbId, season, episode) {
         // v0.9.14: master DIRETO (corte do proxy p/ o teste na
         // Render) — Referer/UA vão em proxyHeaders (lib/streams.js) e
         // o player (Stremio/Nuvio) os envia nos segmentos.
-        url: masterUrl,
+        // v0.9.28: sufixo #video.m3u8 — o master vem .txt/text/plain e
+        // os segmentos (.jpg, outro host) EXIGEM o Referer do player;
+        // no Nuvio a stream tocava só ~10 s (buffer inicial), sinal de
+        // segmento barrado. O fragmento não vai p/ o servidor (master
+        // responde 200 igual, variante relativa resolve igual) e ajuda
+        // player que decide o tipo pela extensão a tratar como HLS.
+        url: masterUrl + '#video.m3u8',
         quality,
         headers: { 'User-Agent': UA, Referer: playerUrl },
       });

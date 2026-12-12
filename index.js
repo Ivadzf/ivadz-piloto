@@ -574,6 +574,145 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
+  // ROTA TEMPORÁRIA DE PROBE — frameXTV/AniZone/VisionCine
+  // (2026-12-12, go do Davi). Títulos FIXOS, sem parâmetros do
+  // usuário: não é proxy aberto. Testa se o IP deste host passa
+  // nas cadeias provadas da VM (PLUGINS-COBERTURA.md). Responde só
+  // status/contagem/qualidade/áudio + status/content-type/host da
+  // mídia; nunca devolve URL completa nem token. REMOVER após o
+  // veredito.
+  app.get('/_probe-plugins', async (req, res) => {
+    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    const get = (url, headers) => fetch(url, {
+      headers: { 'User-Agent': UA, ...(headers || {}) },
+      signal: AbortSignal.timeout(8000),
+    });
+    // Range 0-0 na melhor mídia + qualidade/áudio da playlist se o
+    // corpo vier inteiro (servidor de playlist costuma ignorar Range).
+    const provaMidia = async (url, headers) => {
+      const r = await get(url, { ...(headers || {}), Range: 'bytes=0-0' });
+      let texto = await r.text().catch(() => '');
+      // Playlist é texto pequeno: se o Range cortou o corpo, busca
+      // inteira p/ ler RESOLUTION e faixas de áudio.
+      if (r.ok && !/RESOLUTION=/.test(texto) && /mpegurl|text\/plain/.test(r.headers.get('content-type') || '')) {
+        const cheia = await get(url, headers).catch(() => null);
+        if (cheia && cheia.ok) texto = await cheia.text().catch(() => texto);
+      }
+      const alturas = [...texto.matchAll(/RESOLUTION=\d+x(\d+)/g)].map((m) => Number(m[1]));
+      const audios = [...texto.matchAll(/EXT-X-MEDIA:TYPE=AUDIO[^\n]*LANGUAGE="([^"]+)"/g)].map((m) => m[1]);
+      return {
+        midia: r.status,
+        midiaContentType: r.headers.get('content-type'),
+        midiaHost: new URL(url).host,
+        qualidadePlaylist: alturas.length ? Math.max(...alturas) + 'p' : null,
+        audiosPlaylist: [...new Set(audios)],
+      };
+    };
+    const erro = (e) => String((e && e.message) || e).replace(/https?:\/\/\S+/g, '<url>').slice(0, 140);
+
+    // frameXTV: Cidade de Deus (TMDB 598, filme, 1080p na VM).
+    const probeFrame = async () => {
+      const out = { titulo: 'Cidade de Deus (2002)', audio: 'EN' };
+      let data = null;
+      for (const base of ['https://api.framextv.tech', 'https://api.framextv.cc']) {
+        try {
+          const r = await get(base + '/api/stream?type=movie&id=598', { Referer: 'https://framextv.cc/' });
+          out.api = r.status;
+          if (r.ok) { data = await r.json().catch(() => null); if (data && data.success) break; }
+        } catch (e) { out.api = 'erro-rede'; out.erro = erro(e); }
+      }
+      const sources = (data && Array.isArray(data.sources) ? data.sources : []).filter((s) => s && s.url);
+      out.streams = sources.length;
+      out.qualidades = [...new Set(sources.map((s) => String(s.quality || '?')))];
+      const legendas = [...new Set(((data && data.subtitles) || []).map((s) => s.language || s.lang || '?'))];
+      out.legendas = legendas.slice(0, 12);
+      out.legendaPt = legendas.some((l) => /^(pt|por)/i.test(l));
+      if (sources.length) {
+        const melhor = sources.find((s) => /1080/.test(String(s.quality))) || sources[0];
+        Object.assign(out, await provaMidia(melhor.url, { Referer: 'https://framextv.cc/' }));
+      }
+      return out;
+    };
+
+    // VisionCine: Breaking Bad T1E1 (IMDb fixo; no provider o IMDb
+    // vem do TMDB — aqui o que importa é a cadeia da fonte).
+    const probeVision = async () => {
+      const out = { titulo: 'Breaking Bad T1E1', audio: 'Dublado (rótulo)' };
+      const base = 'https://visioncine.lol';
+      const busca = await get(base + '/index.php?do=search&subaction=search&story=tt0903747', { Referer: base + '/' });
+      out.busca = busca.status;
+      const buscaHtml = await busca.text();
+      const pagina = (buscaHtml.match(/href="(https:\/\/visioncine\.lol\/series-online\/\d+-[^"]+?\.html)"/) || [])[1];
+      if (!pagina) { out.streams = 0; return out; }
+      const ficha = await get(pagina, { Referer: base + '/' });
+      out.ficha = ficha.status;
+      const fichaHtml = await ficha.text();
+      const mirrors = [...fichaHtml.matchAll(/data-link="([^"]+)"/g)].map((m) => m[1]).filter((u) => /watch\.brstream\.cc/.test(u));
+      const mirror = mirrors.find((u) => /\/tv\//.test(u)) || mirrors[0];
+      if (!mirror) { out.streams = 0; return out; }
+      let watchUrl = mirror;
+      const slug = (mirror.match(/\/tv\/([^/?#]+)/) || [])[1];
+      if (slug) {
+        const dados = await get('https://watch.brstream.cc/fetch_series_data.php?seriesSlug=' + encodeURIComponent(slug),
+          { Referer: 'https://watch.brstream.cc/tv/' + slug });
+        out.episodios = dados.status;
+        const json = await dados.json().catch(() => null);
+        const ep = (((json && json.seasons) || {})['1'] || []).find((x) => String(x.episode_number) === '1');
+        if (!ep || !ep.video_slug) { out.streams = 0; return out; }
+        watchUrl = 'https://watch.brstream.cc/watch/' + ep.video_slug;
+      }
+      const player = await get(watchUrl, { Referer: pagina });
+      out.player = player.status;
+      const playerHtml = await player.text();
+      const video = (() => {
+        const m = playerHtml.match(/\{[^{}]*"md5"\s*:\s*"([a-f0-9]{32})"[^{}]*\}/);
+        try { return m ? JSON.parse(m[0]) : null; } catch { return null; }
+      })();
+      if (!video || !video.uid || !video.id) { out.streams = 0; return out; }
+      out.streams = 1;
+      out.qualidades = ['720p (declarado)'];
+      const master = 'https://watch.brstream.cc/m3u8/' + video.uid + '/' + video.md5 +
+        '/master.txt?s=1&id=' + video.id + '&cache=' + (video.status || '1');
+      Object.assign(out, await provaMidia(master, { Referer: watchUrl }));
+      return out;
+    };
+
+    // AniZone: Naruto T1E1 (1080p dub+leg na VM). Cadeia: busca ->
+    // ficha -> episódio -> player embutido (vidstackPlayer).
+    const probeAni = async () => {
+      const out = { titulo: 'Naruto T1E1' };
+      const base = 'https://anizone.to';
+      const embutido = (html, chave) => {
+        const padrao = chave === 'player' ? 'vidstackPlayer\\(' : '\\b' + chave + '\\s*:\\s*';
+        const m = new RegExp(padrao + "JSON\\.parse\\('((?:\\\\.|[^'\\\\])*)'\\)").exec(html);
+        if (!m) return null;
+        try { return JSON.parse(JSON.parse('"' + m[1].replace(/\\'/g, "'") + '"')); } catch { return null; }
+      };
+      const busca = await get(base + '/anime?search=Naruto', { Referer: base + '/', 'Accept-Language': 'pt-BR,pt;q=0.9' });
+      out.busca = busca.status;
+      const itens = embutido(await busca.text(), 'items') || [];
+      const anime = itens.find((i) => i && i.main_title === 'Naruto' && /^[a-z0-9]+$/i.test(i.slug || ''));
+      if (!anime) { out.streams = 0; return out; }
+      const ficha = await get(base + '/anime/' + anime.slug, { Referer: base + '/anime?search=Naruto' });
+      out.ficha = ficha.status;
+      const episodios = embutido(await ficha.text(), 'items') || [];
+      const ep = episodios.find((i) => i && String(i.slug) === '1');
+      if (!ep) { out.streams = 0; return out; }
+      const paginaEp = base + '/anime/' + anime.slug + '/1';
+      const player = await get(paginaEp, { Referer: base + '/anime/' + anime.slug });
+      out.player = player.status;
+      const dados = embutido(await player.text(), 'player');
+      if (!dados || !dados.src) { out.streams = 0; return out; }
+      out.streams = 1;
+      out.legendas = [...new Set((dados.subtitles || []).map((s) => s.language || '?'))].slice(0, 12);
+      Object.assign(out, await provaMidia(dados.src, { Referer: paginaEp }));
+      return out;
+    };
+
+    const rodar = async (fn) => { try { return await fn(); } catch (e) { return { streams: 0, erro: erro(e) }; } };
+    const [framextv, visioncine, anizone] = await Promise.all([rodar(probeFrame), rodar(probeVision), rodar(probeAni)]);
+    res.json({ probe: 'plugins', framextv, visioncine, anizone });
+  });
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

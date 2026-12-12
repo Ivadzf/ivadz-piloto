@@ -200,6 +200,7 @@ const cinegratis = require('./providers/cinegratis');
 const megafilmeshd50 = require('./providers/megafilmeshd50');
 const megaembed = require('./providers/megaembed');
 const cnvs = require('./providers/cnvs');
+const oneplayer = require('./providers/oneplayer');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
@@ -208,7 +209,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.20',
+  version: '0.9.21',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -354,6 +355,9 @@ function buildAddon() {
       { name: 'MegaFilmesHD50', fresh: true, run: () => megafilmeshd50.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'MegaEmbed', fresh: true, run: () => megaembed.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'CNVS', fresh: true, run: () => cnvs.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
+      // OnePlayer (v0.9.21): MP4 direto dublado resolvido pela página do
+      // player a cada request (segmento do caminho pode rotacionar).
+      { name: 'OnePlayer', fresh: true, run: () => oneplayer.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
       baseStreams = cached.streams;

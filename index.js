@@ -551,50 +551,6 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
-  // PROBE TEMPORÁRIO (2026-12-11, go do Davi): Smart Go responde do
-  // IP da Render? URLs fixas, só status/bytes/marcadores. Remover
-  // após o veredito.
-  app.get('/_probe-smartgo', async (req, res) => {
-    const headers = {
-      'User-Agent': 'okhttp/4.12.0',
-      'X-App-Type': 'smartgo',
-      'X-App-Variant': 'store',
-      'X-App-New-Ui': 'v1',
-      'X-App-Version-Name': 'smart-go-2.0',
-      'X-App-Package-Name': 'com.appplayysmartt',
-      'X-App-Device-Id': 'probe00000000000',
-      'X-App-Model': 'SM-G991B',
-      'X-App-Manufacturer': 'samsung',
-      'X-App-Sdk-Int': '34',
-      'X-App-Is-Emulator': 'false',
-      'X-App-Vpn-Enable': 'false',
-    };
-    const targets = [
-      'https://smartgooficial.dev/',
-      'https://smartgooficial.dev/api/config/app/',
-      'https://smartgooficial.link/api/config/app/',
-    ];
-    const out = [];
-    for (const url of targets) {
-      try {
-        const r = await fetch(url, { headers, signal: AbortSignal.timeout(10000), redirect: 'manual' });
-        const body = await r.text();
-        out.push({
-          url,
-          status: r.status,
-          bytes: body.length,
-          server: r.headers.get('server') || '',
-          marker: /challenge|just a moment/i.test(body) ? 'challenge'
-            : /"success"/.test(body) ? 'json-success'
-            : body.slice(0, 60).replace(/\s+/g, ' '),
-        });
-      } catch (e) {
-        out.push({ url, error: String(e && e.message || e).slice(0, 120) });
-      }
-    }
-    res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(out, null, 2));
-  });
   // Proxy de mídia DESMONTADO na v0.9.20 (ver changelog no topo):
   // nenhum provider ativo usa proxy e URLs antigas ainda gastavam
   // egress na Render. P/ remontar: app.use(proxyRouter);

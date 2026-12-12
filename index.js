@@ -551,6 +551,34 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
+  // PROBE TEMPORÁRIO (2026-12-12, go do Davi): OnePlayer/Zynner
+  // responde do IP da Render? URLs fixas, só status/marcadores.
+  // Remover após o veredito.
+  app.get('/_probe-zynner', async (req, res) => {
+    const out = [];
+    const ua = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36';
+    try {
+      const r = await fetch('https://oneplayer.site/player/filmes/?i=tt35866986&s=HD4', {
+        headers: { 'User-Agent': ua, Referer: 'http://apps.zynner.site/movies/como-roubar-um-banco-2/' },
+        signal: AbortSignal.timeout(10000),
+      });
+      const body = await r.text();
+      const m = body.match(/https?:\/\/[a-z0-9]+\.oneplayer\.site\/[^"'\s]+\.mp4/);
+      out.push({ step: 'player', status: r.status, bytes: body.length, mp4: !!m });
+      if (m) {
+        const v = await fetch(m[0], {
+          headers: { Range: 'bytes=0-0' },
+          signal: AbortSignal.timeout(10000),
+        });
+        out.push({ step: 'mp4-range', status: v.status, type: v.headers.get('content-type') || '' });
+        try { await v.body.cancel(); } catch {}
+      }
+    } catch (e) {
+      out.push({ error: String(e && e.message || e).slice(0, 120) });
+    }
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(out, null, 2));
+  });
   // Proxy de mídia DESMONTADO na v0.9.20 (ver changelog no topo):
   // nenhum provider ativo usa proxy e URLs antigas ainda gastavam
   // egress na Render. P/ remontar: app.use(proxyRouter);

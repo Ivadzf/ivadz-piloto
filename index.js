@@ -75,6 +75,14 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.26: VisionCine (visioncine.lol -> watch.brstream.cc, filmes
+// + séries 720p Dublado, casamento por IMDb ID — ver
+// providers/visioncine.js) e frameXTV (API por TMDB id, filmes +
+// séries HLS até 1080p, áudio Original EN — exceção histórica do
+// Davi — com legenda PT anexada quando a API traz; ver
+// providers/framextv.js). Os 2 vieram do repo de plugins (teste de
+// cobertura + probe na Render em 2026-12-12, go do Davi). O addon
+// passa a ter 28 providers (16 ativos na Render).
 // v0.9.23: pacote de economia de banda (go do Davi em 2026-12-12 —
 // teto grátis da Render 5 GB/mês, Service-Initiated crescendo
 // ~130 MB/dia): (1) cache curto POR PROVIDER p/ os "frescos", com TTL
@@ -213,6 +221,8 @@ const cnvs = require('./providers/cnvs');
 const oneplayer = require('./providers/oneplayer');
 const seekee = require('./providers/seekee');
 const carnaval = require('./providers/carnaval');
+const visioncine = require('./providers/visioncine');
+const framextv = require('./providers/framextv');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
@@ -221,7 +231,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.25',
+  version: '0.9.26',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -265,6 +275,10 @@ const DISABLED_PROVIDERS = new Set([
 //     rotacionar um dia — 30 min limita o estrago)
 //   Seekee 30 min (HLS Cuevana sem expires conhecido)
 //   Carnaval 30 min (HLS film-api sem expires conhecido)
+//   VisionCine 5 min (mesmo brstream do Cinegratis: token de
+//     segmento opaco por request, estabilidade não provada)
+//   frameXTV 30 min (URL Direct assinada expira em ~3 h; a rota da
+//     API embute a mesma assinatura)
 //   TopFlix 60 min (segmentos assinados ~3 h)
 //   RedeCanaisBuilders 60 min (URL R2 assinada 5 h)
 //   DoramaOnline 60 min (segmentos ~40 h, master ~7 dias)
@@ -278,7 +292,7 @@ const MIN = 60 * 1000;
 const PROVIDER_TTL_MS = {
   WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 5 * MIN,
   TopFilmes: 10 * MIN, Seudorama: 30 * MIN, OnePlayer: 30 * MIN,
-  Seekee: 30 * MIN, Carnaval: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
+  Seekee: 30 * MIN, Carnaval: 30 * MIN, VisionCine: 5 * MIN, frameXTV: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 60 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
@@ -423,6 +437,12 @@ function buildAddon() {
       // Carnaval (v0.9.24): film-api do CarnavalFlicks -> HLS direto
       // dublado PT ate 1080p; excecao aprovada pelo Davi (ver provider).
       { name: 'Carnaval', fresh: true, run: () => carnaval.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      // VisionCine (v0.9.26): DLE por IMDb ID -> brstream 720p
+      // Dublado, filmes + séries.
+      { name: 'VisionCine', fresh: true, run: () => visioncine.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      // frameXTV (v0.9.26): API por TMDB id, HLS ate 1080p, audio
+      // Original EN (excecao do Davi), legenda PT quando a API traz.
+      { name: 'frameXTV', fresh: true, run: () => framextv.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
     const allStreams = allResults.flat();

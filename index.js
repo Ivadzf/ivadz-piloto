@@ -75,6 +75,12 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.32: GoodVideos (GIFaço — API assinada/cifrada do app ->
+// HLS direto 720p Dublado + Legendado/áudio original; catálogo
+// grande PT+EN, cobertura 19/20 e probe na Render aprovados em
+// 2026-12-13, exceção de chave embutida aprovada pelo Davi — ver
+// providers/goodvideos.js). O addon passa a ter 30 providers
+// (18 ativos na Render).
 // v0.9.30: PtFilmes (ptfilmes.site — DLE busca por título -> /json
 // HLS direto Dublado/Leg, playlist validada; 720p real (bitrate baixo),
 // cobertura 15/20 e probe na Render aprovados em 2026-12-13, go do
@@ -273,7 +279,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.31',
+  version: '0.9.32',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -323,6 +329,8 @@ const DISABLED_PROVIDERS = new Set([
 //     API embute a mesma assinatura)
 //   PtFilmes 30 min (video_url caminho estável sem token/expires
 //     conhecido; playlist validada a cada resolução)
+//   GoodVideos 30 min (path HLS estável sem token na mídia;
+//     playlist validada a cada resolução)
 //   TopFlix 60 min (segmentos assinados ~3 h)
 //   RedeCanaisBuilders 60 min (URL R2 assinada 5 h)
 //   DoramaOnline 60 min (segmentos ~40 h, master ~7 dias)
@@ -336,7 +344,7 @@ const MIN = 60 * 1000;
 const PROVIDER_TTL_MS = {
   WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 5 * MIN,
   TopFilmes: 10 * MIN, Seudorama: 30 * MIN, OnePlayer: 30 * MIN,
-  Seekee: 30 * MIN, Carnaval: 30 * MIN, VisionCine: 5 * MIN, frameXTV: 30 * MIN, PtFilmes: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
+  Seekee: 30 * MIN, Carnaval: 30 * MIN, VisionCine: 5 * MIN, frameXTV: 30 * MIN, PtFilmes: 30 * MIN, GoodVideos: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 60 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
@@ -603,6 +611,10 @@ function buildAddon() {
       // PtFilmes (v0.9.30): DLE busca por título -> /json HLS direto
       // Dublado/Leg 720p (resolução real do segmento; go do Davi 2026-12-13).
       { name: 'PtFilmes', fresh: true, run: () => ptfilmes.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, year: display.year, imdbId }) },
+      // GoodVideos (v0.9.32): API do GIFaço -> HLS direto 720p
+      // Dublado + Legendado (áudio original); exceção aprovada
+      // pelo Davi (ver provider). 18º ativo na Render.
+      { name: 'GoodVideos', fresh: true, run: () => goodvideos.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
     const allStreams = allResults.flat();
@@ -763,38 +775,6 @@ if (require.main === module) {
     res.end(landingHTML(manifestUrl));
   };
 
-  // PROBE TEMPORÁRIO GoodVideos (2026-12-13, go do Davi): título fixo,
-  // cadeia init->busca->detalhe->playlist+segmento a partir do IP
-  // deste host. Remover após o veredito (404 verificado).
-  app.get('/_probe-goodvideos', async (req, res) => {
-    const out = { ok: false };
-    try {
-      const streams = await goodvideos.getStreams(null, 'movie', null, null,
-        { title: 'Cidade de Deus', year: 2002 });
-      out.streams = streams.length;
-      out.audios = streams.map((s) => s.title + ' ' + s.quality);
-      if (streams.length) {
-        const pl = await fetch(streams[0].url);
-        const text = await pl.text();
-        out.playlistStatus = pl.status;
-        out.playlistM3u = text.trimStart().startsWith('#EXTM3U');
-        const segLine = text.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
-        out.segments = (text.match(/#EXTINF/g) || []).length;
-        if (segLine) {
-          const segUrl = new URL(segLine, streams[0].url).href;
-          const seg = await fetch(segUrl, { headers: { Range: 'bytes=0-0' } });
-          out.segmentStatus = seg.status;
-          out.segmentType = seg.headers.get('content-type');
-          await seg.arrayBuffer().catch(() => {});
-        }
-        out.ok = out.playlistM3u && out.segmentStatus === 206;
-      }
-    } catch (e) {
-      out.error = String(e && e.message ? e.message : e);
-    }
-    res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(out));
-  });
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
   app.use(getRouter(builder.getInterface()));

@@ -6,8 +6,9 @@
 // sem captcha, sem credencial. Cobertura 15/20 e probe na Render
 // aprovado em 2026-12-13 (PTFILMES-COBERTURA.md); Davi aprovou o
 // porte sabendo do teto de qualidade: playlist variante única, sem
-// RESOLUTION, bitrate medido 0,26–0,73 Mbps = ~480p. Cartão sai
-// rotulado 480p (medido, não inventado) — fonte de preenchimento
+// RESOLUTION; bitrate baixo (0,26–0,73 Mbps), mas a resolução real
+// do segmento é 720p (CdD 1324x720, Duna 2 1724x720, ffprobe
+// 2026-12-13 após correção do Davi). Cartão rotulado 720p.
 // dublado, forte em clássicos/séries (5/5 e 5/5 na cobertura).
 //
 // Cadeia:
@@ -192,7 +193,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
       name: 'PtFilmes',
       title: audio,
       url,
-      quality: '480p',
+      quality: '720p',
       headers: { Referer: BASE + '/', 'User-Agent': UA },
       subtitles: subUrl ? [{ url: subUrl, lang: 'pt' }] : [],
     });

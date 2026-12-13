@@ -76,7 +76,7 @@
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
 // v0.9.30: PtFilmes (ptfilmes.site — DLE busca por título -> /json
-// HLS direto Dublado/Leg, playlist validada; teto ~480p medido,
+// HLS direto Dublado/Leg, playlist validada; 720p real (bitrate baixo),
 // cobertura 15/20 e probe na Render aprovados em 2026-12-13, go do
 // Davi — ver providers/ptfilmes.js). O addon passa a ter 29
 // providers (17 ativos na Render).
@@ -272,7 +272,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.30',
+  version: '0.9.31',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -600,7 +600,7 @@ function buildAddon() {
       // Original EN (excecao do Davi), legenda PT quando a API traz.
       { name: 'frameXTV', fresh: true, run: () => framextv.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       // PtFilmes (v0.9.30): DLE busca por título -> /json HLS direto
-      // Dublado/Leg ~480p (teto medido; go do Davi em 2026-12-13).
+      // Dublado/Leg 720p (resolução real do segmento; go do Davi 2026-12-13).
       { name: 'PtFilmes', fresh: true, run: () => ptfilmes.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));

@@ -75,6 +75,20 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.29: OOM continua na Render (instância morta 22:16, 00:22,
+// 00:23 e 00:48 de 2026-12-12/13, mesmo com tetos+semáforo da
+// v0.9.27). Causa: o timeout do job era só Promise.race — provider
+// que estourava os 12 s seguia vivo como zumbi (fetch/corpo/DOM na
+// mão) e o semáforo liberava a vaga p/ a próxima lista; zumbi não
+// tinha teto nenhum. Correção: deadline REAL por job via
+// lib/fetchguard.js (AbortSignal do job combinado ao de cada fetch,
+// teto de corpo lido de 4 MB — ou o fim do Range pedido — p/ probe
+// que recebe o arquivo inteiro quando o servidor ignora o Range),
+// semáforo 4 -> 3 listas, fila 24 -> 12, tetos de cache menores e
+// log de memória na varredura. Heap: --max-old-space-size=384 no
+// start (package.json; na Render vale o comando de start/NODE_OPTIONS
+// do serviço — sem teto o V8 enxerga GBs e o GC não corre antes do
+// RSS estourar os 512 MB).
 // v0.9.28: FSHD tocando só ~10 s no Nuvio (print do Davi 2026-12-12):
 // a playlist está completa, mas os segmentos exigem o Referer do
 // player — e nenhum outro provider ativo tem segmento barrado sem
@@ -240,6 +254,11 @@ const carnaval = require('./providers/carnaval');
 const visioncine = require('./providers/visioncine');
 const framextv = require('./providers/framextv');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
+const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
+
+// v0.9.29: deadline real + teto de corpo nos fetches dos providers
+// (ver lib/fetchguard.js). Fora do contexto de job o fetch é o original.
+installFetchGuard();
 
 // Caminho original dos providers (TMDB via globalThis) continua valendo
 // quando a chave vem de variável de ambiente — nunca embutida no código.
@@ -247,7 +266,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.28',
+  version: '0.9.29',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -331,13 +350,13 @@ const metaCache = new Map();
 
 // Tetos de memória (v0.9.27, teto da Render grátis = 512 MB; boot
 // ~86 MB de RSS medido): entrada do providerCache guarda as streams
-// normalizadas de 1 provider p/ 1 título (~1-2 KB); 3000 entradas
-// ≈ 180 títulos × 16 providers ≈ poucos MB. metaCache guarda só o
-// `info` (centenas de bytes); 2000 títulos. probecache já tinha teto
-// (2000, lib/probecache.js). Sem teto, os dois Maps cresciam p/
+// normalizadas de 1 provider p/ 1 título (~1-2 KB); 1500 entradas
+// ≈ 90 títulos × 16 providers ≈ poucos MB. metaCache guarda só o
+// `info` (centenas de bytes); 1000 títulos. probecache tem teto
+// próprio (1000, lib/probecache.js). Sem teto, os dois Maps cresciam p/
 // sempre: entrada vencida era ignorada na leitura, mas nunca apagada.
-const PROVIDER_CACHE_MAX = 3000;
-const META_CACHE_MAX = 2000;
+const PROVIDER_CACHE_MAX = 1500; // v0.9.29: era 3000 (OOM)
+const META_CACHE_MAX = 1000; // v0.9.29: era 2000
 
 // Insere respeitando o teto: se passar, apaga as entradas mais
 // antigas (ordem de inserção do Map) até voltar a 90% do teto.
@@ -364,7 +383,14 @@ const sweepTimer = setInterval(() => {
   for (const [k, v] of metaCache) {
     if (now - v.at >= META_CACHE_TTL_MS) metaCache.delete(k);
   }
-}, 10 * 60 * 1000);
+  // v0.9.29: memória no log a cada varredura — sem isso o próximo
+  // OOM chega sem rastro (métrica de memória da Render é paga).
+  const mem = process.memoryUsage();
+  console.log('[mem] rss=' + Math.round(mem.rss / 1048576) + 'MB heap=' +
+    Math.round(mem.heapUsed / 1048576) + '/' + Math.round(mem.heapTotal / 1048576) +
+    'MB external=' + Math.round(mem.external / 1048576) + 'MB caches=' +
+    providerCache.size + '+' + metaCache.size);
+}, 5 * 60 * 1000);
 if (sweepTimer.unref) sweepTimer.unref();
 
 function withTimeout(promise, ms, name) {
@@ -383,8 +409,8 @@ function withTimeout(promise, ms, name) {
 // resto espera numa fila curta (quem espera demais provavelmente já
 // desistiu no player — devolve vazio em vez de derrubar a instância
 // p/ todo mundo). Dedupe continua antes: mesmo título não ocupa vaga.
-const MAX_LISTAS_SIMULTANEAS = 4;
-const MAX_FILA_LISTAS = 24;
+const MAX_LISTAS_SIMULTANEAS = 3; // v0.9.29: era 4 (OOM; CPU 0.15 já é o gargalo)
+const MAX_FILA_LISTAS = 12; // v0.9.29: era 24
 const ESPERA_FILA_MS = 25000;
 let listasRodando = 0;
 const filaListas = [];
@@ -448,8 +474,20 @@ function buildAddon() {
       }
       if (hit) providerCache.delete(pKey); // vencida: apaga, não acumula
       const t0 = Date.now();
+      // v0.9.29: deadline REAL do job. O sinal dispara no teto e o
+      // fetchguard o combina a cada fetch do provider: quem estoura
+      // morre de verdade em vez de seguir zumbi segurando memória
+      // (o Promise.race sozinho não cancelava nada). O race fica
+      // como rede p/ trava fora de fetch (parse/crypto), com folga
+      // curta p/ o abort limpar antes.
+      const controller = new AbortController();
+      const deadline = setTimeout(() => {
+        controller.abort(new Error('timeout de ' + PROVIDER_TIMEOUT_MS + 'ms'));
+      }, PROVIDER_TIMEOUT_MS);
       try {
-        const list = await withTimeout(Promise.resolve().then(job.run), PROVIDER_TIMEOUT_MS, job.name);
+        const list = await withTimeout(
+          runWithSignal(controller.signal, () => Promise.resolve().then(job.run)),
+          PROVIDER_TIMEOUT_MS + 250, job.name);
         const arr = Array.isArray(list) ? list : [];
         console.log('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ': ' + arr.length +
           ' streams em ' + (Date.now() - t0) + 'ms');
@@ -464,6 +502,11 @@ function buildAddon() {
         console.error('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ' falhou em ' + (Date.now() - t0) +
           'ms: ' + (err && err.message ? err.message : err));
         return [];
+      } finally {
+        clearTimeout(deadline);
+        // Mata fetch/corpo que o provider deixou pendurado ao
+        // devolver (probe que só olhou status/url, retry tardio).
+        controller.abort();
       }
     }));
 
@@ -476,11 +519,16 @@ function buildAddon() {
       info = metaHit.info;
       console.log('[stream] ' + cacheKey + ': meta em cache (tmdb=' + info.tmdbId + ')');
     } else {
+      const metaController = new AbortController();
+      const metaDeadline = setTimeout(() => metaController.abort(), 16000);
       try {
-        info = await resolveInfo(imdbId, type);
+        info = await runWithSignal(metaController.signal, () => resolveInfo(imdbId, type));
       } catch (err) {
         console.error('[stream] ' + cacheKey + ': meta falhou: ' + (err && err.message ? err.message : err));
         return { streams: [] };
+      } finally {
+        clearTimeout(metaDeadline);
+        metaController.abort();
       }
       cacheSet(metaCache, metaKey, { at: Date.now(), info }, META_CACHE_MAX);
     }

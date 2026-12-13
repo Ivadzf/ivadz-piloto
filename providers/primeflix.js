@@ -149,6 +149,9 @@ async function probeVvv(vvvUrl, referer) {
       headers: { 'User-Agent': UA, Referer: referer },
     });
     if (!res.ok) return null;
+    // Só status/url importam: cancela o corpo (playlist) p/ não
+    // segurar socket/buffer até o deadline do job (v0.9.29, OOM).
+    try { if (res.body) await res.body.cancel(); } catch (_) {}
     const finalUrl = res.url || vvvUrl;
     const name = decodeURIComponent(String(finalUrl).split('/').pop() || '');
     let quality = '';

@@ -704,6 +704,20 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
+  // ROTA TEMPORÁRIA DE PROBE — sites do Zapi (2026-12-12, go do Davi).
+  // URLs FIXAS, sem parâmetros: não é proxy aberto. Só status/tamanho.
+  app.get('/_probe-zapi', async (req, res) => {
+    const alvos = ['https://fmovie.cinegratis.club/', 'https://es.123film.fun/', 'https://cuevanatv.cc/'];
+    const out = {};
+    for (const u of alvos) {
+      try {
+        const r = await fetch(u, { headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36' }, signal: AbortSignal.timeout(8000) });
+        const t = await r.text().catch(() => '');
+        out[new URL(u).hostname] = { status: r.status, bytes: t.length, titulo: (t.match(/<title[^>]*>([^<]{0,80})/i) || [])[1] || null };
+      } catch (e) { out[new URL(u).hostname] = { erro: String(e && e.message || e).slice(0, 80) }; }
+    }
+    res.json({ probe: 'zapi-sites', out });
+  });
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

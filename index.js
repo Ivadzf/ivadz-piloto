@@ -75,6 +75,11 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.30: PtFilmes (ptfilmes.site — DLE busca por título -> /json
+// HLS direto Dublado/Leg, playlist validada; teto ~480p medido,
+// cobertura 15/20 e probe na Render aprovados em 2026-12-13, go do
+// Davi — ver providers/ptfilmes.js). O addon passa a ter 29
+// providers (17 ativos na Render).
 // v0.9.29: OOM continua na Render (instância morta 22:16, 00:22,
 // 00:23 e 00:48 de 2026-12-12/13, mesmo com tetos+semáforo da
 // v0.9.27). Causa: o timeout do job era só Promise.race — provider
@@ -253,6 +258,7 @@ const seekee = require('./providers/seekee');
 const carnaval = require('./providers/carnaval');
 const visioncine = require('./providers/visioncine');
 const framextv = require('./providers/framextv');
+const ptfilmes = require('./providers/ptfilmes');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 
@@ -266,7 +272,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.29',
+  version: '0.9.30',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -314,6 +320,8 @@ const DISABLED_PROVIDERS = new Set([
 //     segmento opaco por request, estabilidade não provada)
 //   frameXTV 30 min (URL Direct assinada expira em ~3 h; a rota da
 //     API embute a mesma assinatura)
+//   PtFilmes 30 min (video_url caminho estável sem token/expires
+//     conhecido; playlist validada a cada resolução)
 //   TopFlix 60 min (segmentos assinados ~3 h)
 //   RedeCanaisBuilders 60 min (URL R2 assinada 5 h)
 //   DoramaOnline 60 min (segmentos ~40 h, master ~7 dias)
@@ -327,7 +335,7 @@ const MIN = 60 * 1000;
 const PROVIDER_TTL_MS = {
   WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 5 * MIN,
   TopFilmes: 10 * MIN, Seudorama: 30 * MIN, OnePlayer: 30 * MIN,
-  Seekee: 30 * MIN, Carnaval: 30 * MIN, VisionCine: 5 * MIN, frameXTV: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
+  Seekee: 30 * MIN, Carnaval: 30 * MIN, VisionCine: 5 * MIN, frameXTV: 30 * MIN, PtFilmes: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 60 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
@@ -591,6 +599,9 @@ function buildAddon() {
       // frameXTV (v0.9.26): API por TMDB id, HLS ate 1080p, audio
       // Original EN (excecao do Davi), legenda PT quando a API traz.
       { name: 'frameXTV', fresh: true, run: () => framextv.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      // PtFilmes (v0.9.30): DLE busca por título -> /json HLS direto
+      // Dublado/Leg ~480p (teto medido; go do Davi em 2026-12-13).
+      { name: 'PtFilmes', fresh: true, run: () => ptfilmes.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
     const allStreams = allResults.flat();

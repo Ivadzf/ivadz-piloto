@@ -752,43 +752,6 @@ if (require.main === module) {
   };
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
-  // ROTA TEMPORÁRIA DE PROBE — PtFilmes (2026-12-13, go do Davi).
-  // Título FIXO (Cidade de Deus, 2002), sem parâmetros: não é proxy aberto.
-  // Só status/etapas/rótulos no JSON, sem URL de mídia. Remover após o veredito.
-  app.get('/_probe-ptfilmes', async (req, res) => {
-    const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
-    const out = { probe: 'ptfilmes', titulo: 'Cidade de Deus (2002)' };
-    const get = (u, h) => fetch(u, { headers: { 'User-Agent': UA, ...(h || {}) }, signal: AbortSignal.timeout(8000) });
-    try {
-      const s = await get('https://ptfilmes.site/index.php?do=search&subaction=search&story=' + encodeURIComponent('Cidade de Deus'));
-      const html = await s.text();
-      out.busca = s.status;
-      const m = html.match(/poster__title"><a\s+href="https:\/\/ptfilmes\.site\/[^"]*?\/(\d+)-[^"]*"><span>Cidade de Deus<\/span><\/a><\/h3>\s*<div class="bslide__meta"><span>2002<\/span>/);
-      out.match = m ? { id: +m[1], titulo: 'Cidade de Deus', ano: 2002 } : null;
-      if (!m) return res.json(out);
-      const j = await get('https://ptfilmes.site/json?id=' + m[1] + '&version=0&season=1&series=1&a=false&android=0');
-      out.json = j.status;
-      const data = await j.json().catch(() => null);
-      out.pastas = data ? (data.json || []).flatMap(x => (x.folder || []).map(f => f.title)) : null;
-      if (!data || !data.video_url) return res.json(out);
-      const plUrl = new URL(data.video_url, 'https://ptfilmes.site').href;
-      const pl = await get(plUrl);
-      const plText = await pl.text();
-      out.playlist = pl.status;
-      out.playlistM3u = plText.includes('#EXTM3U');
-      const segs = plText.split('\n').filter(l => l.trim() && !l.startsWith('#'));
-      out.segmentos = segs.length;
-      if (segs.length) {
-        const seg = await get(new URL(segs[0], plUrl).href, { Range: 'bytes=0-0' });
-        out.segmento = seg.status;
-        out.segmentoTipo = seg.headers.get('content-type');
-        if (seg.body) seg.body.cancel().catch(() => {});
-      }
-    } catch (e) {
-      out.erro = String((e && e.message) || e).slice(0, 80);
-    }
-    res.json(out);
-  });
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

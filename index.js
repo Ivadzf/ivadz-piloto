@@ -259,6 +259,7 @@ const carnaval = require('./providers/carnaval');
 const visioncine = require('./providers/visioncine');
 const framextv = require('./providers/framextv');
 const ptfilmes = require('./providers/ptfilmes');
+const goodvideos = require('./providers/goodvideos');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 
@@ -761,6 +762,39 @@ if (require.main === module) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(landingHTML(manifestUrl));
   };
+
+  // PROBE TEMPORÁRIO GoodVideos (2026-12-13, go do Davi): título fixo,
+  // cadeia init->busca->detalhe->playlist+segmento a partir do IP
+  // deste host. Remover após o veredito (404 verificado).
+  app.get('/_probe-goodvideos', async (req, res) => {
+    const out = { ok: false };
+    try {
+      const streams = await goodvideos.getStreams(null, 'movie', null, null,
+        { title: 'Cidade de Deus', year: 2002 });
+      out.streams = streams.length;
+      out.audios = streams.map((s) => s.title + ' ' + s.quality);
+      if (streams.length) {
+        const pl = await fetch(streams[0].url);
+        const text = await pl.text();
+        out.playlistStatus = pl.status;
+        out.playlistM3u = text.trimStart().startsWith('#EXTM3U');
+        const segLine = text.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+        out.segments = (text.match(/#EXTINF/g) || []).length;
+        if (segLine) {
+          const segUrl = new URL(segLine, streams[0].url).href;
+          const seg = await fetch(segUrl, { headers: { Range: 'bytes=0-0' } });
+          out.segmentStatus = seg.status;
+          out.segmentType = seg.headers.get('content-type');
+          await seg.arrayBuffer().catch(() => {});
+        }
+        out.ok = out.playlistM3u && out.segmentStatus === 206;
+      }
+    } catch (e) {
+      out.error = String(e && e.message ? e.message : e);
+    }
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(out));
+  });
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
   app.use(getRouter(builder.getInterface()));

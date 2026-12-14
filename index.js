@@ -1,9 +1,11 @@
-// King Cine — addon Stremio/Nuvio (stream-only).
+// King Cine — addon Stremio/Nuvio (filmes/séries + TV ao vivo).
 //
-// Manifest: resources ["stream"], types ["movie","series"], idPrefixes ["tt"],
-// sem catálogo. O Stremio/Nuvio pede /stream/<movie|series>/<tt-id>[:S:E].json
-// e o addon resolve o título no Cinemeta (sem chave), roda os 23 providers em
+// Manifest: resources stream/subtitles p/ movie/series (ids tt) e
+// catalog/meta/stream p/ tv (ids kc-tv:, catálogo kingcine-tv).
+// O Stremio/Nuvio pede /stream/<movie|series>/<tt-id>[:S:E].json
+// e o addon resolve o título no Cinemeta (sem chave), roda os providers em
 // paralelo e devolve as streams no formato do protocolo Stremio.
+// TV ao vivo (v0.9.41): canais do ZappTV no catálogo kingcine-tv.
 //
 // Providers (ordem de prioridade na resposta): MovieBox, PrimeFlix, BRFlix,
 // Kairou, CineAgora, EmbedMovies, RedeFlix, WatchPlay (por último, fallback),
@@ -75,6 +77,16 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.41: TV AO VIVO — todos os canais do ZappTV (go do Davi em
+// 2026-12-14: bouquet completo, não só abertos/FAST). Mesma sessão
+// guest do provider VOD; catálogo kingcine-tv (type tv, ids
+// kc-tv:<n>, busca + gênero = categorias do ZappTV), meta com
+// agora/a seguir do EPG do próprio ZappTV (cache por canal) e
+// stream resolvido fresco por play (1–2 linhas HLS diretas,
+// https preferido, zero vídeo pelo servidor). Probe na Render
+// aprovada antes do porte (Globo/Premiere 1/ESPN 1/SBT: playlist
+// + segmento 200/206 do IP da Render; rota de probe removida
+// neste commit). Análise: ZAPPTV-CANAIS-ANALISE.md.
 // v0.9.35: RedeCanaisBuilders DESATIVADO (decisão do Davi em
 // 2026-12-14): trocou de domínio p/ redecanaisby.cfd e o novo
 // devolve 403 p/ IP datacenter (VM e Render) — código intacto c/
@@ -291,7 +303,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.40',
+  version: '0.9.41',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -301,10 +313,38 @@ const MANIFEST = {
   // v0.9.37: 'subtitles' declarado — o player do Nuvio monta a
   // lista de legendas pelos addons que declaram o resource; só o
   // campo subtitles da stream não bastou (ZappTV, print do Davi).
-  resources: ['stream', { name: 'subtitles', types: ['movie', 'series'], idPrefixes: ['tt'] }],
-  types: ['movie', 'series'],
-  idPrefixes: ['tt'],
-  catalogs: [], // stream-only: sem catálogo (o linter do SDK exige o array)
+  // v0.9.41: TV ao vivo — catalog/meta/stream p/ type tv com
+  // prefixo próprio kc-tv: (não colide com tt de filme/série).
+  resources: [
+    { name: 'catalog', types: ['tv'], idPrefixes: ['kc-tv:'] },
+    { name: 'meta', types: ['tv'], idPrefixes: ['kc-tv:'] },
+    { name: 'stream', types: ['movie', 'series', 'tv'], idPrefixes: ['tt', 'kc-tv:'] },
+    { name: 'subtitles', types: ['movie', 'series'], idPrefixes: ['tt'] },
+  ],
+  types: ['movie', 'series', 'tv'],
+  idPrefixes: ['tt', 'kc-tv:'],
+  catalogs: [{
+    type: 'tv',
+    id: 'kingcine-tv',
+    name: 'King Cine TV',
+    extra: [
+      { name: 'search', isRequired: false },
+      // Gêneros = categorias do ZappTV (ordem da origem,
+      // conferida em 2026-12-14). Categoria nova na origem entra
+      // na lista sem gênero até atualizar aqui; busca acha igual.
+      {
+        name: 'genre', isRequired: false,
+        options: [
+          'Destaques', 'A Fazenda', 'TV Aberta', 'Sports', 'Football',
+          'News', 'Regionais', 'Infantil', 'Cartoons', 'Documentary',
+          'Movies', 'Series', 'Entertainment', '24 Horas', 'Music',
+          'Agribusiness', 'Cooking', 'Education', 'Public', 'Culture',
+          'Cars', 'Weather', 'High Definition (HD)',
+        ],
+      },
+      { name: 'skip', isRequired: false },
+    ],
+  }],
   // v0.9.7: rotação da assinatura pelo stremio-addons.net — o site
   // emitiu uma assinatura nova (a da v0.9.6 deixou de ser válida e o
   // Verify falhava mesmo com o campo presente). A assinatura nova
@@ -718,7 +758,260 @@ function buildAddon() {
     }
   }
 
+  // ---- TV ao vivo (v0.9.41) ----
+  // Canais do ZappTV (todos, go do Davi em 2026-12-14). Lista com
+  // cache de 12 h e stale em erro; EPG por canal com cache de
+  // 30 min e teto de entradas (instância já morreu por >512 MB —
+  // nada de EPG dos 460). Stream resolve fresco por play: linhas
+  // diretas validadas, https preferido, zero vídeo pelo servidor.
+  const TV_LIST_TTL_MS = 12 * 60 * 60 * 1000;
+  const TV_EPG_TTL_MS = 30 * 60 * 1000;
+  const TV_EPG_CACHE_MAX = 200;
+  const TV_PAGE_SIZE = 100;
+  let tvListCache = null;
+  let tvListPromise = null;
+  const tvEpgCache = new Map();
+
+  async function withDeadline(ms, fn) {
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), ms);
+    try {
+      return await runWithSignal(controller.signal, fn);
+    } finally {
+      clearTimeout(deadline);
+      controller.abort();
+    }
+  }
+
+  // https provado nos hosts de logo (2026-12-14), exceto cxtv
+  // (403 da VM) — lá mantém o http original, pode carregar no
+  // celular.
+  const tvLogo = (logo) => {
+    const url = String(logo || '');
+    if (!url) return undefined;
+    if (url.startsWith('http://') && !url.startsWith('http://www.cxtv.com.br/')) {
+      return 'https://' + url.slice('http://'.length);
+    }
+    return url;
+  };
+  const normalizeText = (s) => String(s || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const tvTime = (epoch) => new Intl.DateTimeFormat('pt-BR', {
+    hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo',
+  }).format(new Date(epoch * 1000));
+
+  async function getTvChannels() {
+    if (tvListCache && Date.now() - tvListCache.at < TV_LIST_TTL_MS) return tvListCache;
+    if (!tvListPromise) {
+      tvListPromise = (async () => {
+        const { categories, channels } = await withDeadline(20000, () => zapptv.getLiveChannels());
+        // Ordem de guia de TV: número do canal, depois nome.
+        channels.sort((a, b) =>
+          ((a.number || 99999) - (b.number || 99999)) ||
+          a.name.localeCompare(b.name, 'pt-BR'));
+        tvListCache = {
+          at: Date.now(), categories, channels,
+          byId: new Map(channels.map((c) => [c.id, c])),
+        };
+        console.log('[tv] lista atualizada: ' + channels.length + ' canais, ' +
+          categories.length + ' categorias');
+        return tvListCache;
+      })().finally(() => { tvListPromise = null; });
+    }
+    try {
+      return await tvListPromise;
+    } catch (err) {
+      console.error('[tv] lista falhou: ' + (err && err.message ? err.message : err));
+      if (tvListCache) return tvListCache; // stale melhor que vazio
+      throw err;
+    }
+  }
+
+  async function getTvEpg(channelId) {
+    const hit = tvEpgCache.get(channelId);
+    if (hit && Date.now() - hit.at < TV_EPG_TTL_MS) return hit.programs;
+    try {
+      const programs = await withDeadline(10000, () => zapptv.getLiveEpg(channelId));
+      cacheSet(tvEpgCache, channelId, { at: Date.now(), programs }, TV_EPG_CACHE_MAX);
+      return programs;
+    } catch (err) {
+      console.error('[tv] epg ' + channelId + ' falhou: ' +
+        (err && err.message ? err.message : err));
+      return hit ? hit.programs : [];
+    }
+  }
+
+  const tvMetaPreview = (ch) => ({
+    id: 'kc-tv:' + ch.id,
+    type: 'tv',
+    name: ch.name,
+    poster: tvLogo(ch.logo),
+    posterShape: 'landscape',
+    genres: ch.categories,
+    description: ch.categories.join(' · '),
+  });
+
+  builder.defineCatalogHandler(async ({ type, id, extra }) => {
+    if (type !== 'tv' || id !== 'kingcine-tv') return { metas: [] };
+    try {
+      const { channels } = await getTvChannels();
+      let list = channels;
+      const genre = extra && extra.genre;
+      const search = extra && extra.search;
+      if (genre) list = list.filter((c) => c.categories.includes(genre));
+      if (search) {
+        const q = normalizeText(search).trim();
+        if (q) list = list.filter((c) => normalizeText(c.name).includes(q));
+      }
+      const skip = Math.max(0, parseInt(extra && extra.skip, 10) || 0);
+      const page = list.slice(skip, skip + TV_PAGE_SIZE);
+      console.log('[tv] catalogo genre=' + (genre || '-') + ' search=' + (search || '-') +
+        ' skip=' + skip + ': ' + page.length + '/' + list.length);
+      return { metas: page.map(tvMetaPreview), cacheMaxAge: 3600 };
+    } catch (err) {
+      console.error('[tv] catalogo falhou: ' + (err && err.message ? err.message : err));
+      return { metas: [] };
+    }
+  });
+
+  builder.defineMetaHandler(async ({ type, id }) => {
+    const m = /^kc-tv:(\d+)$/.exec(String(id || ''));
+    if (type !== 'tv' || !m) throw new Error('meta nao encontrada');
+    const channelId = m[1];
+    let channel = null;
+    try {
+      channel = (await getTvChannels()).byId.get(channelId) || null;
+    } catch { /* segue sem a lista; playback abaixo resolve */ }
+    let name = channel && channel.name;
+    let logo = channel && channel.logo;
+    let nowFromPlayback = null;
+    if (!name) {
+      const play = await withDeadline(12000, () => zapptv.getLivePlayback(channelId))
+        .catch(() => null);
+      if (!play || !play.name) throw new Error('canal nao encontrado');
+      name = play.name;
+      logo = play.logo;
+      nowFromPlayback = play.now;
+    }
+    const programs = await getTvEpg(channelId);
+    const nowEpoch = Math.floor(Date.now() / 1000);
+    const current = programs.find((p) => p.start <= nowEpoch && nowEpoch < p.end) ||
+      nowFromPlayback;
+    const next = programs.find((p) => p.start > nowEpoch) || null;
+    const lines = [];
+    if (current) {
+      lines.push('🔴 Agora: ' + current.title + ' (' +
+        tvTime(current.start) + '–' + tvTime(current.end) + ')');
+    }
+    if (next) {
+      lines.push('⏭️ A seguir: ' + next.title + ' (' +
+        tvTime(next.start) + '–' + tvTime(next.end) + ')');
+    }
+    const cats = channel ? channel.categories : [];
+    if (cats.length) {
+      lines.push('📺 ' + cats.join(' · ') +
+        (channel.number ? ' · Canal ' + channel.number : ''));
+    }
+    if (!lines.length) lines.push('📺 ' + name + ' — ao vivo');
+    return {
+      meta: {
+        id, type: 'tv', name,
+        poster: tvLogo(logo), posterShape: 'landscape',
+        background: tvLogo(logo), logo: tvLogo(logo),
+        genres: cats,
+        description: lines.join('\n'),
+        releaseInfo: 'Ao vivo',
+        videos: [{
+          id, title: '🔴 Ao vivo',
+          released: new Date().toISOString(), available: true,
+        }],
+      },
+      cacheMaxAge: 300,
+    };
+  });
+
+  // Valida uma linha: tenta https antes do http original (host
+  // vivo.myzapptv.com só tem http; live3 responde https). 404/410
+  // na última candidata = linha morta (descarta). Outro erro
+  // (403/5xx/rede) mantém a linha original sem validar — pode ser
+  // bloqueio ao IP do servidor e tocar no celular.
+  async function validateTvLine(line) {
+    const candidates = [];
+    if (line.url.startsWith('http://')) candidates.push('https://' + line.url.slice(7));
+    candidates.push(line.url);
+    for (let i = 0; i < candidates.length; i++) {
+      const url = candidates[i];
+      const isLast = i === candidates.length - 1;
+      try {
+        const res = await fetch(url, {
+          headers: { 'User-Agent': BROWSER_UA, Range: 'bytes=0-4095' },
+          signal: AbortSignal.timeout(6000),
+        });
+        const text = await res.text().catch(() => '');
+        if ((res.status === 200 || res.status === 206) &&
+            text.trimStart().startsWith('#EXTM3U')) {
+          return { ...line, url, validated: true };
+        }
+        if ((res.status === 404 || res.status === 410) && isLast) return null;
+        if (isLast) return { ...line, url: line.url, validated: false };
+      } catch {
+        if (isLast) return { ...line, url: line.url, validated: false };
+      }
+    }
+    return null;
+  }
+
+  const tvQualityRank = (q) => {
+    const m = /(\d{3,4})p/i.exec(String(q || ''));
+    if (m) return parseInt(m[1], 10);
+    return /4k/i.test(String(q || '')) ? 2160 : 0;
+  };
+
+  async function tvStreams(id) {
+    const m = /^kc-tv:(\d+)$/.exec(String(id || ''));
+    if (!m) return { streams: [] };
+    const started = Date.now();
+    let play;
+    try {
+      play = await withDeadline(15000, () => zapptv.getLivePlayback(m[1]));
+    } catch (err) {
+      console.error('[tv] playback ' + id + ' falhou: ' +
+        (err && err.message ? err.message : err));
+      return { streams: [] };
+    }
+    const validated = await Promise.all(play.lines.map(validateTvLine));
+    const usable = validated.filter(Boolean);
+    // https validado primeiro, depois qualidade declarada maior.
+    usable.sort((a, b) =>
+      (b.validated - a.validated) ||
+      (b.url.startsWith('https://') - a.url.startsWith('https://')) ||
+      (tvQualityRank(b.quality) - tvQualityRank(a.quality)));
+    const streams = usable.map((line) => {
+      const label = String(line.label || '').replace(/-\d{3,4}p$/i, '') || 'Linha';
+      const title = [
+        '📺 ' + (play.name || 'Canal'),
+        '🔴 Ao vivo' + (play.now ? ' · ' + play.now.title : ''),
+        // Qualidade é a declarada pela fonte (Linha2 "1080p" pode
+        // ser 720p real — medido em 2026-12-14).
+        '⚡ Servidor: ZappTV · ' + label +
+          (line.quality ? ' · ' + line.quality + ' declarado' : ''),
+      ].join('\n');
+      const headers = { 'User-Agent': BROWSER_UA };
+      return {
+        name: '👑 King Cine' + (line.quality ? ' ' + line.quality : ''),
+        title,
+        url: line.url,
+        headers,
+        behaviorHints: { proxyHeaders: { request: headers } },
+      };
+    });
+    console.log('[tv] stream ' + id + ' (' + (play.name || '?') + '): ' +
+      streams.length + ' linha(s) em ' + (Date.now() - started) + 'ms');
+    return { streams };
+  }
+
   builder.defineStreamHandler(async ({ type, id }) => {
+    if (type === 'tv') return tvStreams(id);
     const result = await resolveStreamsList(type, id);
     if (!result) return { streams: [] };
     return { streams: result.streams.slice() };
@@ -894,66 +1187,6 @@ if (require.main === module) {
   // Legenda .vtt do ZappTV com content-type certo (lib/subtitle.js).
   // Texto pequeno, não é vídeo — /proxy continua desmontado.
   app.get('/subtitle/pt.vtt', require('./lib/subtitle').serveSubtitle);
-  // PROBE TEMPORÁRIA (v0.9.41): resolução de canais ao vivo do
-  // ZappTV a partir do IP deste host (Globo, Premiere 1, ESPN 1 e
-  // SBT — o só-http). Só hosts/status na resposta, sem URLs.
-  // REMOVER após a verificação, no commit do catálogo de TV.
-  app.get('/_probe-zapptv-tv', async (req, res) => {
-    const started = Date.now();
-    const fetchHead = async (url, bytes) => {
-      try {
-        const r = await fetch(url, {
-          headers: { 'User-Agent': BROWSER_UA, Range: 'bytes=0-' + (bytes - 1) },
-          signal: AbortSignal.timeout(8000),
-        });
-        const text = await r.text().catch(() => '');
-        return { status: r.status, text };
-      } catch (e) {
-        return { status: 0, error: String(e && e.message ? e.message : e), text: '' };
-      }
-    };
-    try {
-      const { channels } = await zapptv.getLiveChannels();
-      const controls = [/^globo$/i, /^premiere 1/i, /^espn 1$/i, /^sbt$/i];
-      const results = [];
-      for (const re of controls) {
-        const ch = channels.find((c) => re.test(c.name));
-        if (!ch) { results.push({ control: String(re), found: false }); continue; }
-        const play = await zapptv.getLivePlayback(ch.id);
-        const lines = [];
-        for (const line of play.lines) {
-          let host = '';
-          try { const u = new URL(line.url); host = u.protocol + '//' + u.host; } catch { /* mantém vazio */ }
-          const playlist = await fetchHead(line.url, 4096);
-          const isM3u = playlist.text.trimStart().startsWith('#EXTM3U');
-          let segmentStatus = null;
-          if (isM3u) {
-            const seg = playlist.text.split(/\r?\n/).find((l) => l && !l.startsWith('#'));
-            if (seg) {
-              try {
-                const segUrl = new URL(seg.trim(), line.url).toString();
-                segmentStatus = (await fetchHead(segUrl, 1024)).status;
-              } catch { segmentStatus = 0; }
-            }
-          }
-          lines.push({
-            host, quality: line.quality, label: line.label,
-            playlistStatus: playlist.status, isM3u, segmentStatus,
-            ...(playlist.error ? { error: playlist.error } : {}),
-          });
-        }
-        results.push({
-          channel: ch.name, id: ch.id, now: play.now ? play.now.title : null, lines,
-        });
-      }
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.end(JSON.stringify({ ok: true, channels: channels.length, ms: Date.now() - started, results }));
-    } catch (err) {
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: false, ms: Date.now() - started, error: String(err && err.message ? err.message : err) }));
-    }
-  });
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

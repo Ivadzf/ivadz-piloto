@@ -291,7 +291,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.35',
+  version: '0.9.36',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -796,6 +796,9 @@ if (require.main === module) {
 
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
+  // Legenda .vtt do ZappTV com content-type certo (lib/subtitle.js).
+  // Texto pequeno, não é vídeo — /proxy continua desmontado.
+  app.get('/subtitle/pt.vtt', require('./lib/subtitle').serveSubtitle);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

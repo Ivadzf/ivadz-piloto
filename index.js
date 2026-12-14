@@ -290,6 +290,7 @@ const framextv = require('./providers/framextv');
 const ptfilmes = require('./providers/ptfilmes');
 const goodvideos = require('./providers/goodvideos');
 const zapptv = require('./providers/zapptv');
+const animesonline = require('./providers/animesonline');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 
@@ -303,7 +304,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.42',
+  version: '0.9.43',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -392,6 +393,8 @@ const DISABLED_PROVIDERS = new Set([
 //     playlist validada a cada resolução)
 //   ZappTV 30 min (URL HLS direta sem assinatura/token;
 //     playlist validada a cada resolução)
+//   AnimesOnline 30 min (MP4 direto caminho estável sem token;
+//     mídia não validada — 403 datacenter, toca no celular)
 //   TopFlix 60 min (segmentos assinados ~3 h)
 //   RedeCanaisBuilders 60 min (URL R2 assinada 5 h)
 //   DoramaOnline 60 min (segmentos ~40 h, master ~7 dias)
@@ -405,7 +408,7 @@ const MIN = 60 * 1000;
 const PROVIDER_TTL_MS = {
   WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 5 * MIN,
   TopFilmes: 10 * MIN, Seudorama: 30 * MIN, OnePlayer: 30 * MIN,
-  Seekee: 30 * MIN, Carnaval: 30 * MIN, VisionCine: 5 * MIN, frameXTV: 30 * MIN, PtFilmes: 30 * MIN, GoodVideos: 30 * MIN, ZappTV: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
+  Seekee: 30 * MIN, Carnaval: 30 * MIN, VisionCine: 5 * MIN, frameXTV: 30 * MIN, PtFilmes: 30 * MIN, GoodVideos: 30 * MIN, ZappTV: 30 * MIN, AnimesOnline: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 60 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
@@ -690,6 +693,9 @@ function buildAddon() {
       // Legendado c/ legenda PT .vtt; exceção aprovada (ver provider).
       // 19º ativo na Render.
       { name: 'ZappTV', fresh: true, run: () => zapptv.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // AnimesOnline (v0.9.43): anime PT dublado/legendado MP4
+      // direto; só roda p/ idioma original japonês (ver provider).
+      { name: 'AnimesOnline', fresh: true, run: () => animesonline.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
     const allStreams = allResults.flat();

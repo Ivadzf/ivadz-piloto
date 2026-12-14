@@ -75,6 +75,11 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.35: RedeCanaisBuilders DESATIVADO (decisão do Davi em
+// 2026-12-14): trocou de domínio p/ redecanaisby.cfd e o novo
+// devolve 403 p/ IP datacenter (VM e Render) — código intacto c/
+// domínio novo, reativa tirando do DISABLED_PROVIDERS num host que
+// passe. Ativos na Render: 18.
 // v0.9.33: ZappTV (sessão guest do app -> HLS direto até 1080p/4K
 // Dublado + Legendado c/ legenda PT .vtt externa; cobertura 18/20
 // e probe na Render aprovados em 2026-12-14, reversão do vtinv e
@@ -286,7 +291,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.34',
+  version: '0.9.35',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -308,14 +313,15 @@ const PROVIDER_TIMEOUT_MS = 12000; // v0.9.18: 20 s não resgatou ninguém; 12 s
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutos (v0.9.17; era 10) — só providers de URL estável
 // Providers desativados NESTE host (v0.9.18, decisão do Davi): na
 // Render eles só gastam tempo/CPU — 403 de IP datacenter (CNVS,
-// FilmeFlix, BRFlix, Kairou), timeout (MovieBox, Pomfy), 404/zero
-// (MegaFilmesHD50, HypeFlixVIP, Streamberry, MegaEmbed) e RedeFlix
-// morto. Código intacto: p/ reativar (ex.: voltar p/ a BeamUp),
-// basta tirar o nome daqui.
+// FilmeFlix, BRFlix, Kairou; RedeCanaisBuilders desde a v0.9.35,
+// domínio novo redecanaisby.cfd barra datacenter), timeout
+// (MovieBox, Pomfy), 404/zero (MegaFilmesHD50, HypeFlixVIP,
+// Streamberry, MegaEmbed) e RedeFlix morto. Código intacto: p/
+// reativar (ex.: voltar p/ a BeamUp), basta tirar o nome daqui.
 const DISABLED_PROVIDERS = new Set([
   'MovieBox', 'BRFlix', 'RedeFlix', 'PobreFlixDirect',
   'FilmeFlix', 'Pomfy', 'Kairou', 'HypeFlixVIP', 'Streamberry',
-  'MegaFilmesHD50', 'MegaEmbed', 'CNVS',
+  'MegaFilmesHD50', 'MegaEmbed', 'CNVS', 'RedeCanaisBuilders',
 ]);
 // v0.9.23: cache POR PROVIDER (substitui o cache compartilhado da base):
 // "<Provider>:<type>:<id>" -> { at, streams } (streams já normalizadas).

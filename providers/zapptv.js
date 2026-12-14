@@ -343,7 +343,25 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   }
 
   const dubbed = await streamsFor(detail, epId, 'pt_BR', 'Dublado', []);
-  const streams = [...dubbed.streams];
+  // v0.9.49 (bug Tanya T2E3): pedir audioLang=pt_BR não garante PT —
+  // sem trilha PT no episódio, o servidor cai pro original e a
+  // playlist vem ja_stream_0.m3u8, mas o cartão saía "Dublado".
+  // Dublado só com evidência: pt em audios[] E playlist sem declarar
+  // outro idioma no nome. Sem PT, o stream pode voltar como
+  // Legendado abaixo (com .vtt), nunca como Dublado.
+  const baseLang0 = (a) => String(a || '').toLowerCase().split(/[-_]/)[0];
+  const hasPtAudio = dubbed.play.audios.some((a) => baseLang0(a) === 'pt');
+  const declaredLang = (url) => {
+    const file = decodeURIComponent(new URL(url).pathname.split('/').pop() || '');
+    const m = file.match(/^([a-z]{2})_/i);
+    return m ? m[1].toLowerCase() : null;
+  };
+  const streams = hasPtAudio
+    ? dubbed.streams.filter((s) => {
+        const d = declaredLang(s.url);
+        return !d || d === 'pt';
+      })
+    : [];
 
   // Legendado: áudio ORIGINAL + legenda pt_BR externa .vtt.
   // v0.9.34 (bug do celular, BB Legendado em espanhol): a ordem de

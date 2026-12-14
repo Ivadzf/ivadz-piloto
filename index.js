@@ -291,11 +291,17 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.36',
+  version: '0.9.37',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
-  logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
-  resources: ['stream'],
+  // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
+  // pro repositório. O host é reescrito por requisição em
+  // serveManifest; este valor é só o fallback neutro.
+  logo: 'https://king-cine.onrender.com/logo.png',
+  // v0.9.37: 'subtitles' declarado — o player do Nuvio monta a
+  // lista de legendas pelos addons que declaram o resource; só o
+  // campo subtitles da stream não bastou (ZappTV, print do Davi).
+  resources: ['stream', { name: 'subtitles', types: ['movie', 'series'], idPrefixes: ['tt'] }],
   types: ['movie', 'series'],
   idPrefixes: ['tt'],
   catalogs: [], // stream-only: sem catálogo (o linter do SDK exige o array)
@@ -379,6 +385,11 @@ const inflight = new Map();
 // "<type>:<imdbId>" -> { at, info }
 const META_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
 const metaCache = new Map();
+// v0.9.37: legendas da última lista por título ("<type>:<id>") p/
+// responder o resource subtitles sem disparar providers de novo
+// (o player pede legendas p/ qualquer playback, até de outro
+// addon — miss devolve [] rápido, sem custo). TTL = cache da lista.
+const subtitleCache = new Map();
 
 // Tetos de memória (v0.9.27, teto da Render grátis = 512 MB; boot
 // ~86 MB de RSS medido): entrada do providerCache guarda as streams
@@ -414,6 +425,9 @@ const sweepTimer = setInterval(() => {
   }
   for (const [k, v] of metaCache) {
     if (now - v.at >= META_CACHE_TTL_MS) metaCache.delete(k);
+  }
+  for (const [k, v] of subtitleCache) {
+    if (now - v.at >= CACHE_TTL_MS) subtitleCache.delete(k);
   }
   // v0.9.29: memória no log a cada varredura — sem isso o próximo
   // OOM chega sem rastro (métrica de memória da Render é paga).
@@ -637,6 +651,18 @@ function buildAddon() {
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
     const allStreams = allResults.flat();
+    // v0.9.37: guarda as legendas externas da lista p/ o resource
+    // subtitles (dedupe por url+lang, PT primeiro).
+    const subsVistas = new Set();
+    const subs = [];
+    for (const st of allStreams) {
+      for (const c of st.subtitles || []) {
+        const k = c.url + '|' + c.lang;
+        if (!subsVistas.has(k)) { subsVistas.add(k); subs.push(c); }
+      }
+    }
+    subs.sort((a, b) => (b.lang === 'por') - (a.lang === 'por'));
+    cacheSet(subtitleCache, cacheKey, { at: Date.now(), subtitles: subs }, 1000);
 
     // Dublado primeiro, depois Legendado, depois Original (v0.4.1) —
     // ordenação na saída, a cada request, sem tocar no cache.
@@ -683,6 +709,16 @@ function buildAddon() {
     } finally {
       inflight.delete(key);
     }
+  });
+
+  // v0.9.37: resource subtitles — responde só do cache da lista
+  // (ver subtitleCache). Miss = [] imediato: nunca dispara a lista
+  // inteira por causa de um playback de outro addon.
+  builder.defineSubtitlesHandler(async ({ type, id }) => {
+    const hit = subtitleCache.get(type + ':' + id);
+    if (!hit || Date.now() - hit.at >= CACHE_TTL_MS) return { subtitles: [] };
+    console.log('[subtitles] ' + type + ':' + id + ': ' + hit.subtitles.length + ' legenda(s) do cache');
+    return { subtitles: hit.subtitles, cacheMaxAge: 1800 };
   });
 
   return builder;
@@ -741,7 +777,7 @@ function landingHTML(manifestUrl) {
     '</head>\n' +
     '<body>\n' +
     '  <div class="card">\n' +
-    '    <img class="logo" src="' + m.logo + '" alt="King Cine">\n' +
+    '    <img class="logo" src="/logo.png" alt="King Cine">\n' +
     '    <h1>' + m.name + '</h1>\n' +
     '    <p class="desc">' + m.description + '</p>\n' +
     '    <div class="box">\n' +
@@ -796,6 +832,23 @@ if (require.main === module) {
 
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
+  // Logo do próprio addon (v0.9.37): antes o manifest apontava pro
+  // raw do GitHub, expondo o repositório. Arquivo local, cache longo.
+  app.get('/logo.png', (req, res) => {
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.sendFile(require('node:path').join(__dirname, 'logo.png'));
+  });
+  // Manifest com logo no host atual (trocar de host não expõe repo
+  // nem quebra o logo). Resto idêntico ao MANIFEST do SDK.
+  app.get('/manifest.json', (req, res) => {
+    const host = req.get('host') || '';
+    const proto = /^(localhost|127\.)/.test(host) ? 'http' : 'https';
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.end(JSON.stringify({ ...MANIFEST, logo: proto + '://' + host + '/logo.png' }));
+  });
   // Legenda .vtt do ZappTV com content-type certo (lib/subtitle.js).
   // Texto pequeno, não é vídeo — /proxy continua desmontado.
   app.get('/subtitle/pt.vtt', require('./lib/subtitle').serveSubtitle);

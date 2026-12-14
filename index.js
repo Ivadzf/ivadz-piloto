@@ -1214,15 +1214,11 @@ if (require.main === module) {
   // Legenda .vtt do ZappTV com content-type certo (lib/subtitle.js).
   // Texto pequeno, não é vídeo — /proxy continua desmontado.
   app.get('/subtitle/pt.vtt', require('./lib/subtitle').serveSubtitle);
-  // PROBE TEMPORÁRIA (2026-12-14, autorizada pelo Davi): candidatos EN
-  // fprime/Astra, lemovie 2+3 e VidRift — resolve Duna 2 e BB T1E1 do
-  // IP deste host e devolve as URLs p/ teste no celular. Remover esta
-  // rota + lib/probe-en.js depois do teste. Não é provider.
-  app.get('/_probe-en', require('./lib/probe-en').serveProbeEn);
-  // PROBE TEMPORÁRIA (2026-12-14, autorizada pelo Davi): bikiniflix
-  // source1 — resolve Duna 2, Oppenheimer e BB T1E1 do IP deste host.
-  // Remover esta rota + lib/probe-bikini.js depois da decisão.
-  app.get('/_probe-bikini', require('./lib/probe-bikini').serveProbeBikini);
+  // Probes EN de 2026-12-14 (/_probe-en fprime/lemovie/VidRift e
+  // /_probe-bikini) removidas: nenhum dos quatro portado — lemovie e
+  // VidRift challenge Cloudflare na Render, bikiniflix exige Referer
+  // em tudo (morre no bug de proxyHeaders do Nuvio) e o host de mídia
+  // do fprime derruba a conexão também no celular do Davi.
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

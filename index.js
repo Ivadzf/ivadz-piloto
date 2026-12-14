@@ -291,7 +291,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.37',
+  version: '0.9.38',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -661,7 +661,11 @@ function buildAddon() {
         if (!subsVistas.has(k)) { subsVistas.add(k); subs.push(c); }
       }
     }
-    subs.sort((a, b) => (b.lang === 'por') - (a.lang === 'por'));
+    // Legenda servida pelo addon (ZappTV, text/vtt garantido e
+    // sincronizada com a stream) primeiro; depois PT, resto atrás.
+    subs.sort((a, b) =>
+      (b.url.includes('/subtitle/pt.vtt') - a.url.includes('/subtitle/pt.vtt')) ||
+      (b.lang === 'por') - (a.lang === 'por'));
     cacheSet(subtitleCache, cacheKey, { at: Date.now(), subtitles: subs }, 1000);
 
     // Dublado primeiro, depois Legendado, depois Original (v0.4.1) —

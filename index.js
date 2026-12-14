@@ -77,6 +77,9 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.46: NovelasFlix (novelascdn.link — novelas BR/mexicanas,
+// white-label FSHD, TMDB direto; cobertura 11/11 + probe Render
+// em 2026-12-14, go do Davi — ver providers/novelasflix.js).
 // v0.9.41: TV AO VIVO — todos os canais do ZappTV (go do Davi em
 // 2026-12-14: bouquet completo, não só abertos/FAST). Mesma sessão
 // guest do provider VOD; catálogo kingcine-tv (type tv, ids
@@ -293,6 +296,7 @@ const zapptv = require('./providers/zapptv');
 const animesonline = require('./providers/animesonline');
 const otakulogia = require('./providers/otakulogia');
 const animy = require('./providers/animy');
+const novelasflix = require('./providers/novelasflix');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 
@@ -306,7 +310,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.45',
+  version: '0.9.46',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -410,7 +414,7 @@ const MIN = 60 * 1000;
 const PROVIDER_TTL_MS = {
   WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 5 * MIN,
   TopFilmes: 10 * MIN, Seudorama: 30 * MIN, OnePlayer: 30 * MIN,
-  Seekee: 30 * MIN, Carnaval: 30 * MIN, VisionCine: 5 * MIN, frameXTV: 30 * MIN, PtFilmes: 30 * MIN, GoodVideos: 30 * MIN, ZappTV: 30 * MIN, AnimesOnline: 30 * MIN, Otakulogia: 30 * MIN, Animy: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
+  Seekee: 30 * MIN, Carnaval: 30 * MIN, VisionCine: 5 * MIN, frameXTV: 30 * MIN, PtFilmes: 30 * MIN, GoodVideos: 30 * MIN, ZappTV: 30 * MIN, AnimesOnline: 30 * MIN, Otakulogia: 30 * MIN, Animy: 30 * MIN, NovelasFlix: 5 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 60 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
@@ -702,6 +706,9 @@ function buildAddon() {
       // cobertura 10/12 + probe Render (2026-12-14); só japonês.
       { name: 'Otakulogia', fresh: true, run: () => otakulogia.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
       { name: 'Animy', fresh: true, run: () => animy.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // NovelasFlix (v0.9.46): novelas BR/mexicanas via novelascdn
+      // (família FSHD, TMDB direto, capítulo=episódio); só série.
+      { name: 'NovelasFlix', fresh: true, run: () => novelasflix.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
     const allStreams = allResults.flat();

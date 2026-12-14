@@ -306,7 +306,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.44',
+  version: '0.9.45',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar

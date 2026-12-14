@@ -92,11 +92,18 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   if (!info || info.originalLanguage !== 'ja') return [];
   const variants = titleVariants(info);
   if (!variants.size) return [];
-  const query = String(info.originalTitle || info.title || '').trim();
-  const data = await gql(SEARCH_Q, {
-    input: { query, offset: 0, limit: 20, sort: 'NAME' },
-  });
-  const items = (data.searchAnimes && data.searchAnimes.items) || [];
+  // Título de exibição primeiro: originalTitle pode vir em japonês
+  // (ナルト) e a busca não casa; original é fallback.
+  const queries = [...new Set([info.title, info.originalTitle]
+    .map((t) => String(t || '').trim()).filter(Boolean))];
+  let items = [];
+  for (const query of queries) {
+    const data = await gql(SEARCH_Q, {
+      input: { query, offset: 0, limit: 20, sort: 'NAME' },
+    });
+    items = (data.searchAnimes && data.searchAnimes.items) || [];
+    if (items.length) break;
+  }
   const cands = items.filter((it) => {
     const names = [normalize(it.name), normalize(it.nameEn),
       normalize(String(it.nameEn || '').split(':')[0])];

@@ -94,10 +94,15 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   if (!info || info.originalLanguage !== 'ja') return [];
   const variants = titleVariants(info);
   if (!variants.size) return [];
-  const query = String(info.originalTitle || info.title || '').trim();
-  const search = await fetchJson(
-    API + '/animes?search=' + encodeURIComponent(query) + '&sort=popular&limit=8', true);
-  const items = (search && search.items) || [];
+  const queries = [...new Set([info.title, info.originalTitle]
+    .map((t) => String(t || '').trim()).filter(Boolean))];
+  let items = [];
+  for (const query of queries) {
+    const search = await fetchJson(
+      API + '/animes?search=' + encodeURIComponent(query) + '&sort=popular&limit=8', true);
+    items = (search && search.items) || [];
+    if (items.some((it) => itemMatches(it, variants))) break;
+  }
   const cands = items
     .filter((it) => (!it.kind || it.kind === 'tv') && itemMatches(it, variants))
     .sort((a, b) => {

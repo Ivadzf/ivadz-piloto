@@ -1193,28 +1193,6 @@ if (require.main === module) {
   // Legenda .vtt do ZappTV com content-type certo (lib/subtitle.js).
   // Texto pequeno, não é vídeo — /proxy continua desmontado.
   app.get('/subtitle/pt.vtt', require('./lib/subtitle').serveSubtitle);
-  // PROBE TEMPORÁRIO (2026-12-14): Otakulogia + Animy do IP da Render.
-  app.get('/_probe-anime2', async (req, res) => {
-    const out = {};
-    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-    try {
-      const r = await fetch('https://api.otakulogia.com/graphql', { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': UA, Referer: 'https://otakulogia.com/', Origin: 'https://otakulogia.com' }, body: JSON.stringify({ query: 'query SearchAnimes($input: SearchAnimesInput!) { searchAnimes(input: $input) { items { id name year audioMix } } }', variables: { input: { offset: 0, limit: 12, sort: 'NAME', query: 'Naruto' } } }), signal: AbortSignal.timeout(8000) });
-      const j = await r.json().catch(() => null);
-      out.otakulogiaBusca = { status: r.status, itens: j && j.data && j.data.searchAnimes ? j.data.searchAnimes.items.length : null };
-      const m = await fetch('https://nsrv.classotaku.app/file/classgg/7010/1.mp4', { headers: { 'User-Agent': UA, Range: 'bytes=0-0' }, signal: AbortSignal.timeout(8000) });
-      out.otakulogiaMidia = { status: m.status, ct: m.headers.get('content-type') };
-      try { await m.body.cancel(); } catch {}
-    } catch (e) { out.otakulogiaErro = String(e.message || e); }
-    try {
-      const r = await fetch('https://animy.net/api/v1/animes?limit=24&offset=0&sort=popular&search=Naruto', { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
-      const t = await r.text();
-      out.animyBusca = { status: r.status, bytes: t.length, naruto: /naruto/i.test(t) };
-      const e2 = await fetch('https://animy.net/api/v1/animes/477/episodes/1/1', { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
-      out.animyEpisodio = { status: e2.status, bytes: (await e2.text()).length };
-    } catch (e) { out.animyErro = String(e.message || e); }
-    res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(out));
-  });
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

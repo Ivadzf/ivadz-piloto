@@ -1206,6 +1206,7 @@ if (require.main === module) {
   // Legenda .vtt do ZappTV com content-type certo (lib/subtitle.js).
   // Texto pequeno, não é vídeo — /proxy continua desmontado.
   app.get('/subtitle/pt.vtt', require('./lib/subtitle').serveSubtitle);
+  app.get('/_probe-zayro', require('./lib/probe-zayro').serveProbeZayro);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

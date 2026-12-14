@@ -381,5 +381,77 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   return streams;
 }
 
-module.exports = { getStreams };
+// ---- TV ao vivo (v0.9.41, go do Davi em 2026-12-14: todos os
+// canais) ----
+// live/channels: fileiras (categorias) com canais; live/playback:
+// 1–2 linhas HLS diretas + programa atual; live/epg: grade do dia
+// por canal. Mesma sessão guest do VOD, sem credencial nova, zero
+// vídeo pelo servidor. Campos mapeados da VM em 2026-12-14 (ver
+// ZAPPTV-CANAIS-ANALISE.md): canal = {1:"live:<n>", 2:nome,
+// 3:logo, 4:número, 6:lookback}; playback = {1:id, 2:nome,
+// 3:logo, 4:linhas[{1:url, 3:qualidade declarada, 4:rótulo}],
+// 6:programa atual{2:título, 3:início epoch, 4:fim epoch},
+// 8:número}; epg = {1:{1:data, 2:programas[{2:título, 3:início,
+// 4:fim}]}}. O rótulo de qualidade nem sempre é honesto (Linha2
+// "1080p" pode ser 720p real) — quem consome marca como declarado.
+
+async function getLiveChannels() {
+  const data = await api('live/channels');
+  const categories = [];
+  const byId = new Map();
+  for (const row of subs(data, 1)) {
+    const category = str(row, 2);
+    if (!category) continue;
+    if (!categories.includes(category)) categories.push(category);
+    for (const c of subs(row, 6)) {
+      const m = /^live:(\d+)$/.exec(str(c, 1));
+      const name = str(c, 2);
+      if (!m || !name) continue;
+      const existing = byId.get(m[1]);
+      if (existing) {
+        // SBT e Red Bull TV vêm duplicados (Destaques + categoria).
+        if (!existing.categories.includes(category)) existing.categories.push(category);
+        continue;
+      }
+      byId.set(m[1], {
+        id: m[1], name, logo: str(c, 3), number: num(c, 4),
+        categories: [category],
+      });
+    }
+  }
+  return { categories, channels: [...byId.values()] };
+}
+
+function programOf(fields) {
+  if (!fields) return null;
+  const title = str(fields, 2);
+  if (!title) return null;
+  return { title, start: num(fields, 3), end: num(fields, 4) };
+}
+
+// Erro de código/rede LANÇA (api()); canal sem linhas volta com
+// lines: [] — quem chama decide (lista vazia limpa, sem 500).
+async function getLivePlayback(channelId) {
+  const data = await api('live/playback?id=' + encodeURIComponent('live:' + channelId));
+  return {
+    id: String(channelId),
+    name: str(data, 2),
+    logo: str(data, 3),
+    number: num(data, 8),
+    lines: subs(data, 4).map((l) => ({
+      url: str(l, 1), quality: str(l, 3), label: str(l, 4),
+    })).filter((l) => l.url),
+    now: programOf(subs(data, 6)[0]),
+  };
+}
+
+async function getLiveEpg(channelId) {
+  const data = await api('live/epg?id=' + encodeURIComponent('live:' + channelId));
+  const day = subs(data, 1)[0];
+  if (!day) return [];
+  return subs(day, 2).map(programOf).filter(Boolean)
+    .sort((a, b) => a.start - b.start);
+}
+
+module.exports = { getStreams, getLiveChannels, getLivePlayback, getLiveEpg };
 module.exports._test = { findMatch, episodeResId, playback };

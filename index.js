@@ -894,6 +894,66 @@ if (require.main === module) {
   // Legenda .vtt do ZappTV com content-type certo (lib/subtitle.js).
   // Texto pequeno, não é vídeo — /proxy continua desmontado.
   app.get('/subtitle/pt.vtt', require('./lib/subtitle').serveSubtitle);
+  // PROBE TEMPORÁRIA (v0.9.41): resolução de canais ao vivo do
+  // ZappTV a partir do IP deste host (Globo, Premiere 1, ESPN 1 e
+  // SBT — o só-http). Só hosts/status na resposta, sem URLs.
+  // REMOVER após a verificação, no commit do catálogo de TV.
+  app.get('/_probe-zapptv-tv', async (req, res) => {
+    const started = Date.now();
+    const fetchHead = async (url, bytes) => {
+      try {
+        const r = await fetch(url, {
+          headers: { 'User-Agent': BROWSER_UA, Range: 'bytes=0-' + (bytes - 1) },
+          signal: AbortSignal.timeout(8000),
+        });
+        const text = await r.text().catch(() => '');
+        return { status: r.status, text };
+      } catch (e) {
+        return { status: 0, error: String(e && e.message ? e.message : e), text: '' };
+      }
+    };
+    try {
+      const { channels } = await zapptv.getLiveChannels();
+      const controls = [/^globo$/i, /^premiere 1/i, /^espn 1$/i, /^sbt$/i];
+      const results = [];
+      for (const re of controls) {
+        const ch = channels.find((c) => re.test(c.name));
+        if (!ch) { results.push({ control: String(re), found: false }); continue; }
+        const play = await zapptv.getLivePlayback(ch.id);
+        const lines = [];
+        for (const line of play.lines) {
+          let host = '';
+          try { const u = new URL(line.url); host = u.protocol + '//' + u.host; } catch { /* mantém vazio */ }
+          const playlist = await fetchHead(line.url, 4096);
+          const isM3u = playlist.text.trimStart().startsWith('#EXTM3U');
+          let segmentStatus = null;
+          if (isM3u) {
+            const seg = playlist.text.split(/\r?\n/).find((l) => l && !l.startsWith('#'));
+            if (seg) {
+              try {
+                const segUrl = new URL(seg.trim(), line.url).toString();
+                segmentStatus = (await fetchHead(segUrl, 1024)).status;
+              } catch { segmentStatus = 0; }
+            }
+          }
+          lines.push({
+            host, quality: line.quality, label: line.label,
+            playlistStatus: playlist.status, isM3u, segmentStatus,
+            ...(playlist.error ? { error: playlist.error } : {}),
+          });
+        }
+        results.push({
+          channel: ch.name, id: ch.id, now: play.now ? play.now.title : null, lines,
+        });
+      }
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.end(JSON.stringify({ ok: true, channels: channels.length, ms: Date.now() - started, results }));
+    } catch (err) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, ms: Date.now() - started, error: String(err && err.message ? err.message : err) }));
+    }
+  });
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

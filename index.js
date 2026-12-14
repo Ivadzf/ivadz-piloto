@@ -291,7 +291,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.38',
+  version: '0.9.39',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -386,9 +386,11 @@ const inflight = new Map();
 const META_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
 const metaCache = new Map();
 // v0.9.37: legendas da última lista por título ("<type>:<id>") p/
-// responder o resource subtitles sem disparar providers de novo
-// (o player pede legendas p/ qualquer playback, até de outro
-// addon — miss devolve [] rápido, sem custo). TTL = cache da lista.
+// responder o resource subtitles. TTL = cache da lista. v0.9.39:
+// miss/vencido NÃO devolve mais [] — resolve a lista na hora (ver
+// defineSubtitlesHandler), senão instância recém-acordada na
+// Render (memória apagada no sono do plano free) escondia todas
+// as legendas externas.
 const subtitleCache = new Map();
 
 // Tetos de memória (v0.9.27, teto da Render grátis = 512 MB; boot
@@ -683,20 +685,21 @@ function buildAddon() {
     return { streams };
   }
 
-  builder.defineStreamHandler(async ({ type, id }) => {
+  // Resolução da lista compartilhada entre os handlers stream e
+  // subtitles (v0.9.39): valida o id, faz o dedupe de requisições
+  // simultâneas (v0.9.23) e respeita o semáforo de listas. Devolve
+  // null p/ id/tipo inválido.
+  async function resolveStreamsList(type, id) {
     const m = /^(tt\d+)(?::(\d+):(\d+))?$/.exec(String(id || ''));
-    if (!m || (type !== 'movie' && type !== 'series')) return { streams: [] };
+    if (!m || (type !== 'movie' && type !== 'series')) return null;
     const imdbId = m[1];
     const season = m[2] ? parseInt(m[2], 10) : undefined;
     const episode = m[3] ? parseInt(m[3], 10) : undefined;
-    // Dedupe (v0.9.23): requisição simultânea do mesmo título espera
-    // a que já está rodando em vez de disparar os providers de novo.
     const key = type + ':' + id;
     const pending = inflight.get(key);
     if (pending) {
       console.log('[stream] ' + key + ': dedupe (aguardando requisição em andamento)');
-      const result = await pending;
-      return { streams: result.streams.slice() };
+      return pending;
     }
     const promise = (async () => {
       const vaga = await adquirirVagaLista(key);
@@ -711,18 +714,53 @@ function buildAddon() {
     try {
       return await promise;
     } finally {
-      inflight.delete(key);
+      if (inflight.get(key) === promise) inflight.delete(key);
     }
+  }
+
+  builder.defineStreamHandler(async ({ type, id }) => {
+    const result = await resolveStreamsList(type, id);
+    if (!result) return { streams: [] };
+    return { streams: result.streams.slice() };
   });
 
-  // v0.9.37: resource subtitles — responde só do cache da lista
-  // (ver subtitleCache). Miss = [] imediato: nunca dispara a lista
-  // inteira por causa de um playback de outro addon.
+  // v0.9.37: resource subtitles — responde do cache da lista
+  // (ver subtitleCache). v0.9.39: em miss/expirado resolve a lista
+  // na hora (mesmo caminho do handler stream, com dedupe e
+  // semáforo) e extrai as legendas dela — o plano free da Render
+  // dorme após 15 min e apaga a memória, e o Nuvio pode servir a
+  // lista de streams do cache dele pedindo legendas a uma
+  // instância recém-acordada: responder [] aí escondia TODAS as
+  // legendas externas (só a embutida do GoodVideos aparecia).
+  // Teto de 35 s na espera (meta 16 s + providers 12 s + folga):
+  // se estourar/falhar, devolve a entrada vencida se houver, senão
+  // [] — a resolução segue em segundo plano e popula o cache p/ a
+  // próxima requisição.
   builder.defineSubtitlesHandler(async ({ type, id }) => {
-    const hit = subtitleCache.get(type + ':' + id);
-    if (!hit || Date.now() - hit.at >= CACHE_TTL_MS) return { subtitles: [] };
-    console.log('[subtitles] ' + type + ':' + id + ': ' + hit.subtitles.length + ' legenda(s) do cache');
-    return { subtitles: hit.subtitles, cacheMaxAge: 1800 };
+    const key = type + ':' + id;
+    const hit = subtitleCache.get(key);
+    if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+      console.log('[subtitles] ' + key + ': ' + hit.subtitles.length + ' legenda(s) do cache');
+      return { subtitles: hit.subtitles, cacheMaxAge: 1800 };
+    }
+    console.log('[subtitles] ' + key + ': cache ' + (hit ? 'vencido' : 'vazio') + ', resolvendo a lista');
+    try {
+      const result = await withTimeout(resolveStreamsList(type, id), 35000, 'subtitles');
+      if (!result) return { subtitles: [] };
+    } catch (err) {
+      console.error('[subtitles] ' + key + ': resolução fresca falhou: ' +
+        (err && err.message ? err.message : err));
+    }
+    const fresh = subtitleCache.get(key);
+    if (fresh && fresh.subtitles.length) {
+      console.log('[subtitles] ' + key + ': ' + fresh.subtitles.length + ' legenda(s) da resolução fresca');
+      return { subtitles: fresh.subtitles, cacheMaxAge: 1800 };
+    }
+    if (hit && hit.subtitles.length) {
+      console.log('[subtitles] ' + key + ': devolvendo ' + hit.subtitles.length + ' legenda(s) vencidas (resolução fresca sem resultado)');
+      return { subtitles: hit.subtitles };
+    }
+    return { subtitles: [] };
   });
 
   return builder;

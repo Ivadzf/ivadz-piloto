@@ -77,6 +77,14 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.48: pacote de banda (Render 2,3 GB/5 no mes, HTTP
+// Responses 969 MB): logo 142 KB -> JPEG 256px ~7 KB (lib/logo.js),
+// Cache-Control/ETag em manifest/logo/landing, cacheMaxAge 120 s
+// nas listas, TTL 60 min nos providers de URL estavel, vazio
+// 2 -> 5 min e gates por idioma (NovelasFlix so pt/es, dorama so
+// ko/zh/ja/th; idioma desconhecido roda, p/ nao perder titulo).
+// Gzip ja vinha da borda da Render (medido: catalogo 22 KB ->
+// 3,1 KB, lista 15,7 KB -> 3,0 KB); o desperdicio era o logo.
 // v0.9.47: ZAYRO (zayro.zayroapp.site — filmes 1080p dub,
 // séries/anime/dorama 720p, MP4 Wasabi; cobertura 18/23 + probe
 // Render sem Turnstile em 2026-12-14, go do Davi — ver
@@ -315,7 +323,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.47',
+  version: '0.9.48',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -418,8 +426,8 @@ const DISABLED_PROVIDERS = new Set([
 const MIN = 60 * 1000;
 const PROVIDER_TTL_MS = {
   WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 5 * MIN,
-  TopFilmes: 10 * MIN, Seudorama: 30 * MIN, OnePlayer: 30 * MIN,
-  Seekee: 30 * MIN, Carnaval: 30 * MIN, VisionCine: 5 * MIN, frameXTV: 30 * MIN, PtFilmes: 30 * MIN, GoodVideos: 30 * MIN, ZappTV: 30 * MIN, AnimesOnline: 30 * MIN, Otakulogia: 30 * MIN, Animy: 30 * MIN, NovelasFlix: 5 * MIN, ZAYRO: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
+  TopFilmes: 10 * MIN, Seudorama: 60 * MIN, OnePlayer: 60 * MIN,
+  Seekee: 60 * MIN, Carnaval: 60 * MIN, VisionCine: 5 * MIN, frameXTV: 60 * MIN, PtFilmes: 60 * MIN, GoodVideos: 60 * MIN, ZappTV: 60 * MIN, AnimesOnline: 60 * MIN, Otakulogia: 60 * MIN, Animy: 60 * MIN, NovelasFlix: 5 * MIN, ZAYRO: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 60 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
@@ -427,7 +435,7 @@ const PROVIDER_TTL_MS = {
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
-const EMPTY_TTL_MS = 2 * MIN;
+const EMPTY_TTL_MS = 5 * MIN; // v0.9.48: era 2 (banda)
 const providerCache = new Map();
 // Dedupe (v0.9.23): "<type>:<id>" -> Promise da lista em andamento.
 // Duas requisições simultâneas do mesmo título compartilham o trabalho.
@@ -661,6 +669,13 @@ function buildAddon() {
       { name: 'PobreFlixDirect', run: () => pobreflixdirect.getStreams(tmdbId, mediaType, season, episode, info) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
 
+    // Gates por idioma (v0.9.48, banda): provider de nicho nao
+    // dispara rede p/ titulo fora do nicho. Idioma desconhecido
+    // (null) roda — perder novela/dorama por falta de metadado
+    // seria pior que um 404 ocasional.
+    const lang = info.originalLanguage || null;
+    const gate = (langs, fn) => () =>
+      (!lang || langs.includes(lang)) ? fn() : Promise.resolve([]);
     const makeFreshJobs = () => [
       { name: 'WatchPlay', fresh: true, run: () => watchplay.getStreams(tmdbId, mediaType, season, episode) },
       { name: 'FSHD', fresh: true, run: () => fshd.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
@@ -668,8 +683,8 @@ function buildAddon() {
       { name: 'Pomfy', fresh: true, run: () => pomfy.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'TopFlix', fresh: true, run: () => topflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'TopFilmes', fresh: true, run: () => topfilmes.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
-      { name: 'Seudorama', fresh: true, run: () => seudorama.getStreams(tmdbId, mediaType, season, episode) },
-      { name: 'DoramaOnline', fresh: true, run: () => doramasonline.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'Seudorama', fresh: true, run: gate(['ko', 'zh', 'ja', 'th'], () => seudorama.getStreams(tmdbId, mediaType, season, episode)) },
+      { name: 'DoramaOnline', fresh: true, run: gate(['ko', 'zh', 'ja', 'th'], () => doramasonline.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId })) },
       { name: 'Kairou', fresh: true, run: () => kairou.getStreams(tmdbId, mediaType, season, episode, { title: display.title }) },
       { name: 'HypeFlixVIP', fresh: true, run: () => hypeflixvip.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'RedeCanaisBuilders', fresh: true, run: () => redecanaisbuilders.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
@@ -713,7 +728,7 @@ function buildAddon() {
       { name: 'Animy', fresh: true, run: () => animy.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
       // NovelasFlix (v0.9.46): novelas BR/mexicanas via novelascdn
       // (família FSHD, TMDB direto, capítulo=episódio); só série.
-      { name: 'NovelasFlix', fresh: true, run: () => novelasflix.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
+      { name: 'NovelasFlix', fresh: true, run: gate(['pt', 'es'], () => novelasflix.getStreams(tmdbId, mediaType, season, episode, { imdbId })) },
       // ZAYRO (v0.9.47): catálogo Next.js -> MP4 Wasabi 1080p
       // filme / 720p episódio, dub+leg; 412 Turnstile sem bypass.
       { name: 'ZAYRO', fresh: true, run: () => zayro.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
@@ -1041,7 +1056,10 @@ function buildAddon() {
     if (type === 'tv') return tvStreams(id);
     const result = await resolveStreamsList(type, id);
     if (!result) return { streams: [] };
-    return { streams: result.streams.slice() };
+    // cacheMaxAge curto (v0.9.48): cliente reusa a lista por 2 min
+    // sem bater no servidor; abaixo da vida do token mais curto
+    // (WatchPlay ~10 min), entao nao entrega URL vencida.
+    return { streams: result.streams.slice(), cacheMaxAge: 120 };
   });
 
   // v0.9.37: resource subtitles — responde do cache da lista
@@ -1189,27 +1207,36 @@ if (require.main === module) {
     const proto = /^(localhost|127\.)/.test(host) ? 'http' : 'https';
     const manifestUrl = proto + '://' + host + '/manifest.json';
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end(landingHTML(manifestUrl));
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(landingHTML(manifestUrl));
   };
 
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
   // Logo do próprio addon (v0.9.37): antes o manifest apontava pro
   // raw do GitHub, expondo o repositório. Arquivo local, cache longo.
-  app.get('/logo.png', (req, res) => {
-    res.setHeader('Content-Type', 'image/png');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+  // v0.9.48: logo JPEG 256px ~7 KB (lib/logo.js) no lugar do PNG
+  // 512px de 142 KB — era o maior item dos HTTP Responses. A rota
+  // continua /logo.png (manifests ja instalados apontam p/ ca);
+  // o Content-Type diz a verdade e cliente de imagem fareja.
+  const logoBuffer = require('./lib/logo');
+  const serveLogo = (req, res) => {
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=2592000, immutable');
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.sendFile(require('node:path').join(__dirname, 'logo.png'));
-  });
+    res.send(logoBuffer); // ETag do Express -> 304 no revalidate
+  };
+  app.get('/logo.png', serveLogo);
+  app.get('/logo.jpg', serveLogo);
   // Manifest com logo no host atual (trocar de host não expõe repo
   // nem quebra o logo). Resto idêntico ao MANIFEST do SDK.
   app.get('/manifest.json', (req, res) => {
     const host = req.get('host') || '';
     const proto = /^(localhost|127\.)/.test(host) ? 'http' : 'https';
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.end(JSON.stringify({ ...MANIFEST, logo: proto + '://' + host + '/logo.png' }));
+    res.send(JSON.stringify({ ...MANIFEST, logo: proto + '://' + host + '/logo.jpg' }));
   });
   // Legenda .vtt do ZappTV com content-type certo (lib/subtitle.js).
   // Texto pequeno, não é vídeo — /proxy continua desmontado.

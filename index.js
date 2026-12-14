@@ -286,7 +286,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.33',
+  version: '0.9.34',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -627,7 +627,7 @@ function buildAddon() {
       // ZappTV (v0.9.33): sessão guest -> HLS direto Dublado +
       // Legendado c/ legenda PT .vtt; exceção aprovada (ver provider).
       // 19º ativo na Render.
-      { name: 'ZappTV', fresh: true, run: () => zapptv.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, year: display.year, imdbId }) },
+      { name: 'ZappTV', fresh: true, run: () => zapptv.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
     const allStreams = allResults.flat();

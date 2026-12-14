@@ -278,6 +278,9 @@ function qualityOf(stream) {
 function encodePath(url) {
   try {
     const parsed = new URL(url);
+    // v0.9.34: CDN responde igual em https (provado VM) — http
+    // puro fazia o player ignorar a legenda externa (cleartext).
+    if (parsed.protocol === 'http:') parsed.protocol = 'https:';
     parsed.pathname = parsed.pathname.split('/').map((seg) => {
       try { return encodeURIComponent(decodeURIComponent(seg)); }
       catch { return encodeURIComponent(seg); }
@@ -342,19 +345,41 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   const dubbed = await streamsFor(detail, epId, 'pt_BR', 'Dublado', []);
   const streams = [...dubbed.streams];
 
-  // Legendado: áudio original (≠ pt) + legenda pt_BR externa .vtt.
+  // Legendado: áudio ORIGINAL + legenda pt_BR externa .vtt.
+  // v0.9.34 (bug do celular, BB Legendado em espanhol): a ordem de
+  // audios[] NÃO é estável — [pt_BR,en,es] num título, [es,pt_BR]
+  // noutro — e pegar o 1º ≠pt entregava a dublagem ES como
+  // "Legendado". Agora: idioma original do meta (TMDB) manda;
+  // sem ele, prefere en; espanhol nunca vira Legendado (é dub de
+  // outro idioma, não áudio original) — sem original/en, sem
+  // Legendado. Conteúdo originalmente PT: Dublado já é o original.
   const play = dubbed.play;
   const ptSub = play.subtitles.find((s) => /^pt/i.test(s.language));
-  const originalAudio = play.audios.find((a) => !/^pt/i.test(a));
+  const baseLang = (a) => String(a || '').toLowerCase().split(/[-_]/)[0];
+  const original = baseLang(info && info.originalLanguage);
+  let originalAudio = null;
+  if (original && original !== 'pt') {
+    originalAudio = play.audios.find((a) => baseLang(a) === original) || null;
+  } else if (!original) {
+    originalAudio = play.audios.find((a) => baseLang(a) === 'en') ||
+      play.audios.find((a) => !['pt', 'es'].includes(baseLang(a))) || null;
+  }
   if (ptSub && originalAudio) {
     const subbed = await streamsFor(detail, epId, originalAudio, 'Legendado',
       [{ url: encodePath(ptSub.url), lang: 'pt' }]);
     const seen = new Set(streams.map((s) => s.url));
     for (const stream of subbed.streams) {
-      if (!seen.has(stream.url)) streams.push(stream);
+      if (seen.has(stream.url)) continue;
+      // Trava final: se o nome da playlist declara idioma
+      // (en_English.m3u8, es_Español.m3u8), tem que ser o escolhido.
+      const file = decodeURIComponent(new URL(stream.url).pathname.split('/').pop() || '');
+      const declared = file.match(/^([a-z]{2})_/i);
+      if (declared && declared[1].toLowerCase() !== baseLang(originalAudio)) continue;
+      streams.push(stream);
     }
   }
   return streams;
 }
 
 module.exports = { getStreams };
+module.exports._test = { findMatch, episodeResId, playback };

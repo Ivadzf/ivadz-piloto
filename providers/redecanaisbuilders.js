@@ -33,7 +33,9 @@
 const { parseSps, removeEmulationPrevention } = require('../lib/h264');
 const probeCache = require('../lib/probecache');
 
-const BASE = 'https://redecanais.builders';
+// v0.9.34: domínio novo (Davi, 2026-12-14) — o antigo
+// redecanais.builders redireciona 301 p/ cá.
+const BASE = 'https://redecanaisby.cfd';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const FETCH_TIMEOUT_MS = 10000;

@@ -266,6 +266,7 @@ const visioncine = require('./providers/visioncine');
 const framextv = require('./providers/framextv');
 const ptfilmes = require('./providers/ptfilmes');
 const goodvideos = require('./providers/goodvideos');
+const zapptv = require('./providers/zapptv');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 
@@ -775,6 +776,28 @@ if (require.main === module) {
     res.end(landingHTML(manifestUrl));
   };
 
+  // PROBE TEMPORÁRIO ZappTV (2026-12-14): título fixo, remover após veredito.
+  app.get('/_probe-zapptv', async (req, res) => {
+    try {
+      const streams = await zapptv.getStreams(598, 'movie', null, null,
+        { title: 'Cidade de Deus', originalTitle: 'City of God', year: 2002 });
+      let segment = null;
+      if (streams.length) {
+        const pl = await (await fetch(streams[0].url, { headers: streams[0].headers })).text();
+        const seg = pl.split('\n').find((l) => l && !l.startsWith('#'));
+        if (seg) {
+          const segUrl = new URL(seg.trim(), streams[0].url).toString();
+          const r = await fetch(segUrl, { headers: { ...streams[0].headers, Range: 'bytes=0-0' } });
+          segment = { status: r.status, type: r.headers.get('content-type') };
+          if (r.body) await r.body.cancel();
+        }
+      }
+      res.json({ ok: streams.length > 0, streams: streams.map((x) =>
+        ({ title: x.title, quality: x.quality, subs: x.subtitles.length })), segment });
+    } catch (e) {
+      res.json({ ok: false, error: String(e && e.message || e) });
+    }
+  });
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
   app.use(getRouter(builder.getInterface()));

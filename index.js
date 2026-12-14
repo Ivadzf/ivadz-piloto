@@ -75,6 +75,12 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.33: ZappTV (sessão guest do app -> HLS direto até 1080p/4K
+// Dublado + Legendado c/ legenda PT .vtt externa; cobertura 18/20
+// e probe na Render aprovados em 2026-12-14, reversão do vtinv e
+// exceção de chave embutida aprovadas pelo Davi — ver
+// providers/zapptv.js). O addon passa a ter 31 providers
+// (19 ativos na Render).
 // v0.9.32: GoodVideos (GIFaço — API assinada/cifrada do app ->
 // HLS direto 720p Dublado + Legendado/áudio original; catálogo
 // grande PT+EN, cobertura 19/20 e probe na Render aprovados em
@@ -280,7 +286,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.32',
+  version: '0.9.33',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES E SÉRIES, CONTEÚDO GRÁTIS ATÉ 4K.',
   logo: 'https://raw.githubusercontent.com/Ivadzf/ivadz-piloto/main/logo.png',
@@ -332,6 +338,8 @@ const DISABLED_PROVIDERS = new Set([
 //     conhecido; playlist validada a cada resolução)
 //   GoodVideos 30 min (path HLS estável sem token na mídia;
 //     playlist validada a cada resolução)
+//   ZappTV 30 min (URL HLS direta sem assinatura/token;
+//     playlist validada a cada resolução)
 //   TopFlix 60 min (segmentos assinados ~3 h)
 //   RedeCanaisBuilders 60 min (URL R2 assinada 5 h)
 //   DoramaOnline 60 min (segmentos ~40 h, master ~7 dias)
@@ -345,7 +353,7 @@ const MIN = 60 * 1000;
 const PROVIDER_TTL_MS = {
   WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 5 * MIN,
   TopFilmes: 10 * MIN, Seudorama: 30 * MIN, OnePlayer: 30 * MIN,
-  Seekee: 30 * MIN, Carnaval: 30 * MIN, VisionCine: 5 * MIN, frameXTV: 30 * MIN, PtFilmes: 30 * MIN, GoodVideos: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
+  Seekee: 30 * MIN, Carnaval: 30 * MIN, VisionCine: 5 * MIN, frameXTV: 30 * MIN, PtFilmes: 30 * MIN, GoodVideos: 30 * MIN, ZappTV: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 60 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
@@ -616,6 +624,10 @@ function buildAddon() {
       // Dublado + Legendado (áudio original); exceção aprovada
       // pelo Davi (ver provider). 18º ativo na Render.
       { name: 'GoodVideos', fresh: true, run: () => goodvideos.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, year: display.year, imdbId }) },
+      // ZappTV (v0.9.33): sessão guest -> HLS direto Dublado +
+      // Legendado c/ legenda PT .vtt; exceção aprovada (ver provider).
+      // 19º ativo na Render.
+      { name: 'ZappTV', fresh: true, run: () => zapptv.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
     const allStreams = allResults.flat();
@@ -776,28 +788,6 @@ if (require.main === module) {
     res.end(landingHTML(manifestUrl));
   };
 
-  // PROBE TEMPORÁRIO ZappTV (2026-12-14): título fixo, remover após veredito.
-  app.get('/_probe-zapptv', async (req, res) => {
-    try {
-      const streams = await zapptv.getStreams(598, 'movie', null, null,
-        { title: 'Cidade de Deus', originalTitle: 'City of God', year: 2002 });
-      let segment = null;
-      if (streams.length) {
-        const pl = await (await fetch(streams[0].url, { headers: streams[0].headers })).text();
-        const seg = pl.split('\n').find((l) => l && !l.startsWith('#'));
-        if (seg) {
-          const segUrl = new URL(seg.trim(), streams[0].url).toString();
-          const r = await fetch(segUrl, { headers: { ...streams[0].headers, Range: 'bytes=0-0' } });
-          segment = { status: r.status, type: r.headers.get('content-type') };
-          if (r.body) await r.body.cancel();
-        }
-      }
-      res.json({ ok: streams.length > 0, streams: streams.map((x) =>
-        ({ title: x.title, quality: x.quality, subs: x.subtitles.length })), segment });
-    } catch (e) {
-      res.json({ ok: false, error: String(e && e.message || e) });
-    }
-  });
   app.get('/', serveLanding);
   app.get('/configure', serveLanding);
   app.use(getRouter(builder.getInterface()));

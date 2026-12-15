@@ -155,7 +155,9 @@ function qualityFromHeight(h) {
 
 async function probeQuality(masterUrl, pageUrl, cacheKey) {
   try {
-    const mres = await fetchTimeout(masterUrl, { headers: { 'User-Agent': UA, Referer: pageUrl } });
+    // Range: so #EXTM3U + 1o segmento importam; a lista inteira
+    // (centenas de segmentos) custava dezenas de KB (v0.9.57).
+    const mres = await fetchTimeout(masterUrl, { headers: { 'User-Agent': UA, Referer: pageUrl, Range: 'bytes=0-16383' } });
     const master = await mres.text();
     if (!mres.ok || !master.startsWith('#EXTM3U')) return { quality: 'Auto', segments: 0, masterOk: false };
     const segLines = master.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#') && /\.ts(\?|$)/i.test(l));

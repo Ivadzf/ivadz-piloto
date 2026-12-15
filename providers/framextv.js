@@ -43,12 +43,12 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 // original EN da exceção) fica fora.
 const OTHER_LANG_RE = /\((hindi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|arabic|spanish|latino)\)/i;
 
-async function fetchTimeout(url) {
+async function fetchTimeout(url, extraHeaders) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     return await fetch(url, {
-      headers: { 'User-Agent': UA, Referer: REFERER },
+      headers: { 'User-Agent': UA, Referer: REFERER, ...(extraHeaders || {}) },
       signal: controller.signal, redirect: 'follow',
     });
   } finally {
@@ -116,8 +116,11 @@ function pickSources(data) {
 // não derruba a stream (volta null e vale a declarada).
 async function probeQuality(url) {
   try {
-    const res = await fetchTimeout(url);
-    if (!res.ok) return null;
+    // Range: RESOLUTION mora no cabecalho do master; ler a
+    // playlist de segmentos inteira custava ~130 KB/fonte
+    // (v0.9.57 banda). fetchguard corta no fim do Range.
+    const res = await fetchTimeout(url, { Range: 'bytes=0-8191' });
+    if (!res.ok && res.status !== 206) return null;
     const text = await res.text();
     let best = 0;
     const re = /RESOLUTION=\d+x(\d+)/g;

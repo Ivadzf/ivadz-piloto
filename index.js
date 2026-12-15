@@ -77,6 +77,15 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.57: pacote de banda 2 (Render 2,75 GB/5 em 2026-12-15,
+// +450 MB em ~13 h; Service-Initiated e o vilao: ~0,6-1 MB fio
+// por titulo novo). TTL 60->180 min nos estaveis, PrimeFlix 6 h
+// (URL /vvv sempre fresca), brstream 5->15, vazio 5->15, erro
+// cacheia 2 min (fonte quebrada nao repete a cada lista),
+// cacheMaxAge lista 120->240 s, TV meta 300->900/EPG 60 min,
+// probes de playlist com Range (frameXTV/Cinegratis/TopFlix/
+// VisionCine liam a lista de segmentos inteira). Ver
+// BANDA-AUDITORIA-2026-12-15.md.
 // v0.9.56: casamento AnimeZeY por frase completa (bug Dexter,
 // teste do Davi 2026-12-14: T1E1 trouxe O Laboratório de Dexter
 // e Dexter: New Blood) — palavra de título extra antes/depois
@@ -356,7 +365,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.56',
+  version: '0.9.57',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -409,7 +418,7 @@ const MANIFEST = {
 };
 
 const PROVIDER_TIMEOUT_MS = 12000; // v0.9.18: 20 s não resgatou ninguém; 12 s + cache é melhor
-const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutos (v0.9.17; era 10) — só providers de URL estável
+const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
 // Providers desativados NESTE host (v0.9.18, decisão do Davi): na
 // Render eles só gastam tempo/CPU — 403 de IP datacenter (CNVS,
 // FilmeFlix, BRFlix, Kairou; RedeCanaisBuilders desde a v0.9.35,
@@ -458,17 +467,27 @@ const DISABLED_PROVIDERS = new Set([
 // Quem não está no mapa usa CACHE_TTL_MS (30 min, URL estável).
 const MIN = 60 * 1000;
 const PROVIDER_TTL_MS = {
-  WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 5 * MIN,
-  TopFilmes: 10 * MIN, Seudorama: 60 * MIN, OnePlayer: 60 * MIN,
-  Seekee: 60 * MIN, Carnaval: 60 * MIN, VisionCine: 5 * MIN, frameXTV: 60 * MIN, PtFilmes: 60 * MIN, GoodVideos: 60 * MIN, ZappTV: 60 * MIN, AnimesOnline: 60 * MIN, Otakulogia: 60 * MIN, Animy: 60 * MIN, NovelasFlix: 5 * MIN, ZAYRO: 30 * MIN, LikePlay: 60 * MIN, AnimeZeY: 15 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
-  DoramaOnline: 60 * MIN,
+  // v0.9.57 (banda): estaveis 60->180; PrimeFlix 360 (URL /vvv
+  // resolve fresca no play); brstream (VisionCine/Cinegratis/
+  // CineAgora/NovelasFlix) 5->15; frameXTV/TopFlix 90 (assinatura
+  // ~3 h); ZAYRO 45 (URL expira 1 h); AnimeZeY 30; TopFilmes 30.
+  // Curtos mantidos: WatchPlay 4 (assinatura 10 min), FSHD 5.
+  WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 15 * MIN,
+  TopFilmes: 30 * MIN, Seudorama: 180 * MIN, OnePlayer: 180 * MIN,
+  Seekee: 180 * MIN, Carnaval: 180 * MIN, VisionCine: 15 * MIN, frameXTV: 90 * MIN, PtFilmes: 180 * MIN, GoodVideos: 180 * MIN, ZappTV: 180 * MIN, AnimesOnline: 180 * MIN, Otakulogia: 180 * MIN, Animy: 180 * MIN, NovelasFlix: 15 * MIN, ZAYRO: 45 * MIN, LikePlay: 180 * MIN, AnimeZeY: 30 * MIN, TopFlix: 90 * MIN, RedeCanaisBuilders: 60 * MIN,
+  DoramaOnline: 180 * MIN, PrimeFlix: 360 * MIN, EmbedMovies: 60 * MIN,
+  CineAgora: 15 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
   MegaEmbed: 60 * MIN, CNVS: 5 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
-const EMPTY_TTL_MS = 5 * MIN; // v0.9.48: era 2 (banda)
+const EMPTY_TTL_MS = 15 * MIN; // v0.9.57: era 5 (banda)
+// Erro/timeout cacheia vazio por 2 min (v0.9.57): fonte quebrada
+// (502/429/timeout) nao repete busca+paginas a cada lista de
+// outro usuario; transitorio se recupera em 2 min.
+const ERROR_TTL_MS = 2 * MIN;
 const providerCache = new Map();
 // Dedupe (v0.9.23): "<type>:<id>" -> Promise da lista em andamento.
 // Duas requisições simultâneas do mesmo título compartilham o trabalho.
@@ -495,7 +514,7 @@ const subtitleCache = new Map();
 // `info` (centenas de bytes); 1000 títulos. probecache tem teto
 // próprio (1000, lib/probecache.js). Sem teto, os dois Maps cresciam p/
 // sempre: entrada vencida era ignorada na leitura, mas nunca apagada.
-const PROVIDER_CACHE_MAX = 1500; // v0.9.29: era 3000 (OOM)
+const PROVIDER_CACHE_MAX = 2500; // v0.9.57: TTLs maiores pedem mais entradas (~2 KB cada)
 const META_CACHE_MAX = 1000; // v0.9.29: era 2000
 
 // Insere respeitando o teto: se passar, apaga as entradas mais
@@ -644,6 +663,9 @@ function buildAddon() {
       } catch (err) {
         console.error('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ' falhou em ' + (Date.now() - t0) +
           'ms: ' + (err && err.message ? err.message : err));
+        cacheSet(providerCache, pKey, {
+          at: Date.now(), streams: [], ttl: ERROR_TTL_MS,
+        }, PROVIDER_CACHE_MAX);
         return [];
       } finally {
         clearTimeout(deadline);
@@ -850,7 +872,7 @@ function buildAddon() {
   // nada de EPG dos 460). Stream resolve fresco por play: linhas
   // diretas validadas, https preferido, zero vídeo pelo servidor.
   const TV_LIST_TTL_MS = 12 * 60 * 60 * 1000;
-  const TV_EPG_TTL_MS = 30 * 60 * 1000;
+  const TV_EPG_TTL_MS = 60 * 60 * 1000; // v0.9.57 banda
   const TV_EPG_CACHE_MAX = 200;
   const TV_PAGE_SIZE = 100;
   let tvListCache = null;
@@ -1011,7 +1033,7 @@ function buildAddon() {
           released: new Date().toISOString(), available: true,
         }],
       },
-      cacheMaxAge: 300,
+      cacheMaxAge: 900, // v0.9.57 banda (EPG agora/a seguir tolera)
     };
   });
 
@@ -1092,7 +1114,7 @@ function buildAddon() {
     });
     console.log('[tv] stream ' + id + ' (' + (play.name || '?') + '): ' +
       streams.length + ' linha(s) em ' + (Date.now() - started) + 'ms');
-    return { streams };
+    return { streams, cacheMaxAge: 120 }; // v0.9.57 banda
   }
 
   builder.defineStreamHandler(async ({ type, id }) => {
@@ -1102,7 +1124,7 @@ function buildAddon() {
     // cacheMaxAge curto (v0.9.48): cliente reusa a lista por 2 min
     // sem bater no servidor; abaixo da vida do token mais curto
     // (WatchPlay ~10 min), entao nao entrega URL vencida.
-    return { streams: result.streams.slice(), cacheMaxAge: 120 };
+    return { streams: result.streams.slice(), cacheMaxAge: 240 }; // v0.9.57: era 120
   });
 
   // v0.9.37: resource subtitles — responde do cache da lista

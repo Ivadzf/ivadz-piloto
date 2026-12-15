@@ -132,8 +132,8 @@ async function getEpisodeSlug(seriesSlug, season, episode) {
 // derruba a stream (volta null e o cartão usa o declarado).
 async function probeQuality(masterUrl, referer) {
   try {
-    const res = await fetchTimeout(masterUrl, { 'User-Agent': UA, Referer: referer });
-    if (!res.ok) return null;
+    const res = await fetchTimeout(masterUrl, { 'User-Agent': UA, Referer: referer, Range: 'bytes=0-8191' }); // v0.9.57 banda
+    if (!res.ok && res.status !== 206) return null;
     const text = await res.text();
     let best = 0;
     const re = /RESOLUTION=\d+x(\d+)/g;

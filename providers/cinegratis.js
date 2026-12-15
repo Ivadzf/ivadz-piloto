@@ -334,8 +334,10 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     if (!masterText || !masterText.startsWith('#EXTM3U')) return [];
     const parsed = parseMaster(masterText, master);
     if (!parsed.bestVariant) return [];
-    const variantRes = await fetchTimeout(parsed.bestVariant, { headers: { 'User-Agent': UA, Referer: master } });
-    if (variantRes.status !== 200) return [];
+    // Range: validacao so precisa do #EXTM3U inicial; a lista de
+    // segmentos inteira custava ~52 KB gzip (v0.9.57 banda).
+    const variantRes = await fetchTimeout(parsed.bestVariant, { headers: { 'User-Agent': UA, Referer: master, Range: 'bytes=0-4095' } });
+    if (variantRes.status !== 200 && variantRes.status !== 206) return [];
     const variantText = await variantRes.text();
     if (!variantText.startsWith('#EXTM3U')) return [];
 

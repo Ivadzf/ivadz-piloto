@@ -164,7 +164,7 @@ async function probeVvv(vvvUrl, referer) {
     // -> tipo 'dual' (v0.9.54, cartão Dual Áudio junto dos dublados).
     else if (/dual/i.test(name)) audio = 'dual';
     else if (/_dub_|dublado/i.test(name)) audio = 'Dublado';
-    return { quality: quality || '720p', audio };
+    return { quality, audio }; // v0.9.62: sem prova no nome = sem rótulo
   } catch (_) {
     return null;
   }

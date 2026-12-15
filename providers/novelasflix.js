@@ -16,7 +16,7 @@
 // episódio); fora do catálogo de 213 novelas a página dá 404
 // rápido = vazio legítimo []. Qualidade lida do master (atuais
 // 720p, clássicas/mexicanas 480p); se o master não validar,
-// entrega mesmo assim com fallback conservador 480p (como o FSHD,
+// entrega mesmo assim sem rótulo (v0.9.62; como o FSHD,
 // que não descarta stream boa por falha de validação).
 // Transitório (429/403/5xx/rede/player) LANÇA p/ não cachear
 // vazio; breaker 429 padrão (pausa 10 min, prova meia-aberta),
@@ -176,7 +176,7 @@ async function getSeriesStreams(tmdbId, season, episode) {
   await Promise.all(options.map(async (option) => {
     try {
       const { masterUrl, playerUrl } = await resolvePlayer(contentId, pageUrl, option);
-      let quality = '480p'; // fallback conservador (clássicas)
+      let quality = ''; // v0.9.62: master não lido = sem rótulo
       try {
         const master = await fetchText('master', masterUrl, { Referer: playerUrl });
         if (master.status === 200 && master.text.startsWith('#EXTM3U')) {

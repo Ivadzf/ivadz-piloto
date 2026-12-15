@@ -27,8 +27,8 @@
 //      master https://watch.brstream.cc/m3u8/<uid>/<md5>/master.txt
 //      ?s=1&id=<id>&cache=<status>, direto com Referer do player.
 //
-// Qualidade lida da playlist (RESOLUTION); sem leitura, 720p
-// declarado (teto observado da fonte). Master determinístico, mas
+// Qualidade lida da playlist (RESOLUTION); sem leitura, sem
+// rótulo (v0.9.62 — antes chutava 720p). Master determinístico, mas
 // os segmentos carregam token opaco por request (mesmo desenho do
 // Cinegratis) — TTL curto no cache por provider (ver index.js).
 //
@@ -175,7 +175,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   const masterUrl = PLAYER + '/m3u8/' + video.uid + '/' + video.md5 +
     '/master.txt?s=1&id=' + video.id + '&cache=' + video.status;
 
-  const quality = (await probeQuality(masterUrl, watchUrl)) || '720p';
+  const quality = (await probeQuality(masterUrl, watchUrl)) || ''; // v0.9.62
   return [{
     name: 'VisionCine',
     title: mirror.audio,

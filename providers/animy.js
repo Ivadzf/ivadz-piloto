@@ -84,7 +84,7 @@ function streamsOf(episodeJson, seen) {
     if (!audio) continue;
     seen.add(s.url);
     const q = String(s.quality || '').match(/(\d{3,4}p)/i);
-    out.push({ title: audio, url: s.url, quality: q ? q[1] : '720p' });
+    out.push({ title: audio, url: s.url, quality: q ? q[1] : '' });
   }
   return out;
 }

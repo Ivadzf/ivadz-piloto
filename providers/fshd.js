@@ -39,7 +39,7 @@
 //      fallback IMDb), content_type como string e headers completos
 //      (Origin, X-Requested-With, Accept) nas chamadas ao fshd.link.
 //   4. Validação do master suavizada: se baixar o master falhar, a
-//      stream é entregue mesmo assim (qualidade fallback 720p), como
+//      stream é entregue mesmo assim (sem rótulo de qualidade, v0.9.62), como
 //      o plugin faz — a validação vira só leitura de resolução/log.
 
 // v0.9.27 (OOM + 429 constante na Render, prints do Davi em
@@ -252,9 +252,9 @@ async function getSeriesStreams(tmdbId, imdbId, season, episode) {
       const { masterUrl, playerUrl } = await resolveSeriesPlayer(contentId, pageUrl, option);
       // v0.9.25: master só p/ ler a resolução. Se a validação falhar
       // (host efêmero limitando o IP, lentidão), entrega a stream
-      // mesmo assim com qualidade fallback — como o plugin, que não
+      // mesmo assim sem rótulo (v0.9.62) — como o plugin, que não
       // valida. Antes, essa falha descartava a opção inteira.
-      let quality = '720p';
+      let quality = ''; // v0.9.62: master não lido = sem rótulo
       try {
         const master = await fetchText('tv', 'master', masterUrl, { Referer: playerUrl });
         if (master.status === 200 && master.text.startsWith('#EXTM3U')) {
@@ -354,7 +354,7 @@ async function getMovieStreams(imdbId) {
         // O seed do proxy é o nome do arquivo da URL direta (urls.seed),
         // não o `{user_id}:{slug}:{md5_id}` do blob datas (ver lib/abyss.js).
         url: proxyMp4Url({ legacyUrl: urls.legacy, directUrl: urls.direct, seed: urls.seed, size: urls.size, referer: playerUrl }),
-        quality: urls.quality || '720p',
+        quality: urls.quality || '',
         headers: { 'User-Agent': UA, Referer: playerUrl },
       };
       if (subtitles) stream.subtitles = subtitles;

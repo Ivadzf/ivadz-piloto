@@ -126,7 +126,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     out.push({
       title: audio,
       url: s.url,
-      quality: q ? q[1] : (mediaType === 'movie' ? '1080p' : '720p'),
+      quality: q ? q[1] : '', // v0.9.62: sem declaração = sem rótulo
     });
   }
   return out;

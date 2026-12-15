@@ -77,6 +77,16 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.63: incidente fila cheia (2026-12-15 18:34, Davi sem
+// streams; checker + usuarios estouraram semaforo 3/fila 12 e a
+// fila devolvia vazio imediato). Correcoes: semaforo 3->4 (fetchguard
+// + heap cap ja limitam memoria; lista e IO-bound), fila 12->48 com
+// espera 25->50 s (item na fila e so uma Promise, memoria ~zero),
+// timeout por provider (PrimeFlix 6,5 s — segurava a vaga ate os
+// 12 s devolvendo 0 nos logs; padrao 12->10 s), fast-path de cache
+// sob carga (titulo com cache fresco parcial responde sem vaga) e
+// legendas como baixa prioridade na fila. Dedupe por id ja existia
+// desde v0.9.23 e continua antes da fila.
 // v0.9.62: qualidade sem prova = sem rotulo (go Davi 2026-12-15).
 // Fallbacks chutados removidos: PrimeFlix/FSHD/VisionCine/Animy
 // (720p), NovelasFlix (480p), ZAYRO (filme 1080p/serie 720p).
@@ -400,7 +410,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.62',
+  version: '0.9.63',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -452,7 +462,10 @@ const MANIFEST = {
   },
 };
 
-const PROVIDER_TIMEOUT_MS = 12000; // v0.9.18: 20 s não resgatou ninguém; 12 s + cache é melhor
+const PROVIDER_TIMEOUT_MS = 10000; // v0.9.63: era 12 s; lista nao espera o mais lento p/ sempre
+// v0.9.63: teto por provider p/ quem segura a vaga devolvendo 0
+// (logs 2026-12-15: PrimeFlix 12.002/10.393/7.651 ms com 0 streams).
+const PROVIDER_TIMEOUT_OVERRIDES_MS = { PrimeFlix: 6500, frameXTV: 9000 };
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
 // Providers desativados NESTE host (v0.9.18, decisão do Davi): na
 // Render eles só gastam tempo/CPU — 403 de IP datacenter (CNVS,
@@ -610,16 +623,23 @@ function withTimeout(promise, ms, name) {
 // resto espera numa fila curta (quem espera demais provavelmente já
 // desistiu no player — devolve vazio em vez de derrubar a instância
 // p/ todo mundo). Dedupe continua antes: mesmo título não ocupa vaga.
-const MAX_LISTAS_SIMULTANEAS = 3; // v0.9.29: era 4 (OOM; CPU 0.15 já é o gargalo)
-const MAX_FILA_LISTAS = 12; // v0.9.29: era 24
-const ESPERA_FILA_MS = 25000;
+const MAX_LISTAS_SIMULTANEAS = 4; // v0.9.63: era 3 (fetchguard+heap cap pos-OOM; IO-bound)
+const MAX_FILA_LISTAS = 48; // v0.9.63: era 12 — item na fila e so Promise, sem fetch/memoria
+const ESPERA_FILA_MS = 50000; // v0.9.63: era 25 s; esperar > vazio imediato
 let listasRodando = 0;
 const filaListas = [];
 
-function adquirirVagaLista(key) {
+function adquirirVagaLista(key, opts) {
+  const baixaPrioridade = !!(opts && opts.baixaPrioridade);
   if (listasRodando < MAX_LISTAS_SIMULTANEAS) {
     listasRodando++;
     return Promise.resolve(true);
+  }
+  // v0.9.63: legenda nao compete com stream sob carga — sem vaga
+  // livre e com fila, desiste na hora (handler devolve cache/[]).
+  if (baixaPrioridade && filaListas.length >= 3) {
+    console.log('[stream] ' + key + ': baixa prioridade, fila com ' + filaListas.length + ', nao espera');
+    return Promise.resolve(false);
   }
   if (filaListas.length >= MAX_FILA_LISTAS) {
     console.error('[stream] ' + key + ': fila cheia (' + filaListas.length + '), devolvendo vazio');
@@ -649,6 +669,45 @@ function liberarVagaLista() {
 
 function buildAddon() {
   const builder = new addonBuilder(MANIFEST);
+
+  // Providers ativos p/ o fast-path de cache (v0.9.63). Manter em
+  // sincronia com cacheJobs+freshJobs menos DISABLED_PROVIDERS.
+  const ACTIVE_PROVIDER_NAMES = [
+    'PrimeFlix', 'CineAgora', 'EmbedMovies', 'WatchPlay', 'FSHD',
+    'TopFlix', 'TopFilmes', 'Seudorama', 'DoramaOnline', 'OnePlayer',
+    'Seekee', 'Carnaval', 'VisionCine', 'frameXTV', 'PtFilmes',
+    'GoodVideos', 'ZappTV', 'AnimesOnline', 'Otakulogia', 'Animy',
+    'NovelasFlix', 'ZAYRO', 'LikePlay', 'AnimeZeY', 'Homura',
+    'BetterAnime',
+  ];
+
+  // Monta a resposta final (legendas p/ o resource subtitles,
+  // ordenacao, card Discord). Usado pelo caminho normal e pelo
+  // fast-path de cache sob carga.
+  function finalizeStreams(allStreams, display, cacheKey, started) {
+    const subsVistas = new Set();
+    const subs = [];
+    for (const st of allStreams) {
+      for (const c of st.subtitles || []) {
+        const k = c.url + '|' + c.lang;
+        if (!subsVistas.has(k)) { subsVistas.add(k); subs.push(c); }
+      }
+    }
+    subs.sort((a, b) =>
+      (b.url.includes('/subtitle/pt.vtt') - a.url.includes('/subtitle/pt.vtt')) ||
+      (b.lang === 'pob') - (a.lang === 'pob'));
+    cacheSet(subtitleCache, cacheKey, { at: Date.now(), subtitles: subs }, 1000);
+    const streams = sortStreamsByAudio(allStreams, display)
+      .map(({ _sortQuality, ...rest }) => rest);
+    streams.unshift({
+      name: '👑 King Cine | Servidor Discord',
+      title: '💬 Entre no servidor do King Cine\n💬 Fique por dentro das notícias e atualizações\nhttps://discord.gg/MSRnMBA6Cr',
+      externalUrl: 'https://discord.gg/MSRnMBA6Cr',
+    });
+    console.log('[stream] ' + cacheKey + ': total ' + streams.length +
+      ' streams em ' + (Date.now() - started) + 'ms');
+    return { streams };
+  }
 
   // v0.9.23: o trabalho de montar a lista mora em computeStreams; o
   // handler só valida o id e faz o dedupe de requisições simultâneas.
@@ -681,14 +740,15 @@ function buildAddon() {
       // (o Promise.race sozinho não cancelava nada). O race fica
       // como rede p/ trava fora de fetch (parse/crypto), com folga
       // curta p/ o abort limpar antes.
+      const jobTimeoutMs = PROVIDER_TIMEOUT_OVERRIDES_MS[job.name] || PROVIDER_TIMEOUT_MS;
       const controller = new AbortController();
       const deadline = setTimeout(() => {
-        controller.abort(new Error('timeout de ' + PROVIDER_TIMEOUT_MS + 'ms'));
-      }, PROVIDER_TIMEOUT_MS);
+        controller.abort(new Error('timeout de ' + jobTimeoutMs + 'ms'));
+      }, jobTimeoutMs);
       try {
         const list = await withTimeout(
           runWithSignal(controller.signal, () => Promise.resolve().then(job.run)),
-          PROVIDER_TIMEOUT_MS + 250, job.name);
+          jobTimeoutMs + 250, job.name);
         const arr = Array.isArray(list) ? list : [];
         console.log('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ': ' + arr.length +
           ' streams em ' + (Date.now() - t0) + 'ms');
@@ -841,48 +901,14 @@ function buildAddon() {
       { name: 'BetterAnime', fresh: true, run: gate(['ja'], () => betteranime.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
-    const allStreams = allResults.flat();
-    // v0.9.37: guarda as legendas externas da lista p/ o resource
-    // subtitles (dedupe por url+lang, PT primeiro).
-    const subsVistas = new Set();
-    const subs = [];
-    for (const st of allStreams) {
-      for (const c of st.subtitles || []) {
-        const k = c.url + '|' + c.lang;
-        if (!subsVistas.has(k)) { subsVistas.add(k); subs.push(c); }
-      }
-    }
-    // Legenda servida pelo addon (ZappTV, text/vtt garantido e
-    // sincronizada com a stream) primeiro; depois PT, resto atrás.
-    subs.sort((a, b) =>
-      (b.url.includes('/subtitle/pt.vtt') - a.url.includes('/subtitle/pt.vtt')) ||
-      (b.lang === 'pob') - (a.lang === 'pob'));
-    cacheSet(subtitleCache, cacheKey, { at: Date.now(), subtitles: subs }, 1000);
-
-    // Dublado primeiro, depois Legendado, depois Original (v0.4.1) —
-    // ordenação na saída, a cada request, sem tocar no cache.
-    // Cópia sem o campo interno _sortQuality (v0.9.53): o cache por
-    // provider guarda os objetos com ele p/ a próxima ordenação;
-    // o cliente nunca vê.
-    const streams = sortStreamsByAudio(allStreams, display)
-      .map(({ _sortQuality, ...rest }) => rest);
-    // Card do Discord no TOPO (v0.9.12): unshift depois do sort, fora
-    // do cache (montado a cada request).
-    streams.unshift({
-      name: '👑 King Cine | Servidor Discord',
-      title: '💬 Entre no servidor do King Cine\n💬 Fique por dentro das notícias e atualizações\nhttps://discord.gg/MSRnMBA6Cr',
-      externalUrl: 'https://discord.gg/MSRnMBA6Cr',
-    });
-    console.log('[stream] ' + cacheKey + ': total ' + streams.length +
-      ' streams em ' + (Date.now() - started) + 'ms');
-    return { streams };
+    return finalizeStreams(allResults.flat(), display, cacheKey, started);
   }
 
   // Resolução da lista compartilhada entre os handlers stream e
   // subtitles (v0.9.39): valida o id, faz o dedupe de requisições
   // simultâneas (v0.9.23) e respeita o semáforo de listas. Devolve
   // null p/ id/tipo inválido.
-  async function resolveStreamsList(type, id) {
+  async function resolveStreamsList(type, id, opts) {
     const m = /^(tt\d+)(?::(\d+):(\d+))?$/.exec(String(id || ''));
     if (!m || (type !== 'movie' && type !== 'series')) return null;
     const imdbId = m[1];
@@ -894,8 +920,36 @@ function buildAddon() {
       console.log('[stream] ' + key + ': dedupe (aguardando requisição em andamento)');
       return pending;
     }
+    // Fast-path sob carga (v0.9.63): sem vaga livre, titulo com
+    // meta + cache fresco de >=8 providers e alguma stream responde
+    // do cache sem ocupar vaga nem rede (lista parcial fresca >
+    // vazio da fila cheia). Sem carga, caminho normal completa tudo.
+    if (listasRodando >= MAX_LISTAS_SIMULTANEAS || filaListas.length > 0) {
+      const metaHit = metaCache.get(type + ':' + imdbId);
+      if (metaHit && Date.now() - metaHit.at < META_CACHE_TTL_MS) {
+        const now = Date.now();
+        let frescos = 0;
+        const cachedStreams = [];
+        for (const name of ACTIVE_PROVIDER_NAMES) {
+          const hit = providerCache.get(name + ':' + key);
+          if (hit && now - hit.at < hit.ttl) {
+            frescos++;
+            cachedStreams.push(...hit.streams);
+          }
+        }
+        if (frescos >= 8 && cachedStreams.length > 0) {
+          console.log('[stream] ' + key + ': fast-path cache sob carga (' +
+            frescos + ' providers frescos, ' + cachedStreams.length + ' streams)');
+          const info = metaHit.info;
+          return finalizeStreams(cachedStreams, {
+            title: info.title, year: info.year, type, season, episode,
+            originalLanguage: info.originalLanguage || null,
+          }, key, Date.now());
+        }
+      }
+    }
     const promise = (async () => {
-      const vaga = await adquirirVagaLista(key);
+      const vaga = await adquirirVagaLista(key, opts);
       if (!vaga) return { streams: [] };
       try {
         return await computeStreams(type, id, imdbId, season, episode);
@@ -1194,7 +1248,7 @@ function buildAddon() {
     }
     console.log('[subtitles] ' + key + ': cache ' + (hit ? 'vencido' : 'vazio') + ', resolvendo a lista');
     try {
-      const result = await withTimeout(resolveStreamsList(type, id), 35000, 'subtitles');
+      const result = await withTimeout(resolveStreamsList(type, id, { baixaPrioridade: true }), 35000, 'subtitles');
       if (!result) return { subtitles: [] };
     } catch (err) {
       console.error('[subtitles] ' + key + ': resolução fresca falhou: ' +
@@ -1217,7 +1271,12 @@ function buildAddon() {
 
 module.exports = { buildAddon, MANIFEST };
 // Só p/ testes locais (não usado pelo addon).
-module.exports._test = { cacheSet, providerCache, metaCache, PROVIDER_CACHE_MAX, META_CACHE_MAX };
+module.exports._test = {
+  cacheSet, providerCache, metaCache, PROVIDER_CACHE_MAX, META_CACHE_MAX,
+  adquirirVagaLista, liberarVagaLista,
+  filaStats: () => ({ rodando: listasRodando, fila: filaListas.length }),
+  MAX_LISTAS_SIMULTANEAS, MAX_FILA_LISTAS, ESPERA_FILA_MS,
+};
 
 // A URL pública do manifest é derivada do host da requisição (ver
 // serveLanding): a landing mostra o link do host onde o addon está

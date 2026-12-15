@@ -77,6 +77,18 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.64: manifest lento (Davi 2026-12-15: stremio-addons
+// 7 s cedo -> 53 s; medido ~2 s TTFB repetido). Causa: nao e a
+// rota (local idle 1-2 ms; handler era stringify de objeto
+// pequeno) — 53 s = cold start da instancia free dormindo
+// (banner Render: 50 s+), ~2 s = CPU 0.15 saturada sob carga
+// (listas processando respostas + parse/build dos indices
+// LikePlay 5,61 MB/Homura bloqueando o event loop). Correcoes:
+// manifest/landing buffer estatico pre-serializado por host +
+// ETag forte/304 manual (zero trabalho por request), build dos
+// indices LikePlay/Homura em chunks com yield (setImmediate),
+// monitor de lag do event loop no log ([lag] > 750 ms, teto
+// 1/min) p/ evidenciar pico futuro.
 // v0.9.63: incidente fila cheia (2026-12-15 18:34, Davi sem
 // streams; checker + usuarios estouraram semaforo 3/fila 12 e a
 // fila devolvia vazio imediato). Correcoes: semaforo 3->4 (fetchguard
@@ -410,7 +422,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.63',
+  version: '0.9.64',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -1368,17 +1380,42 @@ if (require.main === module) {
     }
     next();
   });
+  // Estatico pre-serializado (v0.9.64): manifest/landing sao
+  // constantes por host — buffer + ETag forte montados 1x, request
+  // so compara If-None-Match (304) ou entrega o buffer. Zero
+  // stringify/template por request no caminho quente sob carga.
+  const staticCache = new Map(); // chave -> { body: Buffer, etag }
+  const serveStatic = (req, res, key, contentType, build) => {
+    let hit = staticCache.get(key);
+    if (!hit) {
+      const body = Buffer.from(build(), 'utf8');
+      const etag = '"' + crypto.createHash('sha1').update(body).digest('base64url') + '"';
+      hit = { body, etag };
+      if (staticCache.size > 8) staticCache.clear(); // host forjado nao vaza memoria
+      staticCache.set(key, hit);
+    }
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('ETag', hit.etag);
+    const inm = req.get('if-none-match');
+    if (inm && inm.replace(/^W\//, '') === hit.etag) return res.status(304).end();
+    return res.end(hit.body);
+  };
+  const hostProto = (req) => {
+    const host = req.get('host') || '';
+    const proto = /^(localhost|127\.)/.test(host) ? 'http' : 'https';
+    return { host, proto };
+  };
   // Landing antes do router do SDK: "/" e "/configure" servem a página;
   // o manifest e as streams continuam no router, sem mudança.
   const serveLanding = (req, res) => {
     // Manifest do host atual: https no deploy público (Render/BeamUp
     // terminam o TLS), http só no localhost de desenvolvimento.
-    const host = req.get('host') || '';
-    const proto = /^(localhost|127\.)/.test(host) ? 'http' : 'https';
-    const manifestUrl = proto + '://' + host + '/manifest.json';
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
-    res.send(landingHTML(manifestUrl));
+    const { host, proto } = hostProto(req);
+    return serveStatic(req, res, 'landing|' + proto + '|' + host,
+      'text/html; charset=utf-8',
+      () => landingHTML(proto + '://' + host + '/manifest.json'));
   };
 
   app.get('/', serveLanding);
@@ -1401,12 +1438,10 @@ if (require.main === module) {
   // Manifest com logo no host atual (trocar de host não expõe repo
   // nem quebra o logo). Resto idêntico ao MANIFEST do SDK.
   app.get('/manifest.json', (req, res) => {
-    const host = req.get('host') || '';
-    const proto = /^(localhost|127\.)/.test(host) ? 'http' : 'https';
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.send(JSON.stringify({ ...MANIFEST, logo: proto + '://' + host + '/logo.jpg' }));
+    const { host, proto } = hostProto(req);
+    return serveStatic(req, res, 'manifest|' + proto + '|' + host,
+      'application/json; charset=utf-8',
+      () => JSON.stringify({ ...MANIFEST, logo: proto + '://' + host + '/logo.jpg' }));
   });
   // Legenda .vtt do ZappTV com content-type certo (lib/subtitle.js).
   // Texto pequeno, não é vídeo — /proxy continua desmontado.
@@ -1420,6 +1455,21 @@ if (require.main === module) {
   // tudo na Render + cross-IP; betteranime passou Kimetsu dub ponta a
   // ponta + cross-IP, Blogspot 429 intermitente do IP da Render.
   app.use(getRouter(builder.getInterface()));
+  // Monitor de lag do event loop (v0.9.64): deriva do timer de 1 s
+  // = tempo que o loop ficou bloqueado (parse/build/CPU 0.15 sob
+  // carga). So loga pico > 750 ms, teto 1/min — evidencia p/
+  // distinguir cold start x saturacao sem gastar banda/CPU.
+  let lagExpected = Date.now() + 1000;
+  let lagLastLog = 0;
+  setInterval(() => {
+    const now = Date.now();
+    const lag = now - lagExpected;
+    lagExpected = now + 1000;
+    if (lag > 750 && now - lagLastLog > 60000) {
+      lagLastLog = now;
+      console.log('[lag] event loop bloqueado ~' + lag + 'ms');
+    }
+  }, 1000).unref();
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');
     console.log('[king-cine] TMDB_API_KEY: ' + (process.env.TMDB_API_KEY ? 'definida (env)' : 'ausente — usando só Cinemeta'));

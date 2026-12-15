@@ -144,7 +144,9 @@ function seasonMarker(name) {
   return null;
 }
 
-function buildIndex(items) {
+// v0.9.64: build em chunks com yield (mesmo motivo do LikePlay:
+// nao bloquear o event loop/manifest sob carga na CPU 0.15).
+async function buildIndex(items) {
   const exact = new Map();
   const base = new Map();
   const arc = new Map();
@@ -154,7 +156,9 @@ function buildIndex(items) {
     if (!arr) { arr = []; map.set(key, arr); }
     if (!arr.includes(entry)) arr.push(entry);
   };
+  let n = 0;
   for (const it of items) {
+    if (++n % 1000 === 0) await new Promise((r) => setImmediate(r));
     if (!it || typeof it.id !== 'number' || !it.name) continue;
     const entry = {
       id: it.id,
@@ -271,11 +275,12 @@ async function loadIndex() {
         indexState.at = Date.now();
         return indexState;
       }
+      await new Promise((r2) => setImmediate(r2)); // manifest na frente do parse
       const items = JSON.parse(r.text);
       if (!Array.isArray(items) || !items.length) {
         throw new Error('Homura índice vazio');
       }
-      indexState = { at: Date.now(), etag: r.etag, ...buildIndex(items) };
+      indexState = { at: Date.now(), etag: r.etag, ...(await buildIndex(items)) };
       console.log('[homura] índice carregado: ' + items.length + ' títulos');
       return indexState;
     } catch (err) {

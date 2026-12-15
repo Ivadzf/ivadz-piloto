@@ -82,9 +82,15 @@ function candidateYear(id, raw) {
   return y >= 1900 && y <= 2100 ? y : null;
 }
 
-function buildIndex(items) {
+// v0.9.64: build em chunks com yield — 30,7k itens com normalize
+// sincrono bloqueava o event loop (manifest ~2 s sob carga na
+// CPU 0.15 da Render). setImmediate a cada 2k devolve o loop
+// p/ manifest/listas entre fatias; custo total igual.
+async function buildIndex(items) {
   const byTitle = new Map();
+  let n = 0;
   for (const it of items) {
+    if (++n % 2000 === 0) await new Promise((r) => setImmediate(r));
     if (!Array.isArray(it) || it.length < 8) continue;
     const [id, title, kind, nacional, section, page, , raw] = it;
     if (!id || !title || (kind !== 'movie' && kind !== 'series')) continue;
@@ -166,10 +172,13 @@ async function loadIndex() {
         indexState.at = Date.now();
         return indexState;
       }
+      // Yield antes do parse sincrono de 5,61 MB: requests ja
+      // enfileiradas (manifest) passam na frente do bloqueio.
+      await new Promise((r2) => setImmediate(r2));
       const json = JSON.parse(r.text);
       const items = json && Array.isArray(json.items) ? json.items : null;
       if (!items || !items.length) throw new Error('LikePlay índice vazio');
-      indexState = { at: Date.now(), etag: r.etag, byTitle: buildIndex(items) };
+      indexState = { at: Date.now(), etag: r.etag, byTitle: await buildIndex(items) };
       console.log('[likeplay] índice carregado: ' + items.length + ' títulos');
       return indexState;
     } catch (err) {

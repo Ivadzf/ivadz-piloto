@@ -1331,8 +1331,9 @@ if (require.main === module) {
   // VidRift challenge Cloudflare na Render, bikiniflix exige Referer
   // em tudo (morre no bug de proxyHeaders do Nuvio) e o host de mídia
   // do fprime derruba a conexão também no celular do Davi.
-  // PROBE TEMPORÁRIO 2026-12-15 Homura/betteranime — remover após veredito.
-  app.get('/_probe-anime', require('./lib/probe-anime').serveProbeAnime);
+  // Probes Homura/betteranime de 2026-12-15 removidas: Homura passou
+  // tudo na Render + cross-IP; betteranime passou Kimetsu dub ponta a
+  // ponta + cross-IP, Blogspot 429 intermitente do IP da Render.
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

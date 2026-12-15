@@ -31,11 +31,17 @@
 //
 // CASAMENTO RIGOROSO (busca é fuzzy: "Jujutsu Kaisen S01E01"
 // devolveu S02E01): só vídeo (mkv/mp4); título normalizado
-// (sem acento/pontuação) precisa aparecer no nome do arquivo
-// (frase contígua ou todos os tokens significativos); série exige
-// SxxExx exato — ou número absoluto/capítulo igual ao episódio
-// quando temporada = 1 e não há SxxExx conflitante; filme exige
-// ano ±1 quando o nome traz ano. Episódio errado nunca sai.
+// (sem acento/pontuação) precisa ser a frase COMPLETA do nome —
+// v0.9.56 (bug Dexter, teste do Davi 2026-12-14: T1E1 trouxe
+// "O Laboratório de Dexter" e "Dexter: New Blood"): palavra de
+// título extra antes da frase (só tag em colchetes/artigo/marca
+// técnica pode preceder) ou depois dela antes do marcador
+// (SxxExx/absoluto/ano/qualidade) rejeita — derivado/franquia
+// não casa por prefixo. Depois do SxxExx/absoluto vale título
+// do episódio. Série exige SxxExx exato — ou número
+// absoluto/capítulo igual ao episódio quando temporada = 1 e
+// não há SxxExx conflitante; filme exige ano ±1 quando o nome
+// traz ano. Episódio errado nunca sai.
 //
 // ÁUDIO pelo nome: DUAL -> tipo 'dual' (v0.9.54, cartão "🇧🇷🇺🇸
 // Dual Áudio" junto dos dublados, modelo FenixFlix — decisão do
@@ -121,21 +127,111 @@ function titleVariants(title) {
   return out;
 }
 
-function titleMatches(fileTokens, variants) {
-  const fileSet = new Set(fileTokens);
-  for (const vt of variants) {
-    // Frase contígua no nome do arquivo.
+// Marcas técnicas/áudio/qualidade que podem cercar o título sem
+// fazer parte dele. Palavra fora desta lista (e fora dos
+// colchetes) antes da frase ou entre a frase e o marcador é
+// palavra de título extra = outro título (derivado/franquia).
+const TECH_TOKENS = new Set([
+  // qualidade/codec/áudio técnico
+  '2160p', '1440p', '1080p', '720p', '480p', '360p', '4k', 'uhd',
+  'hevc', 'x265', 'h265', 'x264', 'h264', 'avc', 'av1', '10bit',
+  'aac', 'ac3', 'eac3', 'ddp', 'dd', 'dts', 'flac', 'opus', 'mp3',
+  'atmos', 'hdr', 'hdr10', 'dv', 'dolby', 'vision', 'remux',
+  // fonte/origem
+  'web', 'dl', 'webdl', 'webrip', 'bluray', 'blu', 'ray', 'bdrip',
+  'bd', 'brrip', 'dvdrip', 'hdtv', 'hdrip', 'nf', 'cr', 'amzn',
+  'dsnp', 'hmax', 'atvp', 'pcok', 'paramount', 'netflix',
+  'amazon', 'hbo', 'max', 'disney', 'star', 'globoplay', 'hulu',
+  // áudio/idioma
+  'dual', 'audio', 'dublado', 'dublada', 'legendado', 'legendada',
+  'leg', 'nacional', 'portugues', 'pt', 'br', 'ptbr', 'eng',
+  'sub', 'subs', 'multi', 'dublado', 'original',
+  // estrutura/edição
+  'temporada', 'season', 'episodio', 'episodios', 'episode', 'ep',
+  'capitulo', 'capitulos', 'cap', 'complete', 'completa',
+  'completo', 'proper', 'repack', 'extended', 'cut', 'directors',
+  'director', 'unrated', 'theatrical', 'remastered', 'edition',
+  'versao', 'estendida', 'final', 'ova', 'special', 'especial',
+]);
+const NUMBER_WORDS = {
+  dois: '2', duas: '2', tres: '3', quatro: '4', cinco: '5',
+  seis: '6', sete: '7', oito: '8', nove: '9', dez: '10',
+  two: '2', three: '3', four: '4', five: '5', six: '6',
+  seven: '7', eight: '8', nine: '9', ten: '10',
+};
+
+function isTechToken(t) {
+  return TECH_TOKENS.has(t) ||
+    /^\d+$/.test(t) || // ano, absoluto, canal 5.1, parte
+    /^\d+p$/.test(t) ||
+    /^s\d{1,2}(e\d{1,3})?$/.test(t) ||
+    /^\d{1,2}x\d{1,3}$/.test(t) ||
+    /^(ddp|dd|aac|eac3|ac3)\d*$/.test(t) ||
+    /^[0-9a-f]{6,10}$/.test(t); // hash de fansub [7AC0D93D]
+}
+
+function isEpisodeMarker(t) {
+  return /^s\d{1,2}e\d{1,3}$/.test(t) || /^\d{1,2}x\d{1,3}$/.test(t);
+}
+
+// Título = frase completa (v0.9.56): a variante precisa aparecer
+// contígua, sem palavra de título extra antes (só artigo/marca
+// técnica; grupos em colchetes/parênteses são tag de
+// fansub/plataforma/ano e saem antes) nem depois antes do
+// marcador. Depois do SxxExx (ou do número absoluto em série)
+// pode vir o título do episódio. Número por extenso vira dígito
+// dos dois lados ("Parte Dois" = "Parte 2").
+function titleMatches(baseName, variants) {
+  const cleaned = String(baseName || '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\([^)]*\)/g, ' ');
+  const fileTokens = tokens(cleaned)
+    .map((t) => NUMBER_WORDS[t] || t);
+  for (const rawVariant of variants) {
+    const vt = rawVariant.map((t) => NUMBER_WORDS[t] || t);
+    if (!vt.length) continue;
     outer: for (let i = 0; i + vt.length <= fileTokens.length; i++) {
       for (let j = 0; j < vt.length; j++) {
         if (fileTokens[i + j] !== vt[j]) continue outer;
       }
-      return true;
+      // Antes da frase: só artigo/marca técnica.
+      const beforeOk = fileTokens.slice(0, i)
+        .every((t) => STOPWORDS.has(t) || isTechToken(t));
+      if (!beforeOk) continue;
+      // Depois da frase: palavra comum antes de qualquer marca
+      // técnica/marcador é título extra ("Dexter New Blood
+      // S01E01", "One Piece Film Gold 2016") e rejeita. Após
+      // SxxExx/número absoluto vale título do episódio; após
+      // marca técnica sem SxxExx depois, só grupo de release
+      // curto no fim ("Filme 2024 1080p WEB-DL Grupo").
+      const after = fileTokens.slice(i + vt.length);
+      let markerSeen = false;
+      let epMarkerSeen = false;
+      let afterOk = true;
+      for (let k = 0; k < after.length; k++) {
+        const t = after[k];
+        if (isEpisodeMarker(t)) {
+          markerSeen = true; epMarkerSeen = true; continue;
+        }
+        if (isTechToken(t)) {
+          markerSeen = true;
+          // Número solto de 1-3 dígitos é o absoluto em série
+          // ("Titulo - 01 Nome do Episodio"); ano (4 dígitos)
+          // não libera palavra seguinte.
+          if (/^\d{1,3}$/.test(t)) epMarkerSeen = true;
+          continue;
+        }
+        if (epMarkerSeen) continue; // título do episódio/grupo
+        if (markerSeen &&
+            !after.slice(k).some(isEpisodeMarker) &&
+            after.slice(k).filter((x) => !isTechToken(x)).length <= 2) {
+          continue; // grupo de release no fim
+        }
+        afterOk = false;
+        break;
+      }
+      if (afterOk) return true;
     }
-    // Todos os tokens significativos presentes (ordem trocada,
-    // número por extenso virando dígito etc.). Exige >= 2 tokens
-    // significativos p/ não casar título de 1 palavra comum.
-    const sig = vt.filter((t) => !STOPWORDS.has(t) && t.length > 1);
-    if (sig.length >= 2 && sig.every((t) => fileSet.has(t))) return true;
   }
   return false;
 }
@@ -268,7 +364,7 @@ async function getStreams(tmdbId, mediaType, season, episode, opts) {
     seen.add(dedupeKey);
 
     const baseName = name.replace(VIDEO_RE, '');
-    if (!titleMatches(tokens(baseName), variants)) continue;
+    if (!titleMatches(baseName, variants)) continue;
 
     if (isSeries) {
       const se = parseSeasonEpisode(baseName);
@@ -334,4 +430,4 @@ async function getStreams(tmdbId, mediaType, season, episode, opts) {
   });
 }
 
-module.exports = { getStreams };
+module.exports = { getStreams, _test: { titleMatches, titleVariants } };

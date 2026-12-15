@@ -77,6 +77,10 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.56: casamento AnimeZeY por frase completa (bug Dexter,
+// teste do Davi 2026-12-14: T1E1 trouxe O Laboratório de Dexter
+// e Dexter: New Blood) — palavra de título extra antes/depois
+// da frase rejeita; derivado não casa por prefixo.
 // v0.9.55: ajustes AnimeZeY (Davi, 2026-12-14): sem marca de
 // áudio = Dual Áudio (inferência do acervo — dual é o padrão lá;
 // NACIONAL/DUBLADO explícito continua Dublado, LEG Legendado,
@@ -352,7 +356,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.55',
+  version: '0.9.56',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar

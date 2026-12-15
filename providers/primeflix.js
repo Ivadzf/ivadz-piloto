@@ -160,7 +160,10 @@ async function probeVvv(vvvUrl, referer) {
     else if (/4k/i.test(name)) quality = '2160p';
     let audio = 'Dublado';
     if (/_leg_|legendado/i.test(name)) audio = 'Legendado';
-    else if (/_dub_|dublado|dual/i.test(name)) audio = 'Dublado';
+    // dual no nome do .m3u8 = áudio duplo (provado, ver cabeçalho)
+    // -> tipo 'dual' (v0.9.54, cartão Dual Áudio junto dos dublados).
+    else if (/dual/i.test(name)) audio = 'dual';
+    else if (/_dub_|dublado/i.test(name)) audio = 'Dublado';
     return { quality: quality || '720p', audio };
   } catch (_) {
     return null;

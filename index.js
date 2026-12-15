@@ -77,6 +77,13 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.54: categoria Dual Áudio (decisão do Davi, modelo
+// FenixFlix): cartão "🇧🇷🇺🇸 Dual Áudio" (bandeira PT + bandeira
+// do idioma original) ordenando JUNTO dos dublados, qualidade
+// dentro do grupo. Tipo canônico 'dual' no formatter
+// (lib/streams.js); AnimeZeY (DUAL no nome) e PrimeFlix (dual no
+// .m3u8) emitem, CineAgora já rotulava "Dual Áudio" e normaliza.
+// Sem marca no AnimeZeY continua Dublado (v0.9.53).
 // v0.9.53: correções AnimeZeY do teste no celular do Davi
 // (2026-12-14): sem marca de áudio = Dublado (BB 1080p é dual
 // EN+PT; presunção Legendado estava errada), 2160p HEVC rebaixado
@@ -341,7 +348,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.53',
+  version: '0.9.54',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar

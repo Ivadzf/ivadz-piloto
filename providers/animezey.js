@@ -37,8 +37,10 @@
 // quando temporada = 1 e não há SxxExx conflitante; filme exige
 // ano ±1 quando o nome traz ano. Episódio errado nunca sai.
 //
-// ÁUDIO pelo nome: DUAL/NACIONAL/DUBLADO/PT-BR -> Dublado (dual
-// traz legenda PT embutida junto, provado no BB); LEGENDADO/LEG ->
+// ÁUDIO pelo nome: DUAL -> tipo 'dual' (v0.9.54, cartão "🇧🇷🇺🇸
+// Dual Áudio" junto dos dublados, modelo FenixFlix — decisão do
+// Davi; dual traz faixa PT + original e legenda PT embutida,
+// provado no BB); NACIONAL/DUBLADO/PT-BR -> Dublado; LEGENDADO/LEG ->
 // Legendado; sem marca -> Dublado (correção v0.9.53: o 1080p do BB
 // sem marca é DUAL EN+PT 5.1 — print das faixas do Davi no
 // celular, 2026-12-14; a presunção antiga "sem marca = Legendado"
@@ -166,7 +168,10 @@ function parseQuality(name) {
 }
 
 function parseAudio(name, originalLanguage) {
-  if (/\b(dual|nacional|dublado|pt[-\s]?br|portugues)\b/i.test(name)) return 'Dublado';
+  // DUAL no nome -> tipo 'dual' (v0.9.54): cartão "🇧🇷🇺🇸 Dual
+  // Áudio" ordenando junto dos dublados (lib/streams.js).
+  if (/\bdual\b/i.test(name)) return 'dual';
+  if (/\b(nacional|dublado|pt[-\s]?br|portugues)\b/i.test(name)) return 'Dublado';
   if (/\b(legendado|leg)\b/i.test(name)) return 'Legendado';
   if (/^pt/i.test(String(originalLanguage || ''))) return 'Original';
   return 'Dublado'; // sem marca = acervo PT (v0.9.53, ver cabeçalho)
@@ -294,7 +299,7 @@ async function getStreams(tmdbId, mediaType, season, episode, opts) {
     });
   }
 
-  const audioRank = { Dublado: 0, Legendado: 1, Original: 2 };
+  const audioRank = { dual: 0, Dublado: 0, Legendado: 1, Original: 2 };
   const qualityScore = (c) => {
     const q = parseInt(c.quality, 10) || 0;
     // 2160p HEVC abaixo de 1080p: decoder do celular e peso.
@@ -315,7 +320,7 @@ async function getStreams(tmdbId, mediaType, season, episode, opts) {
       'MKV',
       c.hevc ? 'HEVC' : c.h264 ? 'H.264' : '',
       c.dual ? 'Dual-Audio' : '',
-      (c.audio === 'Dublado' || c.audio === 'Original') ? 'PT-BR' : '',
+      (c.audio === 'dual' || c.audio === 'Dublado' || c.audio === 'Original') ? 'PT-BR' : '',
     ].filter(Boolean).join(' · ');
     return {
       name: 'AnimeZeY',

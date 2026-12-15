@@ -1257,6 +1257,54 @@ if (require.main === module) {
   // VidRift challenge Cloudflare na Render, bikiniflix exige Referer
   // em tudo (morre no bug de proxyHeaders do Nuvio) e o host de mídia
   // do fprime derruba a conexão também no celular do Davi.
+  // PROBE TEMPORÁRIO AnimeZeY (2026-12-14, aprovado Davi) — remover após veredito.
+  app.get('/_probe-animezey', async (req, res) => {
+    const DL = 'https://animezey16082023.animezey16082023.workers.dev';
+    const search = async (drive, q) => {
+      const t0 = Date.now();
+      const r = await fetch('https://1.animezeydl.workers.dev/' + drive + ':search', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q }), signal: AbortSignal.timeout(8000),
+      });
+      const txt = await r.text();
+      let files = [];
+      try { files = JSON.parse(txt)?.data?.files || []; } catch {}
+      return { status: r.status, ms: Date.now() - t0, bytes: txt.length, files };
+    };
+    const range = async (link) => {
+      const t0 = Date.now();
+      try {
+        const r = await fetch(DL + link, { headers: { Range: 'bytes=0-1023' }, signal: AbortSignal.timeout(10000) });
+        const buf = Buffer.from(await r.arrayBuffer());
+        return { status: r.status, ms: Date.now() - t0, got: buf.length,
+          type: r.headers.get('content-type'), crange: r.headers.get('content-range'),
+          magic: buf.slice(0, 4).toString('hex') };
+      } catch (e) { return { error: String(e && e.message || e), ms: Date.now() - t0 }; }
+    };
+    const out = {};
+    for (const [key, drive, q] of [['cdd', '1', 'Cidade de Deus 2002'],
+        ['bb', '1', 'Breaking Bad S01E01'], ['anime', '0', 'Jujutsu Kaisen S01E01']]) {
+      try {
+        const s = await search(drive, q);
+        const vids = s.files.filter(f => /\.(mkv|mp4)$/i.test(f.name || ''));
+        const item = { searchStatus: s.status, searchMs: s.ms, searchBytes: s.bytes,
+          files: s.files.length, videos: vids.length,
+          names: vids.slice(0, 3).map(f => f.name), sizes: vids.slice(0, 3).map(f => f.size || null) };
+        if (vids[0]) {
+          item.range = await range(vids[0].link);
+          const ex1 = new URL(vids[0].link, DL).searchParams.get('expiry');
+          const s2 = await search(drive, q);
+          const v2 = s2.files.filter(f => /\.(mkv|mp4)$/i.test(f.name || ''));
+          const ex2 = v2[0] ? new URL(v2[0].link, DL).searchParams.get('expiry') : null;
+          item.expirySameAcrossSearches = ex1 === ex2;
+          item.reuseFirstUrl = await range(vids[0].link);
+        }
+        out[key] = item;
+      } catch (e) { out[key] = { error: String(e && e.message || e) }; }
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(out);
+  });
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

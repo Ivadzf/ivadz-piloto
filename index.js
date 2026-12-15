@@ -77,6 +77,12 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.60: Homura + BetterAnime portados (go Davi 2026-12-15,
+// excecao Bearer Homura aprovada; probes Render passaram,
+// cross-IP ok — APPS-ANIME-2026-12-15-ANALISE.md). Homura:
+// indice 8.528 anime/dorama singleton ETag, MP4 720p dub+leg
+// assinado ~3h. BetterAnime: Player2 Blogspot->googlevideo
+// itag22 720p, URL presa ao UA (headers proprios), breaker 429.
 // v0.9.59: AnimeZeY rate limit 1027 confirmado (Davi, 2026-12-15;
 // dono estourou quota Workers): pares animezeydl/23112022 em
 // 429/1027, host animezey16082023 vivo (busca+download mesmo
@@ -368,6 +374,8 @@ const novelasflix = require('./providers/novelasflix');
 const zayro = require('./providers/zayro');
 const likeplay = require('./providers/likeplay');
 const animezey = require('./providers/animezey');
+const homura = require('./providers/homura');
+const betteranime = require('./providers/betteranime');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 
@@ -381,7 +389,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.59',
+  version: '0.9.60',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -499,7 +507,7 @@ const PROVIDER_TTL_MS = {
   CineAgora: 15 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
-  MegaEmbed: 60 * MIN, CNVS: 5 * MIN,
+  MegaEmbed: 60 * MIN, CNVS: 5 * MIN, Homura: 60 * MIN, BetterAnime: 60 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
@@ -813,6 +821,12 @@ function buildAddon() {
       // AnimeZeY (v0.9.52): índice Drive/Workers, MKV direto até
       // 2160p dual, casamento título/ano/SxxExx rigoroso.
       { name: 'AnimeZeY', fresh: true, run: () => animezey.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // Homura (v0.9.60): anime+dorama 720p dub+leg, indice
+      // singleton; gate ja/ko/zh/th (dorama junto).
+      { name: 'Homura', fresh: true, run: gate(['ja', 'ko', 'zh', 'th'], () => homura.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
+      // BetterAnime (v0.9.60): anime 720p dub+leg via Blogspot/
+      // googlevideo; so japones.
+      { name: 'BetterAnime', fresh: true, run: gate(['ja'], () => betteranime.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
     const allStreams = allResults.flat();

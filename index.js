@@ -77,6 +77,10 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.50: LikePlay (catálogo "Outros" do app — índice público
+// 30.676 títulos dub+leg, MP4 direto; probe Render aprovado e go
+// do Davi em 2026-12-14 — ver providers/likeplay.js). Índice
+// singleton lazy TTL 6 h/ETag (1,58 MB por acordada com uso VOD).
 // v0.9.48: pacote de banda (Render 2,3 GB/5 no mes, HTTP
 // Responses 969 MB): logo 142 KB -> JPEG 256px ~7 KB (lib/logo.js),
 // Cache-Control/ETag em manifest/logo/landing, cacheMaxAge 120 s
@@ -310,6 +314,7 @@ const otakulogia = require('./providers/otakulogia');
 const animy = require('./providers/animy');
 const novelasflix = require('./providers/novelasflix');
 const zayro = require('./providers/zayro');
+const likeplay = require('./providers/likeplay');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 
@@ -323,7 +328,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.49',
+  version: '0.9.50',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -427,7 +432,7 @@ const MIN = 60 * 1000;
 const PROVIDER_TTL_MS = {
   WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 5 * MIN,
   TopFilmes: 10 * MIN, Seudorama: 60 * MIN, OnePlayer: 60 * MIN,
-  Seekee: 60 * MIN, Carnaval: 60 * MIN, VisionCine: 5 * MIN, frameXTV: 60 * MIN, PtFilmes: 60 * MIN, GoodVideos: 60 * MIN, ZappTV: 60 * MIN, AnimesOnline: 60 * MIN, Otakulogia: 60 * MIN, Animy: 60 * MIN, NovelasFlix: 5 * MIN, ZAYRO: 30 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
+  Seekee: 60 * MIN, Carnaval: 60 * MIN, VisionCine: 5 * MIN, frameXTV: 60 * MIN, PtFilmes: 60 * MIN, GoodVideos: 60 * MIN, ZappTV: 60 * MIN, AnimesOnline: 60 * MIN, Otakulogia: 60 * MIN, Animy: 60 * MIN, NovelasFlix: 5 * MIN, ZAYRO: 30 * MIN, LikePlay: 60 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 60 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
@@ -732,6 +737,9 @@ function buildAddon() {
       // ZAYRO (v0.9.47): catálogo Next.js -> MP4 Wasabi 1080p
       // filme / 720p episódio, dub+leg; 412 Turnstile sem bypass.
       { name: 'ZAYRO', fresh: true, run: () => zayro.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // LikePlay (v0.9.50): índice público 30.676 títulos ->
+      // MP4 direto dub+leg, sem qualidade declarada.
+      { name: 'LikePlay', fresh: true, run: () => likeplay.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
     const allStreams = allResults.flat();

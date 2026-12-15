@@ -39,13 +39,25 @@
 //
 // ÁUDIO pelo nome: DUAL/NACIONAL/DUBLADO/PT-BR -> Dublado (dual
 // traz legenda PT embutida junto, provado no BB); LEGENDADO/LEG ->
-// Legendado; sem marca -> Legendado presumido (acervo PT: rip sem
-// marca costuma ser legendado, ex. VARYG; o 1080p do BB sem marca
-// entra assim — confirmar no celular), exceto conteúdo PT, que
-// vira Original. QUALIDADE do nome (2160/1080/720/480 — rótulos
+// Legendado; sem marca -> Dublado (correção v0.9.53: o 1080p do BB
+// sem marca é DUAL EN+PT 5.1 — print das faixas do Davi no
+// celular, 2026-12-14; a presunção antiga "sem marca = Legendado"
+// estava errada, acervo é PT), exceto conteúdo PT, que vira
+// Original. QUALIDADE do nome (2160/1080/720/480 — rótulos
 // provados confiáveis por ffprobe). Ordenação interna: áudio,
-// 1080p H.264 antes de 2160p HEVC (decoder/peso), menor tamanho;
-// máx. 3 streams. MKV pesado (filme até ~19 GB) é da fonte.
+// 1080p H.264 antes de 2160p HEVC (decoder/peso — o 4K não rodou
+// no celular do Davi), menor tamanho; máx. 3 streams. MKV pesado
+// (filme até ~19 GB) é da fonte.
+//
+// v0.9.53: `sortQuality` leva a demotion do 2160p HEVC p/ a
+// ordenação global (lib/streams.js), que antes desfazia a interna
+// e punha o 4K no topo do grupo dublado; `detail` (tamanho/MKV/
+// codec/PT-BR) entra no cartão p/ o "Best match" do Nuvio ler os
+// metadados do texto, como lê nos cartões do Saimuel — sem isso o
+// cartão AnimeZeY caía junto dos Original/Legendado no celular.
+// A faixa PT do MKV marcada "Português (portugal)" no player é
+// metadado embutido do arquivo (código `por`, sem região) — o
+// addon não tem como corrigir; o áudio é PT-BR.
 //
 // TTL do expiry desconhecido (blob cifrado) -> cache do handler
 // curto (15 min, PROVIDER_TTL_MS no index.js) até medir reuso.
@@ -157,7 +169,14 @@ function parseAudio(name, originalLanguage) {
   if (/\b(dual|nacional|dublado|pt[-\s]?br|portugues)\b/i.test(name)) return 'Dublado';
   if (/\b(legendado|leg)\b/i.test(name)) return 'Legendado';
   if (/^pt/i.test(String(originalLanguage || ''))) return 'Original';
-  return 'Legendado'; // presumido, ver cabeçalho
+  return 'Dublado'; // sem marca = acervo PT (v0.9.53, ver cabeçalho)
+}
+
+function formatSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (!n) return '';
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + ' GB';
+  return Math.round(n / 1e6) + ' MB';
 }
 
 async function searchPair(pair, drive, query) {
@@ -270,6 +289,8 @@ async function getStreams(tmdbId, mediaType, season, episode, opts) {
       quality: parseQuality(baseName),
       audio: parseAudio(baseName, o.originalLanguage),
       hevc: /\b(hevc|x265|h265)\b/i.test(baseName),
+      h264: /\b(h264|x264|avc)\b/i.test(baseName),
+      dual: /\bdual\b/i.test(baseName),
     });
   }
 
@@ -285,14 +306,31 @@ async function getStreams(tmdbId, mediaType, season, episode, opts) {
     ((a.hevc ? 1 : 0) - (b.hevc ? 1 : 0)) ||
     ((a.size || Infinity) - (b.size || Infinity)));
 
-  return candidates.slice(0, MAX_STREAMS).map((c) => ({
-    name: 'AnimeZeY',
-    title: c.audio,
-    language: c.audio,
-    url: c.url,
-    quality: c.quality,
-    headers: {},
-  }));
+  return candidates.slice(0, MAX_STREAMS).map((c) => {
+    // Linha de metadados legível pelo cliente (v0.9.53): só dado
+    // que existe — tamanho do índice, codec só se o nome declara,
+    // PT-BR só quando o áudio é PT (Dublado/Original PT).
+    const detail = [
+      formatSize(c.size),
+      'MKV',
+      c.hevc ? 'HEVC' : c.h264 ? 'H.264' : '',
+      c.dual ? 'Dual-Audio' : '',
+      (c.audio === 'Dublado' || c.audio === 'Original') ? 'PT-BR' : '',
+    ].filter(Boolean).join(' · ');
+    return {
+      name: 'AnimeZeY',
+      title: c.audio,
+      language: c.audio,
+      url: c.url,
+      quality: c.quality,
+      // Demotion do 2160p HEVC p/ a ordenação global (1079 =
+      // logo abaixo de 1080p); sem isso o sort global punha o 4K
+      // no topo do grupo dublado (v0.9.53).
+      sortQuality: qualityScore(c),
+      detail,
+      headers: {},
+    };
+  });
 }
 
 module.exports = { getStreams };

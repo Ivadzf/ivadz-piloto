@@ -77,6 +77,11 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.53: correções AnimeZeY do teste no celular do Davi
+// (2026-12-14): sem marca de áudio = Dublado (BB 1080p é dual
+// EN+PT; presunção Legendado estava errada), 2160p HEVC rebaixado
+// também na ordenação global (sortQuality) e linha de metadados
+// no cartão p/ o "Best match" do Nuvio ranquear como Dublado.
 // v0.9.52: AnimeZeY (índice Drive via Workers — MKV direto até
 // 2160p HEVC dual, filme/série/anime/dorama/novela PT; análise +
 // probe Render aprovados e go do Davi em 2026-12-14 — ver
@@ -336,7 +341,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.52',
+  version: '0.9.53',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -773,7 +778,11 @@ function buildAddon() {
 
     // Dublado primeiro, depois Legendado, depois Original (v0.4.1) —
     // ordenação na saída, a cada request, sem tocar no cache.
-    const streams = sortStreamsByAudio(allStreams, display);
+    // Cópia sem o campo interno _sortQuality (v0.9.53): o cache por
+    // provider guarda os objetos com ele p/ a próxima ordenação;
+    // o cliente nunca vê.
+    const streams = sortStreamsByAudio(allStreams, display)
+      .map(({ _sortQuality, ...rest }) => rest);
     // Card do Discord no TOPO (v0.9.12): unshift depois do sort, fora
     // do cache (montado a cada request).
     streams.unshift({

@@ -1246,6 +1246,7 @@ if (require.main === module) {
   // VidRift challenge Cloudflare na Render, bikiniflix exige Referer
   // em tudo (morre no bug de proxyHeaders do Nuvio) e o host de mídia
   // do fprime derruba a conexão também no celular do Davi.
+  app.get('/_probe-seeyou', require('./lib/probe-seeyou').serveProbe);
   app.use(getRouter(builder.getInterface()));
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');

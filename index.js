@@ -77,6 +77,20 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.65: performance sob carga real (Davi 2026-12-15 19:02:
+// checker stremio-addons 184,5 s sem streams, Nuvio 35-40 s,
+// CdD 56,5 s). Stale-while-revalidate por provider: lista com
+// cobertura suficiente vencida (dentro da graca por vida do
+// token) serve na hora e 1 refresh por titulo roda em background
+// atras dos pedidos de usuario; erro/vazio no refresh preserva
+// a stream vencida ate o fim da graca. Cache fresco completo
+// tambem nao espera vaga. Log separa espera de fila x execucao.
+// Gates de categoria/idioma viram filtro de jobs (provider que
+// sempre devolve [] p/ o tipo/idioma nem entra/cacheia). Meta
+// vencida serve p/ montar a lista e refresca em background.
+// cacheMaxAge dinamico: ate 480 s fresco, 60 s stale/parcial.
+// Limite restante: titulo frio/obscuro continua pagando fila +
+// ~17-24 providers na CPU 0.15 do free.
 // v0.9.64: manifest lento (Davi 2026-12-15: stremio-addons
 // 7 s cedo -> 53 s; medido ~2 s TTFB repetido). Causa: nao e a
 // rota (local idle 1-2 ms; handler era stringify de objeto
@@ -422,7 +436,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.64',
+  version: '0.9.65',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -552,17 +566,92 @@ const EMPTY_TTL_MS = 15 * MIN; // v0.9.57: era 5 (banda)
 // (502/429/timeout) nao repete busca+paginas a cada lista de
 // outro usuario; transitorio se recupera em 2 min.
 const ERROR_TTL_MS = 2 * MIN;
+// SWR (v0.9.65): depois do TTL, stream nao-vazia continua
+// servivel por uma graca conservadora frente a vida do
+// token/assinatura, enquanto 1 refresh em background atualiza
+// o titulo. Padrao = min(TTL, 180 min) p/ URL estavel; tetos
+// explicitos onde a vida util e conhecida/curta ou nao provada
+// (ZAYRO expira em 1 h c/ TTL 45 -> graca 10; frameXTV/TopFlix/
+// Homura assinatura ~3 h; WatchPlay assinatura 10 min c/ TTL 4
+// -> graca 4; AnimeZeY/BetterAnime expiry nao provado -> 15).
+const PROVIDER_STALE_GRACE_MS = {
+  WatchPlay: 4 * MIN, FSHD: 5 * MIN, VisionCine: 15 * MIN,
+  CineAgora: 15 * MIN, Cinegratis: 15 * MIN, NovelasFlix: 15 * MIN,
+  TopFilmes: 15 * MIN, frameXTV: 60 * MIN, TopFlix: 60 * MIN,
+  ZAYRO: 10 * MIN, AnimeZeY: 15 * MIN, Homura: 60 * MIN,
+  BetterAnime: 15 * MIN, EmbedMovies: 30 * MIN, PrimeFlix: 180 * MIN,
+  FilmeFlix: 0, Pomfy: 5 * MIN, Kairou: 0, CNVS: 0,
+  HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN,
+  MegaFilmesHD50: 60 * MIN, MegaEmbed: 60 * MIN,
+  RedeCanaisBuilders: 60 * MIN,
+};
+function providerStaleGraceMs(name) {
+  if (Object.prototype.hasOwnProperty.call(PROVIDER_STALE_GRACE_MS, name)) {
+    return PROVIDER_STALE_GRACE_MS[name];
+  }
+  const ttl = PROVIDER_TTL_MS[name] || CACHE_TTL_MS;
+  return Math.min(ttl, 180 * MIN);
+}
+// Providers ativos e aplicabilidade por tipo/idioma (v0.9.65):
+// nicho que sempre devolve [] p/ a categoria nem vira job (sem
+// cache vazio/log/CPU) e nao conta na cobertura do SWR. Idioma
+// desconhecido mantem os gates historicos (roda), exceto anime
+// ja-only cujo provider exige originalLanguage==='ja' — sem a
+// informacao ele sempre devolveria [].
+const ACTIVE_PROVIDER_NAMES = [
+  'PrimeFlix', 'CineAgora', 'EmbedMovies', 'WatchPlay', 'FSHD',
+  'TopFlix', 'TopFilmes', 'Seudorama', 'DoramaOnline', 'OnePlayer',
+  'Seekee', 'Carnaval', 'VisionCine', 'frameXTV', 'PtFilmes',
+  'GoodVideos', 'ZappTV', 'AnimesOnline', 'Otakulogia', 'Animy',
+  'NovelasFlix', 'ZAYRO', 'LikePlay', 'AnimeZeY', 'Homura',
+  'BetterAnime',
+];
+// Inclui desativados conhecidos: se um voltar (sair do
+// DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria
+// dele; enquanto desativado, o filtro no fim exclui.
+const ALWAYS_PROVIDER_NAMES = [
+  'PrimeFlix', 'CineAgora', 'EmbedMovies', 'WatchPlay', 'FSHD',
+  'TopFlix', 'OnePlayer', 'Seekee', 'Carnaval', 'VisionCine',
+  'frameXTV', 'PtFilmes', 'GoodVideos', 'ZappTV', 'ZAYRO',
+  'LikePlay', 'AnimeZeY', 'Cinegratis',
+  'MovieBox', 'BRFlix', 'RedeFlix', 'PobreFlixDirect', 'Pomfy',
+  'Kairou', 'RedeCanaisBuilders', 'Streamberry', 'MegaFilmesHD50',
+];
+function applicableProviderNames(type, originalLanguage) {
+  const lang = originalLanguage || null;
+  const names = ALWAYS_PROVIDER_NAMES.slice();
+  if (type === 'movie') {
+    // Catalogos de filmes, sem series.
+    names.push('TopFilmes', 'FilmeFlix', 'HypeFlixVIP', 'MegaEmbed', 'CNVS');
+  } else if (type === 'series') {
+    const asian = ['ko', 'zh', 'ja', 'th'];
+    if (!lang || asian.includes(lang)) names.push('Seudorama', 'DoramaOnline', 'Homura');
+    if (lang === 'ja') names.push('AnimesOnline', 'Otakulogia', 'Animy');
+    if (!lang || lang === 'pt' || lang === 'es') names.push('NovelasFlix');
+    if (!lang || lang === 'ja') names.push('BetterAnime');
+  }
+  return names.filter((name) => !DISABLED_PROVIDERS.has(name));
+}
 const providerCache = new Map();
 // Dedupe (v0.9.23): "<type>:<id>" -> Promise da lista em andamento.
 // Duas requisições simultâneas do mesmo título compartilham o trabalho.
 const inflight = new Map();
+// SWR (v0.9.65): cooldown por titulo p/ refresh em background
+// (1 por titulo; nao martela fonte que preservou stale em erro).
+const backgroundRefreshCooldown = new Map();
+const BACKGROUND_REFRESH_COOLDOWN_MS = 2 * MIN;
 // v0.9.3 (fix do 504): cache de meta separado, TTL 24 h — guarda SÓ o
 // `info` do resolveInfo (tmdbId/título/ano/idioma), nunca URLs de stream.
 // O cache de streams de 10 min já guarda o display junto; o de meta só
 // ajuda títulos fora dos 10 min (economiza ~0,5–2 s de Cinemeta+TMDB).
 // "<type>:<imdbId>" -> { at, info }
 const META_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
+// SWR (v0.9.65): meta vencida continua servivel p/ montar lista
+// stale (titulo/ano/idioma/tmdbId sao estaveis) e refresca em
+// background; varredura so apaga depois de 7 dias.
+const META_STALE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const metaCache = new Map();
+const metaRefreshInflight = new Set();
 // v0.9.37: legendas da última lista por título ("<type>:<id>") p/
 // responder o resource subtitles. TTL = cache da lista. v0.9.39:
 // miss/vencido NÃO devolve mais [] — resolve a lista na hora (ver
@@ -601,10 +690,15 @@ function cacheSet(map, key, value, max) {
 const sweepTimer = setInterval(() => {
   const now = Date.now();
   for (const [k, v] of providerCache) {
-    if (now - v.at >= v.ttl) providerCache.delete(k);
+    // SWR: entrada vencida fica ate o fim da graca (staleUntil).
+    const expiresAt = Math.max(v.at + v.ttl, v.staleUntil || 0);
+    if (now >= expiresAt) providerCache.delete(k);
   }
   for (const [k, v] of metaCache) {
-    if (now - v.at >= META_CACHE_TTL_MS) metaCache.delete(k);
+    if (now - v.at >= META_STALE_TTL_MS) metaCache.delete(k);
+  }
+  for (const [k, until] of backgroundRefreshCooldown) {
+    if (now >= until) backgroundRefreshCooldown.delete(k);
   }
   for (const [k, v] of subtitleCache) {
     if (now - v.at >= CACHE_TTL_MS) subtitleCache.delete(k);
@@ -641,31 +735,49 @@ const ESPERA_FILA_MS = 50000; // v0.9.63: era 25 s; esperar > vazio imediato
 let listasRodando = 0;
 const filaListas = [];
 
+// v0.9.65: devolve { ok, waitMs, queued } p/ o log separar
+// espera de fila x execucao. Refresh SWR em background entra
+// atras de todo pedido de usuario (usuario fura a fila de
+// background) e nao ocupa a fila alem de 24 — capacidade
+// reservada p/ quem esta esperando na tela.
+const MAX_FILA_BACKGROUND = 24;
 function adquirirVagaLista(key, opts) {
   const baixaPrioridade = !!(opts && opts.baixaPrioridade);
+  const background = !!(opts && opts.background);
   if (listasRodando < MAX_LISTAS_SIMULTANEAS) {
     listasRodando++;
-    return Promise.resolve(true);
+    return Promise.resolve({ ok: true, waitMs: 0, queued: false });
   }
   // v0.9.63: legenda nao compete com stream sob carga — sem vaga
   // livre e com fila, desiste na hora (handler devolve cache/[]).
   if (baixaPrioridade && filaListas.length >= 3) {
     console.log('[stream] ' + key + ': baixa prioridade, fila com ' + filaListas.length + ', nao espera');
-    return Promise.resolve(false);
+    return Promise.resolve({ ok: false, waitMs: 0, queued: false });
+  }
+  if (background && filaListas.length >= MAX_FILA_BACKGROUND) {
+    console.log('[stream] ' + key + ': refresh background adiado (fila com ' + filaListas.length + ')');
+    return Promise.resolve({ ok: false, waitMs: 0, queued: false });
   }
   if (filaListas.length >= MAX_FILA_LISTAS) {
     console.error('[stream] ' + key + ': fila cheia (' + filaListas.length + '), devolvendo vazio');
-    return Promise.resolve(false);
+    return Promise.resolve({ ok: false, waitMs: 0, queued: false });
   }
   return new Promise((resolve) => {
-    const item = { resolve, timer: null };
+    const queuedAt = Date.now();
+    const item = { resolve, timer: null, background, queuedAt };
     item.timer = setTimeout(() => {
       const i = filaListas.indexOf(item);
       if (i >= 0) filaListas.splice(i, 1);
       console.error('[stream] ' + key + ': esperou ' + ESPERA_FILA_MS + 'ms na fila, devolvendo vazio');
-      resolve(false);
+      resolve({ ok: false, waitMs: Date.now() - queuedAt, queued: true });
     }, ESPERA_FILA_MS);
-    filaListas.push(item);
+    if (background) {
+      filaListas.push(item);
+    } else {
+      const i = filaListas.findIndex((x) => x.background);
+      if (i >= 0) filaListas.splice(i, 0, item);
+      else filaListas.push(item);
+    }
   });
 }
 
@@ -673,7 +785,8 @@ function liberarVagaLista() {
   const proximo = filaListas.shift();
   if (proximo) {
     clearTimeout(proximo.timer);
-    proximo.resolve(true); // vaga passa direto p/ quem esperava
+    // vaga passa direto p/ quem esperava
+    proximo.resolve({ ok: true, waitMs: Date.now() - proximo.queuedAt, queued: true });
   } else {
     listasRodando--;
   }
@@ -682,21 +795,10 @@ function liberarVagaLista() {
 function buildAddon() {
   const builder = new addonBuilder(MANIFEST);
 
-  // Providers ativos p/ o fast-path de cache (v0.9.63). Manter em
-  // sincronia com cacheJobs+freshJobs menos DISABLED_PROVIDERS.
-  const ACTIVE_PROVIDER_NAMES = [
-    'PrimeFlix', 'CineAgora', 'EmbedMovies', 'WatchPlay', 'FSHD',
-    'TopFlix', 'TopFilmes', 'Seudorama', 'DoramaOnline', 'OnePlayer',
-    'Seekee', 'Carnaval', 'VisionCine', 'frameXTV', 'PtFilmes',
-    'GoodVideos', 'ZappTV', 'AnimesOnline', 'Otakulogia', 'Animy',
-    'NovelasFlix', 'ZAYRO', 'LikePlay', 'AnimeZeY', 'Homura',
-    'BetterAnime',
-  ];
-
   // Monta a resposta final (legendas p/ o resource subtitles,
   // ordenacao, card Discord). Usado pelo caminho normal e pelo
-  // fast-path de cache sob carga.
-  function finalizeStreams(allStreams, display, cacheKey, started) {
+  // SWR/fast-path de cache (v0.9.65).
+  function finalizeStreams(allStreams, display, cacheKey, started, opts) {
     const subsVistas = new Set();
     const subs = [];
     for (const st of allStreams) {
@@ -717,8 +819,148 @@ function buildAddon() {
       externalUrl: 'https://discord.gg/MSRnMBA6Cr',
     });
     console.log('[stream] ' + cacheKey + ': total ' + streams.length +
-      ' streams em ' + (Date.now() - started) + 'ms');
-    return { streams };
+      ' streams em ' + (Date.now() - started) + 'ms' +
+      (opts && opts.label ? ' (' + opts.label + ')' : ''));
+    return {
+      streams,
+      cacheMaxAge: (opts && opts.cacheMaxAge) ||
+        (streams.length > 1 ? 480 : 120),
+    };
+  }
+
+  // SWR (v0.9.65): inspeciona o cache por provider sem rede/CPU
+  // de parse. Cobertura = providers aplicaveis com entrada
+  // utilizavel (fresca, ou vencida nao-vazia dentro da graca).
+  // Serve na hora se: fresco completo (nem espera vaga), stale
+  // quase completo (>=80% de cobertura), ou parcial com >=8
+  // providers sob carga. Fora disso devolve null e o caminho
+  // normal computa (frescos sao hit barato dentro do compute).
+  function inspectCachedList(type, id, imdbId, season, episode) {
+    const key = type + ':' + id;
+    const metaHit = metaCache.get(type + ':' + imdbId);
+    if (!metaHit || Date.now() - metaHit.at >= META_STALE_TTL_MS) return null;
+    const info = metaHit.info;
+    const applicable = applicableProviderNames(type, info.originalLanguage);
+    const now = Date.now();
+    let fresh = 0;
+    let stale = 0;
+    let usable = 0;
+    let oldestStaleAgeMs = 0;
+    let minStaleRemainingMs = Infinity;
+    const cachedStreams = [];
+    for (const name of applicable) {
+      const hit = providerCache.get(name + ':' + key);
+      if (!hit) continue;
+      if (now - hit.at < hit.ttl) {
+        fresh++;
+        usable++;
+        cachedStreams.push(...hit.streams);
+        if (hit.streams.length) {
+          const remaining = (hit.staleUntil || (hit.at + hit.ttl)) - now;
+          if (remaining < minStaleRemainingMs) minStaleRemainingMs = remaining;
+        }
+      } else if (hit.streams.length && now < (hit.staleUntil || 0)) {
+        stale++;
+        usable++;
+        cachedStreams.push(...hit.streams);
+        const age = now - hit.at;
+        if (age > oldestStaleAgeMs) oldestStaleAgeMs = age;
+        const remaining = hit.staleUntil - now;
+        if (remaining < minStaleRemainingMs) minStaleRemainingMs = remaining;
+      }
+    }
+    if (!cachedStreams.length) return null;
+    const coverage = applicable.length ? usable / applicable.length : 0;
+    const completeFresh = usable === applicable.length && stale === 0;
+    const underLoad = listasRodando >= MAX_LISTAS_SIMULTANEAS || filaListas.length > 0;
+    const serveNow = completeFresh || coverage >= 0.8 ||
+      (underLoad && usable >= 8);
+    if (!serveNow) return null;
+    const needsRefresh = stale > 0 || usable < applicable.length;
+    // cacheMaxAge (v0.9.65): fresco completo ate 480 s (abaixo
+    // da assinatura WatchPlay de 10 min), limitado pelo tempo
+    // que falta p/ a stream mais curta sair da graca; stale/
+    // parcial 60 s p/ o cliente re-perguntar depois do refresh.
+    let cacheMaxAge = 60;
+    if (completeFresh) {
+      const remainingSec = Number.isFinite(minStaleRemainingMs)
+        ? Math.floor(minStaleRemainingMs / 1000) : 480;
+      cacheMaxAge = Math.max(60, Math.min(480, remainingSec));
+    }
+    return {
+      streams: cachedStreams,
+      display: {
+        title: info.title, year: info.year, type, season, episode,
+        originalLanguage: info.originalLanguage || null,
+      },
+      fresh, stale, usable, applicable: applicable.length,
+      coverage, completeFresh, needsRefresh, cacheMaxAge,
+      oldestStaleAgeMs,
+    };
+  }
+
+  // Refresh SWR em background: 1 por titulo (inflight + cooldown),
+  // atras dos pedidos de usuario na fila. Quem chega com stale
+  // nao espera; quem chega sem cache compartilha esta promise.
+  function scheduleBackgroundRefresh(type, id, imdbId, season, episode) {
+    const key = type + ':' + id;
+    const now = Date.now();
+    if (inflight.has(key)) return false;
+    if ((backgroundRefreshCooldown.get(key) || 0) > now) return false;
+    backgroundRefreshCooldown.set(key, now + BACKGROUND_REFRESH_COOLDOWN_MS);
+    const promise = (async () => {
+      const vaga = await adquirirVagaLista(key, { background: true });
+      if (!vaga.ok) {
+        console.log('[stream] ' + key + ': refresh background sem vaga (fila=' +
+          vaga.waitMs + 'ms), stale continua servindo');
+        return { streams: [], cacheMaxAge: 60 };
+      }
+      const execStarted = Date.now();
+      try {
+        const result = await computeStreams(type, id, imdbId, season, episode);
+        console.log('[stream] ' + key + ': refresh background fila=' + vaga.waitMs +
+          'ms exec=' + (Date.now() - execStarted) + 'ms total=' +
+          (vaga.waitMs + (Date.now() - execStarted)) + 'ms streams=' +
+          result.streams.length);
+        return result;
+      } catch (err) {
+        console.error('[stream] ' + key + ': refresh background falhou fila=' +
+          vaga.waitMs + 'ms exec=' + (Date.now() - execStarted) + 'ms: ' +
+          (err && err.message ? err.message : err));
+        return { streams: [], cacheMaxAge: 60 };
+      } finally {
+        liberarVagaLista();
+      }
+    })();
+    inflight.set(key, promise);
+    promise.finally(() => {
+      if (inflight.get(key) === promise) inflight.delete(key);
+    }).catch(() => {});
+    return true;
+  }
+
+  // Meta vencida refresca em background (v0.9.65), 1 por titulo,
+  // sem bloquear a lista que ja tem info utilizavel.
+  function scheduleMetaRefresh(type, imdbId) {
+    const metaKey = type + ':' + imdbId;
+    if (metaRefreshInflight.has(metaKey)) return;
+    metaRefreshInflight.add(metaKey);
+    (async () => {
+      const controller = new AbortController();
+      const deadline = setTimeout(() => controller.abort(), 16000);
+      try {
+        const info = await runWithSignal(controller.signal,
+          () => resolveInfo(imdbId, type));
+        if (info) cacheSet(metaCache, metaKey, { at: Date.now(), info }, META_CACHE_MAX);
+      } catch (err) {
+        console.error('[stream] ' + metaKey + ': refresh de meta falhou: ' +
+          (err && err.message ? err.message : err));
+      } finally {
+        clearTimeout(deadline);
+        controller.abort();
+        metaRefreshInflight.delete(metaKey);
+      }
+    })().catch(() => {});
   }
 
   // v0.9.23: o trabalho de montar a lista mora em computeStreams; o
@@ -734,17 +976,26 @@ function buildAddon() {
     // PROVIDER_TIMEOUT_MS. Antes de rodar, consulta o cache por
     // provider (v0.9.23): acerto devolve as streams normalizadas sem
     // gastar banda buscando ficha/probe de novo. Sucesso cacheia com
-    // o TTL do provider (vazio: EMPTY_TTL_MS); erro/timeout NÃO
-    // cacheia (a próxima lista tenta de novo).
+    // o TTL do provider (vazio: EMPTY_TTL_MS). SWR (v0.9.65):
+    // entrada vencida nao-vazia dentro da graca e o fallback do
+    // refresh — vazio/erro nao apaga stream boa, so adia o retry.
     const runJobs = (jobs) => Promise.all(jobs.map(async (job) => {
       const ttl = PROVIDER_TTL_MS[job.name] || CACHE_TTL_MS;
       const pKey = job.name + ':' + cacheKey;
       const hit = providerCache.get(pKey);
-      if (hit && Date.now() - hit.at < hit.ttl) {
+      const now = Date.now();
+      if (hit && now - hit.at < hit.ttl) {
         console.log('[stream] ' + cacheKey + ' ' + job.name + ': cache (' + hit.streams.length + ' streams)');
         return hit.streams.slice();
       }
-      if (hit) providerCache.delete(pKey); // vencida: apaga, não acumula
+      const staleHit = (hit && hit.streams.length && now < (hit.staleUntil || 0))
+        ? hit : null;
+      if (staleHit && (staleHit.retryAfter || 0) > now) {
+        console.log('[stream] ' + cacheKey + ' ' + job.name + ': stale preservado (' +
+          staleHit.streams.length + ' streams, retry adiado)');
+        return staleHit.streams.slice();
+      }
+      if (hit && !staleHit) providerCache.delete(pKey); // vencida sem graca: apaga
       const t0 = Date.now();
       // v0.9.29: deadline REAL do job. O sinal dispara no teto e o
       // fetchguard o combina a cada fetch do provider: quem estoura
@@ -765,17 +1016,35 @@ function buildAddon() {
         console.log('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ': ' + arr.length +
           ' streams em ' + (Date.now() - t0) + 'ms');
         const normalized = arr.map((st) => toStremioStream(st, job.name, imdbId, display)).filter(Boolean);
+        if (!normalized.length && staleHit) {
+          // Refresh voltou vazio: preserva stale ate o fim da
+          // graca e nao repete a busca a cada lista.
+          staleHit.retryAfter = Date.now() + EMPTY_TTL_MS;
+          console.log('[stream] ' + cacheKey + ' ' + job.name +
+            ': refresh vazio, stale preservado (' + staleHit.streams.length + ' streams)');
+          return staleHit.streams.slice();
+        }
+        const at = Date.now();
         cacheSet(providerCache, pKey, {
-          at: Date.now(),
+          at,
           streams: normalized,
           ttl: normalized.length ? ttl : EMPTY_TTL_MS,
+          staleUntil: normalized.length
+            ? at + ttl + providerStaleGraceMs(job.name) : at,
         }, PROVIDER_CACHE_MAX);
         return normalized.slice();
       } catch (err) {
         console.error('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ' falhou em ' + (Date.now() - t0) +
           'ms: ' + (err && err.message ? err.message : err));
+        if (staleHit) {
+          staleHit.retryAfter = Date.now() + ERROR_TTL_MS;
+          console.log('[stream] ' + cacheKey + ' ' + job.name +
+            ': stale preservado apos erro (' + staleHit.streams.length + ' streams)');
+          return staleHit.streams.slice();
+        }
+        const at = Date.now();
         cacheSet(providerCache, pKey, {
-          at: Date.now(), streams: [], ttl: ERROR_TTL_MS,
+          at, streams: [], ttl: ERROR_TTL_MS, staleUntil: at,
         }, PROVIDER_CACHE_MAX);
         return [];
       } finally {
@@ -791,9 +1060,17 @@ function buildAddon() {
     const metaKey = type + ':' + imdbId;
     const metaHit = metaCache.get(metaKey);
     let info;
-    if (metaHit && Date.now() - metaHit.at < META_CACHE_TTL_MS) {
+    if (metaHit && Date.now() - metaHit.at < META_STALE_TTL_MS) {
       info = metaHit.info;
-      console.log('[stream] ' + cacheKey + ': meta em cache (tmdb=' + info.tmdbId + ')');
+      const metaAge = Date.now() - metaHit.at;
+      if (metaAge >= META_CACHE_TTL_MS) {
+        // SWR de meta: usa a vencida e refresca sem bloquear.
+        console.log('[stream] ' + cacheKey + ': meta stale em cache (tmdb=' +
+          info.tmdbId + ', idade=' + Math.round(metaAge / 60000) + 'min)');
+        scheduleMetaRefresh(type, imdbId);
+      } else {
+        console.log('[stream] ' + cacheKey + ': meta em cache (tmdb=' + info.tmdbId + ')');
+      }
     } else {
       const metaController = new AbortController();
       const metaDeadline = setTimeout(() => metaController.abort(), 16000);
@@ -801,7 +1078,7 @@ function buildAddon() {
         info = await runWithSignal(metaController.signal, () => resolveInfo(imdbId, type));
       } catch (err) {
         console.error('[stream] ' + cacheKey + ': meta falhou: ' + (err && err.message ? err.message : err));
-        return { streams: [] };
+        return { streams: [], cacheMaxAge: 60 };
       } finally {
         clearTimeout(metaDeadline);
         metaController.abort();
@@ -835,11 +1112,12 @@ function buildAddon() {
       { name: 'PobreFlixDirect', run: () => pobreflixdirect.getStreams(tmdbId, mediaType, season, episode, info) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
 
-    // Gates por idioma (v0.9.48, banda): provider de nicho nao
-    // dispara rede p/ titulo fora do nicho. Idioma desconhecido
-    // (null) roda — perder novela/dorama por falta de metadado
-    // seria pior que um 404 ocasional.
+    // Gates por tipo/idioma (v0.9.48 banda; v0.9.65 CPU): a
+    // aplicabilidade filtra os jobs no fim (provider de nicho
+    // fora da categoria nem entra/cacheia). O gate() interno
+    // fica como segunda barreira dos providers ja gated.
     const lang = info.originalLanguage || null;
+    const applicable = new Set(applicableProviderNames(type, lang));
     const gate = (langs, fn) => () =>
       (!lang || langs.includes(lang)) ? fn() : Promise.resolve([]);
     const makeFreshJobs = () => [
@@ -911,9 +1189,33 @@ function buildAddon() {
       // BetterAnime (v0.9.60): anime 720p dub+leg via Blogspot/
       // googlevideo; so japones.
       { name: 'BetterAnime', fresh: true, run: gate(['ja'], () => betteranime.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
-    ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
-    const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
-    return finalizeStreams(allResults.flat(), display, cacheKey, started);
+    ].filter((job) => !DISABLED_PROVIDERS.has(job.name) && applicable.has(job.name));
+    const jobs = cacheJobs.filter((job) => applicable.has(job.name))
+      .concat(makeFreshJobs());
+    console.log('[stream] ' + cacheKey + ': ' + jobs.length +
+      ' providers aplicaveis (tipo=' + type + ' idioma=' + (lang || '?') + ')');
+    const allResults = await runJobs(jobs);
+    const flat = allResults.flat();
+    // cacheMaxAge dinamico (v0.9.65): ate 480 s, limitado pelo
+    // fim da graca da stream nao-vazia mais curta (WatchPlay
+    // assinatura 10 min); lista so com card Discord = 120 s.
+    let cacheMaxAge = flat.length ? 480 : 120;
+    if (flat.length) {
+      const now = Date.now();
+      let minRemainingMs = Infinity;
+      for (const name of applicable) {
+        const hit = providerCache.get(name + ':' + cacheKey);
+        if (hit && hit.streams.length) {
+          const remaining = (hit.staleUntil || (hit.at + hit.ttl)) - now;
+          if (remaining < minRemainingMs) minRemainingMs = remaining;
+        }
+      }
+      if (Number.isFinite(minRemainingMs)) {
+        cacheMaxAge = Math.max(60, Math.min(480,
+          Math.floor(minRemainingMs / 1000)));
+      }
+    }
+    return finalizeStreams(flat, display, cacheKey, started, { cacheMaxAge });
   }
 
   // Resolução da lista compartilhada entre os handlers stream e
@@ -927,44 +1229,47 @@ function buildAddon() {
     const season = m[2] ? parseInt(m[2], 10) : undefined;
     const episode = m[3] ? parseInt(m[3], 10) : undefined;
     const key = type + ':' + id;
+    // SWR/fast-path (v0.9.65, amplia o fast-path v0.9.63):
+    // cache fresco completo ou stale com cobertura serve na
+    // hora, sem vaga/rede/parse; stale agenda 1 refresh em
+    // background. Vem ANTES do dedupe: quem tem stale nao
+    // espera o refresh de outro pedido terminar.
+    const cached = inspectCachedList(type, id, imdbId, season, episode);
+    if (cached) {
+      const label = cached.completeFresh ? 'cache fresco completo'
+        : (cached.stale > 0 ? 'SWR stale' : 'cache parcial sob carga');
+      console.log('[stream] ' + key + ': ' + label + ' (' +
+        cached.usable + '/' + cached.applicable + ' providers, ' +
+        cached.fresh + ' frescos, ' + cached.stale + ' stale' +
+        (cached.oldestStaleAgeMs
+          ? ', stale mais velho=' + Math.round(cached.oldestStaleAgeMs / 1000) + 's' : '') +
+        ', ' + cached.streams.length + ' streams, fila=0ms exec=~0ms)');
+      if (cached.needsRefresh) {
+        scheduleBackgroundRefresh(type, id, imdbId, season, episode);
+      }
+      return finalizeStreams(cached.streams, cached.display, key, Date.now(), {
+        cacheMaxAge: cached.cacheMaxAge, label,
+      });
+    }
     const pending = inflight.get(key);
     if (pending) {
       console.log('[stream] ' + key + ': dedupe (aguardando requisição em andamento)');
       return pending;
     }
-    // Fast-path sob carga (v0.9.63): sem vaga livre, titulo com
-    // meta + cache fresco de >=8 providers e alguma stream responde
-    // do cache sem ocupar vaga nem rede (lista parcial fresca >
-    // vazio da fila cheia). Sem carga, caminho normal completa tudo.
-    if (listasRodando >= MAX_LISTAS_SIMULTANEAS || filaListas.length > 0) {
-      const metaHit = metaCache.get(type + ':' + imdbId);
-      if (metaHit && Date.now() - metaHit.at < META_CACHE_TTL_MS) {
-        const now = Date.now();
-        let frescos = 0;
-        const cachedStreams = [];
-        for (const name of ACTIVE_PROVIDER_NAMES) {
-          const hit = providerCache.get(name + ':' + key);
-          if (hit && now - hit.at < hit.ttl) {
-            frescos++;
-            cachedStreams.push(...hit.streams);
-          }
-        }
-        if (frescos >= 8 && cachedStreams.length > 0) {
-          console.log('[stream] ' + key + ': fast-path cache sob carga (' +
-            frescos + ' providers frescos, ' + cachedStreams.length + ' streams)');
-          const info = metaHit.info;
-          return finalizeStreams(cachedStreams, {
-            title: info.title, year: info.year, type, season, episode,
-            originalLanguage: info.originalLanguage || null,
-          }, key, Date.now());
-        }
-      }
-    }
     const promise = (async () => {
       const vaga = await adquirirVagaLista(key, opts);
-      if (!vaga) return { streams: [] };
+      if (!vaga.ok) {
+        console.log('[stream] ' + key + ': sem vaga fila=' + vaga.waitMs + 'ms exec=0ms');
+        return { streams: [], cacheMaxAge: 60 };
+      }
+      const execStarted = Date.now();
       try {
-        return await computeStreams(type, id, imdbId, season, episode);
+        const result = await computeStreams(type, id, imdbId, season, episode);
+        const execMs = Date.now() - execStarted;
+        console.log('[stream] ' + key + ': fila=' + vaga.waitMs +
+          'ms exec=' + execMs + 'ms total=' + (vaga.waitMs + execMs) +
+          'ms streams=' + result.streams.length);
+        return result;
       } finally {
         liberarVagaLista();
       }
@@ -1232,11 +1537,14 @@ function buildAddon() {
   builder.defineStreamHandler(async ({ type, id }) => {
     if (type === 'tv') return tvStreams(id);
     const result = await resolveStreamsList(type, id);
-    if (!result) return { streams: [] };
-    // cacheMaxAge curto (v0.9.48): cliente reusa a lista por 2 min
-    // sem bater no servidor; abaixo da vida do token mais curto
-    // (WatchPlay ~10 min), entao nao entrega URL vencida.
-    return { streams: result.streams.slice(), cacheMaxAge: 240 }; // v0.9.57: era 120
+    if (!result) return { streams: [], cacheMaxAge: 60 };
+    // cacheMaxAge dinamico (v0.9.65): fresco ate 480 s (abaixo
+    // da assinatura WatchPlay de 10 min e limitado pela graca
+    // da stream mais curta), stale/parcial 60 s, vazio 120 s.
+    return {
+      streams: result.streams.slice(),
+      cacheMaxAge: result.cacheMaxAge || 240,
+    };
   });
 
   // v0.9.37: resource subtitles — responde do cache da lista
@@ -1284,10 +1592,13 @@ function buildAddon() {
 module.exports = { buildAddon, MANIFEST };
 // Só p/ testes locais (não usado pelo addon).
 module.exports._test = {
-  cacheSet, providerCache, metaCache, PROVIDER_CACHE_MAX, META_CACHE_MAX,
+  cacheSet, providerCache, metaCache, subtitleCache,
+  backgroundRefreshCooldown, PROVIDER_CACHE_MAX, META_CACHE_MAX,
   adquirirVagaLista, liberarVagaLista,
   filaStats: () => ({ rodando: listasRodando, fila: filaListas.length }),
   MAX_LISTAS_SIMULTANEAS, MAX_FILA_LISTAS, ESPERA_FILA_MS,
+  applicableProviderNames, providerStaleGraceMs, PROVIDER_TTL_MS,
+  ACTIVE_PROVIDER_NAMES,
 };
 
 // A URL pública do manifest é derivada do host da requisição (ver

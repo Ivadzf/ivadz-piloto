@@ -1259,7 +1259,7 @@ if (require.main === module) {
   // do fprime derruba a conexão também no celular do Davi.
   // PROBE TEMPORÁRIO AnimeZeY (2026-12-14, aprovado Davi) — remover após veredito.
   app.get('/_probe-animezey', async (req, res) => {
-    const DL = 'https://animezey16082023.animezey16082023.workers.dev';
+    const DL = 'https://1.animezeydl.workers.dev'; // link só vale no deployment que assinou
     const search = async (drive, q) => {
       const t0 = Date.now();
       const r = await fetch('https://1.animezeydl.workers.dev/' + drive + ':search', {

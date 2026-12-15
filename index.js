@@ -77,6 +77,9 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.51: LikePlay rotulado 720p — qualidade confirmada pelo
+// Davi no celular nos dois testes (2026-12-14); era quality vazio
+// (a fonte não declara resolução). Só o cartão muda.
 // v0.9.50: LikePlay (catálogo "Outros" do app — índice público
 // 30.676 títulos dub+leg, MP4 direto; probe Render aprovado e go
 // do Davi em 2026-12-14 — ver providers/likeplay.js). Índice
@@ -328,7 +331,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.50',
+  version: '0.9.51',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar

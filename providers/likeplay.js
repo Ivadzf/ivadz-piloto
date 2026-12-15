@@ -24,8 +24,9 @@
 //
 // ÁUDIO pela seção/marcador: seções *legendados* ou [LEG]/(LEG) =
 // Legendado; nacional + idioma original pt = Original; resto
-// presumido Dublado. QUALIDADE: nenhum campo na fonte — quality
-// vazio, sem rotular por tamanho (play no celular fecha).
+// presumido Dublado. QUALIDADE: nenhum campo na fonte — 720p
+// confirmado pelo Davi no celular nos dois testes (v0.9.51,
+// 2026-12-14); cartão rotulado 720p.
 //
 // BANDA (Render, teto 5 GB/mês): o índice é o custo — 1,58 MB por
 // acordada com uso VOD. Singleton lazy (manifest/TV/logo não
@@ -318,7 +319,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
       name: 'LikePlay',
       title: audioTitle(cand, info),
       url,
-      quality: '',
+      quality: '720p',
       headers: {},
     });
   }

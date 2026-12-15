@@ -77,6 +77,14 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.59: AnimeZeY rate limit 1027 confirmado (Davi, 2026-12-15;
+// dono estourou quota Workers): pares animezeydl/23112022 em
+// 429/1027, host animezey16082023 vivo (busca+download mesmo
+// host, Range 206) vira par principal; busca em etapas (1
+// principal, fallback so se vazio — antes 2-3 paralelas), cooldown
+// 60 min por par 429, breaker 10->60 min, dedupe simultaneo por
+// titulo, cache resultado 30->60 min (120 sem medir expiry do link
+// arrisca cartao morto; reuso provado so em minutos).
 // v0.9.58: cortes de banda aprovados pelo Davi (2026-12-15,
 // "tudo, inclusive brstream"): Cinegratis DESATIVADO (familia
 // brstream duplicada — fica VisionCine, casamento por IMDb e
@@ -373,7 +381,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.58',
+  version: '0.9.59',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -486,7 +494,7 @@ const PROVIDER_TTL_MS = {
   // Curtos mantidos: WatchPlay 4 (assinatura 10 min), FSHD 5.
   WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 15 * MIN,
   TopFilmes: 30 * MIN, Seudorama: 180 * MIN, OnePlayer: 180 * MIN,
-  Seekee: 180 * MIN, Carnaval: 180 * MIN, VisionCine: 15 * MIN, frameXTV: 90 * MIN, PtFilmes: 180 * MIN, GoodVideos: 180 * MIN, ZappTV: 180 * MIN, AnimesOnline: 180 * MIN, Otakulogia: 180 * MIN, Animy: 180 * MIN, NovelasFlix: 15 * MIN, ZAYRO: 45 * MIN, LikePlay: 180 * MIN, AnimeZeY: 30 * MIN, TopFlix: 90 * MIN, RedeCanaisBuilders: 60 * MIN,
+  Seekee: 180 * MIN, Carnaval: 180 * MIN, VisionCine: 15 * MIN, frameXTV: 90 * MIN, PtFilmes: 180 * MIN, GoodVideos: 180 * MIN, ZappTV: 180 * MIN, AnimesOnline: 180 * MIN, Otakulogia: 180 * MIN, Animy: 180 * MIN, NovelasFlix: 15 * MIN, ZAYRO: 45 * MIN, LikePlay: 180 * MIN, AnimeZeY: 60 * MIN, TopFlix: 90 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 180 * MIN, PrimeFlix: 360 * MIN, EmbedMovies: 60 * MIN,
   CineAgora: 15 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,

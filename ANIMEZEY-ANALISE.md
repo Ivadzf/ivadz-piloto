@@ -79,3 +79,22 @@ Rota temporária `/_probe-animezey` (commits `83f6050`/`17f0d55` sobe, `91c8f0c`
 - BB 1080p sem marca de áudio é **dual EN+PT 5.1** (print das faixas) — regra trocada: sem marca = **Dublado** (acervo PT), salvo LEGENDADO/LEG explícito. 4K HEVC não rodou no celular dele; mantido, atrás do 1080p.
 - Ordenação: no servidor a lista já saía certa (4K Dublado nº 1); quem enterrava o cartão era o "Best match" do Nuvio, que lê metadados do texto. Correções do lado do addon: demotion do 2160p HEVC preservada na ordenação global (`sortQuality` 1079, antes o sort global desfazia a interna) + linha `💾 tamanho · MKV · codec · PT-BR` no cartão AnimeZeY, estilo Saimuel.
 - Faixa marcada "Português (portugal)" no player: metadado embutido do MKV (código `por`, sem região) — **não dá p/ corrigir do addon**; o áudio é PT-BR.
+
+## Rate limit 1027 + consumo reduzido (v0.9.59, 2026-12-15)
+
+Davi confirmou no celular: Cloudflare **Error 1027** em `1.animezeydl.workers.dev` (dono estourou o limite do plano Workers — quota diária; cada chamada nossa conta nela). Checagem 1x cada da VM:
+
+| Host | Busca `POST /1:search` |
+|---|---|
+| `1.animezeydl.workers.dev` | **429 `error code: 1027`** |
+| `1.animezey23112022.workers.dev` | **429 `error code: 1027`** |
+| `animezey16082023.animezey16082023.workers.dev` (host de download, outra conta) | **200** — busca funciona nele e o link assinado toca no mesmo host (Range 206, CdD 1080p NACIONAL) |
+
+Mudanças v0.9.59:
+- Par principal novo: busca+download em `animezey16082023` (vivo). Pares limitados = fallback com **cooldown 60 min** após 429 (não queimar quota deles a cada título).
+- **Busca em etapas**: 1 busca principal; fallback (original, absoluto/ano) só se nenhum candidato casar. Antes: 2–3 buscas paralelas por título (× pares em falha). Acerto típico: **3 → 1 chamada**; ausência: até 3, num par só.
+- Erro abandona o par na hora (não insiste nas queries); par que respondeu sem achar = ausência, não repete nos outros.
+- Breaker global 429: pausa **10 → 60 min**, prova = 1 busca (etapas). Todos limitados/cooldown = vazio limpo sem rede.
+- Dedupe simultâneo por título no provider.
+- Cache de resultado 30 → **60 min** (não 120: TTL do expiry do link segue sem prova além de minutos; cartão morto por 2 h é risco real — medir reuso 60–120 min antes de subir).
+- Testes locais mockados: CdD/BB 1 chamada cada; miss 3 etapas 1 par; dedupe 2 listas = 1 chamada; tudo-429 = 1 chamada/par, breaker abre e segura sem rede.

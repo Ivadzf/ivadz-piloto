@@ -80,7 +80,18 @@
 // (meia-abertura): passou, fecha; 429 de novo, reabre. Sucesso
 // parcial (um par responde) NÃO abre — fonte viva não pausa.
 
+// v0.9.59 (2026-12-15): rate limit confirmado pelo Davi (Cloudflare
+// Error 1027 — dono estourou o limite do plano Workers). Checagem
+// 1x cada: busca em animezeydl e animezey23112022 = 429/1027; o
+// host de download animezey16082023 (outra conta) responde busca
+// tambem e o link assinado dele toca no mesmo host (Range 206) —
+// vira o par principal. Os pares limitados ficam de fallback com
+// cooldown proprio (nao queimar a quota deles a cada titulo).
 const PAIRS = [
+  {
+    search: 'https://animezey16082023.animezey16082023.workers.dev',
+    download: 'https://animezey16082023.animezey16082023.workers.dev',
+  },
   {
     search: 'https://1.animezeydl.workers.dev',
     download: 'https://1.animezeydl.workers.dev',
@@ -90,6 +101,10 @@ const PAIRS = [
     download: 'https://animezey16082023.animezey16082023.workers.dev',
   },
 ];
+// Cooldown por par apos 429/1027: par limitado nao e chamado de
+// novo por 60 min (cada chamada conta na quota do dono).
+const PAIR_COOLDOWN_MS = 60 * 60 * 1000;
+const pairCooldownUntil = new Map();
 const SEARCH_TIMEOUT_MS = 5000;
 const MAX_STREAMS = 3;
 const UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
@@ -323,52 +338,34 @@ async function getStreamsInner(tmdbId, mediaType, season, episode, opts) {
     titles.push(originalTitle);
   }
 
+  // Busca em ETAPAS (v0.9.59, rate limit 1027): 1 busca principal;
+  // fallback so se ela nao render candidato casado. Antes eram
+  // 2-3 buscas paralelas por titulo em cada par.
   let queries;
   if (isSeries) {
     if (!season || !episode) return [];
     const sxxexx = 'S' + String(season).padStart(2, '0') +
       'E' + String(episode).padStart(2, '0');
-    queries = titles.map((t) => t + ' ' + sxxexx);
-    queries.push(title); // absoluto/capítulo (anime, novela)
+    queries = [title + ' ' + sxxexx];
+    if (titles[1]) queries.push(titles[1] + ' ' + sxxexx);
+    queries.push(title); // absoluto/capitulo (anime, novela)
   } else {
     queries = [title];
-    if (year) queries.push(title + ' ' + year);
     if (titles[1]) queries.push(titles[1]);
+    if (year) queries.push(title + ' ' + year);
   }
   queries = [...new Set(queries)].slice(0, 3);
 
   const variants = titles.flatMap(titleVariants);
 
-  // Pares em ordem: só cai p/ o próximo se TODAS as buscas do par
-  // falharem (rede/HTTP) — resultado vazio é ausência, não erro, e
-  // repetir no outro par só queimaria banda.
-  let files = null;
-  let pairUsed = null;
-  let saw429 = false;
-  const startedAt = Date.now();
-  for (const pair of PAIRS) {
-    const results = await Promise.allSettled(
-      queries.map((q) => searchPair(pair, drive, q)));
-    const ok = results.filter((r) => r.status === 'fulfilled');
-    if (results.some((r) => r.status === 'rejected' && is429(r.reason))) saw429 = true;
-    if (!ok.length) {
-      // Worker lento (timeout) não melhora trocando de par — os
-      // dois são o mesmo backend. Fallback só p/ falha rápida
-      // (host fora/HTTP), senão estoura o teto de 12 s do job.
-      if (Date.now() - startedAt > 6000) break;
-      continue;
-    }
-    pairUsed = pair;
-    files = ok.flatMap((r) => r.value);
-    break;
-  }
-  if (!files) {
-    const err = new Error('AnimeZeY: buscas falharam nos dois pares' +
-      (saw429 ? ' (429)' : ''));
-    if (saw429) err.status = 429;
-    throw err;
-  }
-
+  // Pares em ordem, buscas em etapas dentro do par (v0.9.59):
+  // para na primeira busca que render candidato casado. Erro
+  // HTTP/rede abandona o par (429/1027 poe o par em cooldown de
+  // 60 min); resultado sem candidato tenta a proxima query. Par
+  // que respondeu e nao achou = ausencia (mesmo acervo nos
+  // outros pares, repetir so queimaria quota). So se TODOS os
+  // pares tentados falharem com erro e que lanca (breaker).
+  const extract = (files, pairUsed) => {
   const seen = new Set();
   const candidates = [];
   for (const f of files) {
@@ -408,6 +405,43 @@ async function getStreamsInner(tmdbId, mediaType, season, episode, opts) {
       hevc: /\b(hevc|x265|h265)\b/i.test(baseName),
       h264: /\b(h264|x264|avc)\b/i.test(baseName),
     });
+  }
+
+    return candidates;
+  };
+
+  let candidates = null;
+  let saw429 = false;
+  let anyPairTried = false;
+  for (const pair of PAIRS) {
+    if (Date.now() < (pairCooldownUntil.get(pair.search) || 0)) continue;
+    anyPairTried = true;
+    let pairFailed = false;
+    for (const q of queries) {
+      let files;
+      try {
+        files = await searchPair(pair, drive, q);
+      } catch (err) {
+        pairFailed = true;
+        if (is429(err)) {
+          saw429 = true;
+          pairCooldownUntil.set(pair.search, Date.now() + PAIR_COOLDOWN_MS);
+          console.log('[AnimeZeY] par ' + pair.search + ' 429/1027, cooldown 60 min');
+        }
+        break; // erro abandona o par, nao insiste nas queries
+      }
+      const found = extract(files, pair);
+      if (found.length) { candidates = found; break; }
+    }
+    if (candidates) break;
+    if (!pairFailed) { candidates = []; break; }
+  }
+  if (!candidates) {
+    if (!anyPairTried) return []; // todos em cooldown: vazio limpo
+    const err = new Error('AnimeZeY: buscas falharam nos pares' +
+      (saw429 ? ' (429)' : ''));
+    if (saw429) err.status = 429;
+    throw err;
   }
 
   const audioRank = { dual: 0, Dublado: 0, Legendado: 1, Original: 2 };
@@ -451,7 +485,7 @@ async function getStreamsInner(tmdbId, mediaType, season, episode, opts) {
 
 
 // --- Circuit breaker 429 (v0.9.58, estilo FSHD v0.9.27) ---------
-const BREAKER_PAUSE_MS = 10 * 60 * 1000; // 10 min sem chamar os workers
+const BREAKER_PAUSE_MS = 60 * 60 * 1000; // v0.9.59: 60 min sem chamar os workers (1027 = quota do dono estourada; prova depois e 1 busca so, etapas)
 const breaker = { openUntil: 0, probing: false, lastSkipLogAt: 0 };
 
 function is429(err) {
@@ -499,18 +533,28 @@ function breakerReleaseProbe() {
   breaker.probing = false;
 }
 
+// Dedupe simultaneo por titulo (v0.9.59): listas concorrentes do
+// mesmo titulo compartilham 1 busca em vez de repetir no worker.
+const inflight = new Map();
+
 async function getStreams(tmdbId, mediaType, season, episode, opts) {
-  const gate = breakerGate();
-  if (!gate.allowed) return [];
-  try {
-    const streams = await getStreamsInner(tmdbId, mediaType, season, episode, opts);
-    breakerSuccess(gate.probe);
-    return streams;
-  } catch (err) {
-    if (is429(err)) breakerTrip();
-    else if (gate.probe) breakerReleaseProbe();
-    throw err;
-  }
+  const key = mediaType + ':' + tmdbId + ':' + (season || '') + ':' + (episode || '');
+  if (inflight.has(key)) return inflight.get(key);
+  const run = (async () => {
+    const gate = breakerGate();
+    if (!gate.allowed) return [];
+    try {
+      const streams = await getStreamsInner(tmdbId, mediaType, season, episode, opts);
+      breakerSuccess(gate.probe);
+      return streams;
+    } catch (err) {
+      if (is429(err)) breakerTrip();
+      else if (gate.probe) breakerReleaseProbe();
+      throw err;
+    }
+  })();
+  inflight.set(key, run);
+  try { return await run; } finally { inflight.delete(key); }
 }
 
 module.exports = { getStreams, _test: { titleMatches, titleVariants, breaker, is429 } };

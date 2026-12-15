@@ -20,7 +20,7 @@
 //      [&season=S&series=E] -> video_url (.m3u8 relativo), video_subs
 //      (.vtt) e a árvore de temporadas/episódios.
 //   5. Master .m3u8 validado (#EXTM3U) e a qualidade lida do SPS
-//      H.264 do 1º segmento (lib/h264.js, Range de 64 KB) — o master é
+//      H.264 do 1º segmento (lib/h264.js, Range de 16 KB (v0.9.58; era 64 KB)) — o master é
 //      playlist única, sem variantes nem RESOLUTION.
 //
 // Fresco por request (fora do cache de 10 min, como WatchPlay/FSHD/
@@ -141,7 +141,7 @@ async function resolveCdn() {
   return cdnCache;
 }
 
-// Qualidade pela altura do SPS do 1º segmento (Range de 64 KB).
+// Qualidade pela altura do SPS do 1º segmento (Range de 16 KB (v0.9.58; era 64 KB)).
 function qualityFromHeight(h) {
   if (!h || h <= 0) return 'Auto';
   if (h >= 2160) return '2160p';
@@ -163,13 +163,13 @@ async function probeQuality(masterUrl, pageUrl, cacheKey) {
     const segLines = master.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#') && /\.ts(\?|$)/i.test(l));
     if (!segLines.length) return { quality: 'Auto', segments: 0, masterOk: true };
     // v0.9.23: qualidade já conhecida deste título/versão — pula o
-    // Range de 64 KB do 1º segmento (banda da Render). O master acima
+    // Range de 16 KB (v0.9.58; era 64 KB) do 1º segmento (banda da Render). O master acima
     // já validou que a stream está viva.
     const cachedQuality = cacheKey ? probeCache.get(cacheKey) : null;
     if (cachedQuality) return { quality: cachedQuality, segments: segLines.length, masterOk: true };
     const firstSeg = new URL(segLines[0], masterUrl).toString();
     const sres = await fetchTimeout(firstSeg, {
-      headers: { 'User-Agent': UA, Referer: pageUrl, Range: 'bytes=0-65535' },
+      headers: { 'User-Agent': UA, Referer: pageUrl, Range: 'bytes=0-16383' }, // v0.9.58 banda: era 64 KB; SPS fica nos 1os pacotes TS
     });
     if (!sres.ok && sres.status !== 206) return { quality: 'Auto', segments: segLines.length, masterOk: true };
     const buf = Buffer.from(await sres.arrayBuffer());

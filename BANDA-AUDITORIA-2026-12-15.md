@@ -89,3 +89,34 @@ ou host pago/BR.
 ## Depois (verificação)
 
 Ver seção no resumo da entrega v0.9.57.
+
+## Cortes v0.9.58 (go do Davi 2026-12-15, "tudo, inclusive brstream")
+
+1. **Cinegratis desativado** (DISABLED_PROVIDERS, código intacto):
+   trio brstream medido nos controles ao vivo — CdD/BB/Oppenheimer
+   os três presentes e duplicados (720p dublado); Demon Slayer e
+   Casa do Dragão só VisionCine; Oppenheimer sem VisionCine mas
+   com CineAgora. Ficam **VisionCine** (casamento por IMDb,
+   série/anime forte, presença única) + **CineAgora** (mais
+   barato do trio ~114 KB, variantes 720/480/240 e Dual Áudio).
+   Sai o **Cinegratis**: mais caro (~148 KB/título), busca por
+   título (frágil), 1 espelho, só duplicava nos controles.
+   Economia ≈148 KB/título novo (~20% do Service-Initiated
+   pós-v0.9.57). Perda: redundância se um domínio brstream cair
+   (reativa tirando da lista).
+2. **Probe de segmento 64→16 KB** (TopFlix/DoramaOnline): SPS
+   fica nos primeiros pacotes TS. Validado da VM: TopFlix CdD
+   720p e BB 360p corretos com 16 KB. DoramaOnline tomou 403
+   datacenter antes do probe (não validado ao vivo; mesmo parser
+   do TopFlix + fallback por rótulo SD/LD/FD se falhar).
+   Economia: 48 KB por versão em título frio (TopFlix até
+   2 versões = ~96 KB), probecache 24 h já limitava repetição.
+3. **Breaker 429 AnimeZeY** estilo FSHD: 429 em todas as buscas
+   (nenhum par respondeu) pausa 10 min sem rede, depois 1 prova;
+   sucesso parcial não pausa. Testado com fetch mockado
+   (abre/pula/prova/fecha/reabre). Economia ~22 KB/lista durante
+   o limite (vigia 2026-12-15: 429 nos dois workers).
+
+Projeção: título novo ~0,75 MB → ~0,55–0,60 MB. Ainda acima dos
+~140 MB/dia restantes se o uso seguir no ritmo de 2026-12-14 —
+próximas alavancas: LikePlay índice, TTL vazio/erro, host pago/BR.

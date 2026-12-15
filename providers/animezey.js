@@ -71,6 +71,14 @@
 //
 // TTL do expiry desconhecido (blob cifrado) -> cache do handler
 // curto (15 min, PROVIDER_TTL_MS no index.js) até medir reuso.
+//
+// v0.9.58 (banda, go do Davi 2026-12-15): circuit breaker de 429
+// estilo FSHD — os workers tomaram 429 na vigia de 2026-12-15 e
+// cada lista repetia 2-3 buscas x 2 pares (~22 KB) contra o
+// limite quente. 429 em TODAS as buscas (nenhum par respondeu)
+// abre pausa de 10 min sem rede; vencida, UMA chamada de prova
+// (meia-abertura): passou, fecha; 429 de novo, reabre. Sucesso
+// parcial (um par responde) NÃO abre — fonte viva não pausa.
 
 const PAIRS = [
   {
@@ -287,7 +295,11 @@ async function searchPair(pair, drive, query) {
       body: JSON.stringify({ q: query }),
       signal: controller.signal,
     });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (!res.ok) {
+      const err = new Error('HTTP ' + res.status);
+      err.status = res.status;
+      throw err;
+    }
     const data = await res.json();
     const files = data && data.data && Array.isArray(data.data.files) ? data.data.files : [];
     return files;
@@ -296,7 +308,7 @@ async function searchPair(pair, drive, query) {
   }
 }
 
-async function getStreams(tmdbId, mediaType, season, episode, opts) {
+async function getStreamsInner(tmdbId, mediaType, season, episode, opts) {
   const o = opts || {};
   const title = String(o.title || '').trim();
   if (!title) return [];
@@ -332,11 +344,13 @@ async function getStreams(tmdbId, mediaType, season, episode, opts) {
   // repetir no outro par só queimaria banda.
   let files = null;
   let pairUsed = null;
+  let saw429 = false;
   const startedAt = Date.now();
   for (const pair of PAIRS) {
     const results = await Promise.allSettled(
       queries.map((q) => searchPair(pair, drive, q)));
     const ok = results.filter((r) => r.status === 'fulfilled');
+    if (results.some((r) => r.status === 'rejected' && is429(r.reason))) saw429 = true;
     if (!ok.length) {
       // Worker lento (timeout) não melhora trocando de par — os
       // dois são o mesmo backend. Fallback só p/ falha rápida
@@ -348,7 +362,12 @@ async function getStreams(tmdbId, mediaType, season, episode, opts) {
     files = ok.flatMap((r) => r.value);
     break;
   }
-  if (!files) throw new Error('AnimeZeY: buscas falharam nos dois pares');
+  if (!files) {
+    const err = new Error('AnimeZeY: buscas falharam nos dois pares' +
+      (saw429 ? ' (429)' : ''));
+    if (saw429) err.status = 429;
+    throw err;
+  }
 
   const seen = new Set();
   const candidates = [];
@@ -430,4 +449,68 @@ async function getStreams(tmdbId, mediaType, season, episode, opts) {
   });
 }
 
-module.exports = { getStreams, _test: { titleMatches, titleVariants } };
+
+// --- Circuit breaker 429 (v0.9.58, estilo FSHD v0.9.27) ---------
+const BREAKER_PAUSE_MS = 10 * 60 * 1000; // 10 min sem chamar os workers
+const breaker = { openUntil: 0, probing: false, lastSkipLogAt: 0 };
+
+function is429(err) {
+  return !!err && (err.status === 429 || /\b429\b/.test(String(err.message || '')));
+}
+
+function breakerGate() {
+  const now = Date.now();
+  if (now < breaker.openUntil) {
+    if (now - breaker.lastSkipLogAt > 60 * 1000) {
+      breaker.lastSkipLogAt = now;
+      console.log('[AnimeZeY] breaker aberto (429), pulando sem rede por mais ' +
+        Math.ceil((breaker.openUntil - now) / 1000) + 's');
+    }
+    return { allowed: false, probe: false };
+  }
+  if (breaker.openUntil > 0) {
+    if (breaker.probing) return { allowed: false, probe: false };
+    breaker.probing = true;
+    console.log('[AnimeZeY] breaker meia-aberto: chamada de prova');
+    return { allowed: true, probe: true };
+  }
+  return { allowed: true, probe: false };
+}
+
+function breakerTrip() {
+  const wasOpen = Date.now() < breaker.openUntil;
+  breaker.openUntil = Date.now() + BREAKER_PAUSE_MS;
+  breaker.probing = false;
+  if (!wasOpen) {
+    console.log('[AnimeZeY] breaker ABERTO: 429 dos workers, pausa de ' +
+      (BREAKER_PAUSE_MS / 60000) + ' min sem buscar');
+  }
+}
+
+function breakerSuccess(wasProbe) {
+  if (wasProbe) console.log('[AnimeZeY] breaker FECHADO: prova passou sem 429');
+  breaker.openUntil = 0;
+  breaker.probing = false;
+}
+
+// Prova falhou por outro motivo (rede/5xx/timeout): não fecha nem
+// reabre — libera a próxima chamada p/ provar de novo.
+function breakerReleaseProbe() {
+  breaker.probing = false;
+}
+
+async function getStreams(tmdbId, mediaType, season, episode, opts) {
+  const gate = breakerGate();
+  if (!gate.allowed) return [];
+  try {
+    const streams = await getStreamsInner(tmdbId, mediaType, season, episode, opts);
+    breakerSuccess(gate.probe);
+    return streams;
+  } catch (err) {
+    if (is429(err)) breakerTrip();
+    else if (gate.probe) breakerReleaseProbe();
+    throw err;
+  }
+}
+
+module.exports = { getStreams, _test: { titleMatches, titleVariants, breaker, is429 } };

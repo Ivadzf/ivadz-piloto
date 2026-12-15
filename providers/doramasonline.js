@@ -19,7 +19,7 @@
 //       "legendas": [{url, label} x15]}. As 3 mídias são HLS (.m3u8 com
 //      token `hdnts`, ~7 dias) e os segmentos usam token `hdntl` (~40 h).
 //   6. Master validado (#EXTM3U) e a qualidade lida do SPS H.264 do 1º
-//      segmento (lib/h264.js, Range de 64 KB) — SD=720p, LD=540p, FD=360p
+//      segmento (lib/h264.js, Range de 16 KB (v0.9.58; era 64 KB)) — SD=720p, LD=540p, FD=360p
 //      no controle (o rótulo do CDN NÃO é a resolução: "SD" é 720p).
 //   7. HLS pelo proxy do addon (lib/proxy.js, provider 'doramasonline'),
 //      como o FSHD/Pomfy — o segmento exige UA de navegador (sem UA dá
@@ -148,7 +148,7 @@ function fixEmbedUrl(u) {
   return String(u || '').replace(/^hhttps:\/\//i, 'https://');
 }
 
-// Qualidade pela altura do SPS do 1º segmento (Range de 64 KB).
+// Qualidade pela altura do SPS do 1º segmento (Range de 16 KB (v0.9.58; era 64 KB)).
 function qualityFromHeight(h) {
   if (!h || h <= 0) return 'Auto';
   if (h >= 2160) return '2160p';
@@ -182,12 +182,12 @@ async function probeQuality(masterUrl, referer, cacheKey) {
     if (!mres.ok || !master.startsWith('#EXTM3U')) return { quality: 'Auto', segments: 0, masterOk: false };
     const segLines = master.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#') && /\.ts(\?|$)/i.test(l));
     if (!segLines.length) return { quality: 'Auto', segments: 0, masterOk: true };
-    // v0.9.23: qualidade já conhecida — pula o Range de 64 KB (banda).
+    // v0.9.23: qualidade já conhecida — pula o Range de 16 KB (v0.9.58; era 64 KB) (banda).
     const cachedQuality = cacheKey ? probeCache.get(cacheKey) : null;
     if (cachedQuality) return { quality: cachedQuality, segments: segLines.length, masterOk: true };
     const firstSeg = new URL(segLines[0], masterUrl).toString();
     const sres = await fetchTimeout(firstSeg, {
-      headers: { 'User-Agent': UA, Referer: masterUrl, Range: 'bytes=0-65535' },
+      headers: { 'User-Agent': UA, Referer: masterUrl, Range: 'bytes=0-16383' }, // v0.9.58 banda: era 64 KB; SPS fica nos 1os pacotes TS
     });
     if (!sres.ok && sres.status !== 206) return { quality: 'Auto', segments: segLines.length, masterOk: true };
     const buf = Buffer.from(await sres.arrayBuffer());

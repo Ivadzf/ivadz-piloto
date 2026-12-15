@@ -77,6 +77,14 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.58: cortes de banda aprovados pelo Davi (2026-12-15,
+// "tudo, inclusive brstream"): Cinegratis DESATIVADO (familia
+// brstream duplicada — fica VisionCine, casamento por IMDb e
+// forte em serie/anime, + CineAgora, mais barato e com variantes
+// de qualidade/Dual; Cinegratis era o mais caro do trio,
+// ~148 KB/titulo, busca por titulo e so duplicava nos controles);
+// probe de segmento TopFlix/DoramaOnline 64->16 KB; breaker de
+// 429 no AnimeZeY estilo FSHD (pausa 10 min, 1 prova).
 // v0.9.57: pacote de banda 2 (Render 2,75 GB/5 em 2026-12-15,
 // +450 MB em ~13 h; Service-Initiated e o vilao: ~0,6-1 MB fio
 // por titulo novo). TTL 60->180 min nos estaveis, PrimeFlix 6 h
@@ -365,7 +373,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.57',
+  version: '0.9.58',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -430,6 +438,10 @@ const DISABLED_PROVIDERS = new Set([
   'MovieBox', 'BRFlix', 'RedeFlix', 'PobreFlixDirect',
   'FilmeFlix', 'Pomfy', 'Kairou', 'HypeFlixVIP', 'Streamberry',
   'MegaFilmesHD50', 'MegaEmbed', 'CNVS', 'RedeCanaisBuilders',
+  // v0.9.58 (banda, go do Davi): Cinegratis redundante na familia
+  // brstream (VisionCine + CineAgora cobrem; ver cabecalho).
+  // Codigo intacto — reativa tirando daqui.
+  'Cinegratis',
 ]);
 // v0.9.23: cache POR PROVIDER (substitui o cache compartilhado da base):
 // "<Provider>:<type>:<id>" -> { at, streams } (streams já normalizadas).

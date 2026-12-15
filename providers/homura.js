@@ -4,10 +4,21 @@
 // Homura Play / Play Animes TV — mesma base), anime/donghua +
 // dorama. Análise e probe na Render aprovados em 2026-12-15
 // (APPS-ANIME-2026-12-15-ANALISE.md): ~8,5 mil títulos (820
-// dorama), dub/leg explícito, MP4 720p direto Range 206 sem
+// dorama), dub/leg explícito, MP4 direto Range 206 sem
 // Referer, assinatura ~4 h NÃO presa a IP (cross-IP provado:
-// URL gerada na Render tocou da VM). Ganho é cobertura, não
-// qualidade (teto 720p igual AnimesOnline/Otakulogia/Animy).
+// URL gerada na Render tocou da VM).
+//
+// QUALIDADE (correção v0.9.61, Davi no celular 2026-12-15):
+// a API NÃO declara qualidade em nenhuma rota (lista/episódios/
+// stream conferidos campo a campo) e o teto NÃO é 720p — o
+// rótulo fixo 720p da v0.9.60 veio das amostras antigas
+// (Kimetsu/Jujutsu/Round 6 = 1280×720), mas títulos recentes
+// são majoritariamente 1920×1080 e mistura por faixa (ex.
+// Gachiakuta E1 dublado 1080p, legendado 720p; BLEACH TYBW
+// invertido). Qualidade é MEDIDA por episódio via probe MP4
+// barato (ver probeQuality): ~6–8 KB de Range, cache 24 h por
+// episodeId no probecache. Probe falhou = cartão sem qualidade
+// (nunca chutar 720p/1080p).
 //
 // EXCEÇÃO aprovada pelo Davi em 2026-12-15 (modelo Carnaval/
 // GoodVideos): a API só responde com o Bearer estático embutido
@@ -62,8 +73,7 @@
 // ko/zh/ja/th (dorama/donghua); desconhecido roda, outro idioma
 // conhecido retorna [] sem rede — sem isso toda lista de série
 // pagaria o índice. ÁUDIO pelas listas subbed/dubbed explícitas
-// (Legendado hardsub presumido, sem faixa de legenda). QUALIDADE
-// 720p real provada (1280×720 H.264+AAC nas amostras).
+// (Legendado hardsub presumido, sem faixa de legenda).
 //
 // BANDA (Render, teto 5 GB/mês): índice singleton lazy TTL 6 h
 // com ETag (304 = 0 B), stale em erro, mapa mínimo em memória.
@@ -72,13 +82,15 @@
 // fetchguard corta corpo em 4 MB e a carga compartilhada não
 // pode morrer no deadline de um job. Episódios em cache slim
 // (só número->id) TTL 1 h, teto 50 entradas (One Piece:
-// 298 KB decodificado viram dois mapas). Sem validação de mídia
-// por request (Range só no probe/teste).
+// 298 KB decodificado viram dois mapas). Probe de qualidade:
+// 2 Range curtos (4 KB + 2 KB) por episódio, cache 24 h —
+// ~12 KB/título frio, zero no quente.
 // Falha transitória (rede/timeout/403/429/5xx) LANÇA p/ não
 // cachear vazio; sem match/episódio/stream 404 é [] legítimo.
 
 const https = require('node:https');
 const zlib = require('node:zlib');
+const probeCache = require('../lib/probecache');
 
 const BASE = 'https://animes-api-v6.homura.online';
 // Constante do protocolo do app oficial (exceção aprovada — ver topo).
@@ -342,6 +354,163 @@ async function resolveStream(episodeId) {
   return null;
 }
 
+// --- Probe de qualidade MP4 (v0.9.61) ---
+// A API não declara qualidade e ela varia por episódio/faixa
+// (720p no catálogo antigo, 1080p majoritário nos recentes).
+// Medição barata pela estrutura de boxes do MP4, sem baixar o
+// moov inteiro (0,5–1,3 MB — as tabelas de samples inflam):
+//   1. Range 0–4095: acha o moov (faststart: logo após o ftyp;
+//      moov no fim: offset = fim do mdat, pelo tamanho do box).
+//   2. Percorre os filhos do moov pelos tamanhos dos headers
+//      (pula o trak de áudio, que vem primeiro e tem ~140 KB+
+//      de tabelas) e lê 2 KB do início de cada trak até achar
+//      o stsd de vídeo (avc1/hvc1/...): width/height do
+//      VisualSampleEntry. tkhd é fallback (nos arquivos antigos
+//      width/height do tkhd vêm zerados).
+// Custo medido: 2 requests, 6–8 KB por episódio; cache 24 h
+// por episodeId (probecache). Falha = null (cartão sem
+// qualidade), nunca derruba a stream.
+const PROBE_TIMEOUT_MS = 4000;
+
+function qualityFromDims(w, h) {
+  if (!w || !h) return null;
+  if (w >= 3840 || h >= 2160) return '2160p';
+  if (w >= 2560 || h >= 1440) return '1440p';
+  if (w >= 1920 || h >= 1040) return '1080p'; // 1920×1032 crop = 1080p
+  if (w >= 1280 || h >= 700) return '720p';
+  if (w >= 854 || h >= 460) return '480p';
+  if (w >= 640 || h >= 340) return '360p';
+  return '240p';
+}
+
+async function fetchRange(url, start, end) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': UA, Range: 'bytes=' + start + '-' + end },
+      signal: controller.signal,
+    });
+    if (res.status !== 206 && res.status !== 200) {
+      throw new Error('Homura probe HTTP ' + res.status);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    const cr = res.headers.get('content-range') || '';
+    const total = cr.includes('/') ? Number(cr.split('/')[1]) : null;
+    return { buf, total: Number.isFinite(total) ? total : null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function boxAt(buf, off) {
+  if (off < 0 || off + 8 > buf.length) return null;
+  let size = buf.readUInt32BE(off);
+  const type = buf.toString('ascii', off + 4, off + 8);
+  let hdr = 8;
+  if (size === 1) { // largesize 64-bit
+    if (off + 16 > buf.length) return null;
+    size = Number(buf.readBigUInt64BE(off + 8));
+    hdr = 16;
+  } else if (size === 0) {
+    size = buf.length - off; // até o fim (só faz sentido no mdat final)
+  }
+  if (size < hdr) return null;
+  return { type, size, hdr, start: off };
+}
+
+// Dimensões do stsd de vídeo (ou tkhd) num chunk do início de um trak.
+function dimsInTrakChunk(buf) {
+  let i = -1;
+  while ((i = buf.indexOf('stsd', i + 1)) >= 0) {
+    const entryOff = i + 4 + 4 + 4; // type + version/flags + entry_count
+    if (entryOff + 40 > buf.length) continue;
+    const etype = buf.toString('ascii', entryOff + 4, entryOff + 8);
+    if (['avc1', 'hvc1', 'hev1', 'mp4v', 'av01', 'vp09'].includes(etype)) {
+      // VisualSampleEntry: width/height após reserved+dataref+
+      // pre_defined+reserved+pre_defined[3] (24 B do corpo).
+      const w = buf.readUInt16BE(entryOff + 32);
+      const h = buf.readUInt16BE(entryOff + 34);
+      if (w > 0 && h > 0) return { w, h };
+    }
+  }
+  i = -1;
+  while ((i = buf.indexOf('tkhd', i + 1)) >= 0) {
+    const start = i - 4;
+    if (start < 0) continue;
+    const size = buf.readUInt32BE(start);
+    if (size >= 32 && start + size <= buf.length) {
+      const w = buf.readUInt32BE(start + size - 8) / 65536;
+      const h = buf.readUInt32BE(start + size - 4) / 65536;
+      if (w > 0 && h > 0) return { w, h };
+    }
+  }
+  return null;
+}
+
+async function probeQuality(url, episodeId) {
+  const cacheKey = 'homura:' + episodeId;
+  const cached = probeCache.get(cacheKey);
+  if (cached) return cached;
+  try {
+    const head = await fetchRange(url, 0, 4095);
+    // Boxes de topo: ftyp, [free], moov (faststart) ou mdat (moov no fim).
+    let moovStart = null;
+    let off = 0;
+    while (off + 8 <= head.buf.length) {
+      const b = boxAt(head.buf, off);
+      if (!b) break;
+      if (b.type === 'moov') { moovStart = off; break; }
+      off += b.size;
+      if (off >= 4096) { moovStart = off; break; } // próximo box = moov
+    }
+    if (moovStart == null) return null;
+    let moovBuf = head.buf;
+    let moovBase = 0;
+    if (moovStart >= 4096) {
+      const end = head.total ? Math.min(head.total - 1, moovStart + 4095)
+        : moovStart + 4095;
+      const m = await fetchRange(url, moovStart, end);
+      moovBuf = m.buf;
+      moovBase = moovStart;
+      if (moovBuf.toString('ascii', 4, 8) !== 'moov') return null;
+    }
+    const moovBox = boxAt(moovBuf, moovStart - moovBase);
+    if (!moovBox) return null;
+    const moovEnd = moovStart + moovBox.size;
+    let childAbs = moovStart + moovBox.hdr;
+    let traks = 0;
+    for (let guard = 0; guard < 8 && childAbs < moovEnd; guard++) {
+      let chunk = moovBuf;
+      let chunkBase = moovBase;
+      const rel = childAbs - moovBase;
+      if (rel < 0 || rel + 2048 > moovBuf.length) {
+        const c = await fetchRange(url, childAbs, childAbs + 2047);
+        chunk = c.buf;
+        chunkBase = childAbs;
+      }
+      const b = boxAt(chunk, childAbs - chunkBase);
+      if (!b) break;
+      if (b.type === 'trak') {
+        traks++;
+        const dims = dimsInTrakChunk(chunk.subarray(childAbs - chunkBase));
+        const quality = dims && qualityFromDims(dims.w, dims.h);
+        if (quality) {
+          probeCache.set(cacheKey, quality);
+          return quality;
+        }
+        if (traks >= 3) break;
+      }
+      childAbs += b.size;
+    }
+    return null;
+  } catch (err) {
+    console.error('[homura] probe de qualidade falhou ep ' + episodeId +
+      ': ' + (err && err.message ? err.message : err));
+    return null;
+  }
+}
+
 // Candidatos ordenados p/ (temporada, info). kind: 0 exato,
 // 1 base sem marcador, 2 arco (base antes do ":").
 function candidates(index, season, info) {
@@ -407,7 +576,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   const cands = candidates(index, season, info).slice(0, MAX_CANDIDATES);
   if (!cands.length) return [];
 
-  const found = {}; // 'Dublado' | 'Legendado' -> url
+  const found = {}; // 'Dublado' | 'Legendado' -> { url, epId }
   let lastError = null;
   for (const { entry } of cands) {
     if (found.Dublado && found.Legendado) break;
@@ -429,14 +598,21 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     const settled = await Promise.allSettled(
       jobs.map(([, epId]) => resolveStream(epId)));
     settled.forEach((r, i) => {
-      if (r.status === 'fulfilled' && r.value) found[jobs[i][0]] = r.value;
-      else if (r.status === 'rejected') lastError = r.reason;
+      if (r.status === 'fulfilled' && r.value) {
+        found[jobs[i][0]] = { url: r.value, epId: jobs[i][1] };
+      } else if (r.status === 'rejected') lastError = r.reason;
     });
   }
-  const out = [];
-  for (const title of ['Dublado', 'Legendado']) {
-    if (found[title]) out.push({ title, url: found[title], quality: '720p' });
-  }
+  // Qualidade medida por episódio (v0.9.61): probe MP4 barato
+  // em paralelo, cache 24 h. Falha = sem quality (cartão limpo).
+  const titles = ['Dublado', 'Legendado'].filter((t) => found[t]);
+  const qualities = await Promise.all(
+    titles.map((t) => probeQuality(found[t].url, found[t].epId)));
+  const out = titles.map((title, i) => ({
+    title,
+    url: found[title].url,
+    ...(qualities[i] ? { quality: qualities[i] } : {}),
+  }));
   if (!out.length && lastError) throw lastError; // transitório
   return out;
 }

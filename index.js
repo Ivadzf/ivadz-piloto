@@ -77,6 +77,12 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.61: qualidade Homura medida por episodio (Davi celular
+// 2026-12-15: tudo marcava 720p, maioria recente e 1080p, ex.
+// Gachiakuta E1 dublado). API nao declara qualidade; rotulo
+// fixo 720p da v0.9.60 saiu. Probe MP4 barato (boxes moov/trak/
+// stsd via Range, 6-8 KB/episodio, cache probecache 24h por
+// episodeId); falha = cartao sem qualidade.
 // v0.9.60: Homura + BetterAnime portados (go Davi 2026-12-15,
 // excecao Bearer Homura aprovada; probes Render passaram,
 // cross-IP ok — APPS-ANIME-2026-12-15-ANALISE.md). Homura:
@@ -389,7 +395,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.60',
+  version: '0.9.61',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -821,7 +827,8 @@ function buildAddon() {
       // AnimeZeY (v0.9.52): índice Drive/Workers, MKV direto até
       // 2160p dual, casamento título/ano/SxxExx rigoroso.
       { name: 'AnimeZeY', fresh: true, run: () => animezey.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
-      // Homura (v0.9.60): anime+dorama 720p dub+leg, indice
+      // Homura (v0.9.60): anime+dorama dub+leg (qualidade
+      // medida por episodio desde v0.9.61), indice
       // singleton; gate ja/ko/zh/th (dorama junto).
       { name: 'Homura', fresh: true, run: gate(['ja', 'ko', 'zh', 'th'], () => homura.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
       // BetterAnime (v0.9.60): anime 720p dub+leg via Blogspot/

@@ -191,3 +191,24 @@ Player2→Blogspot tokens cache 24h→video.g fresco itag22;
 na stream; AOTV não toca até fix proxyHeaders), breaker 429
 Blogspot, caches busca/episódios 6h. Gates: Homura ja/ko/zh/th,
 BetterAnime ja.
+
+## Correção qualidade Homura v0.9.61 (2026-12-15, Davi no celular)
+
+Davi: tudo marcava 720p, maioria é 1080p (ex. Gachiakuta T1E1
+dublado). Conferido: a API Homura **não declara qualidade** em
+nenhuma rota (lista/episódios/stream, campo a campo). O teto
+720p da análise veio das amostras antigas — Kimetsu, Jujutsu e
+Round 6 E1 dub+leg são mesmo 1280×720 (ffprobe). Títulos
+recentes são majoritariamente 1920×1080 e mistura por faixa:
+Gachiakuta E1 dub 1080p/leg 720p; amostra de 10 recentes
+(2025/2026, mais vistos) + dorama: 17/21 faixas 1080p, resto
+720p (incl. BLEACH TYBW dub 720p/leg 1080p).
+
+Correção: qualidade **medida por episódio** via probe MP4
+barato — Range 0–4095 acha o moov (faststart ou fim do mdat),
+percorre filhos do moov pelos tamanhos de header pulando o
+trak de áudio (~140 KB+ de tabelas) e lê 2 KB do trak de vídeo
+p/ o stsd (avc1 width/height; tkhd fallback, zerado nos
+arquivos antigos). Custo medido: 2 requests, 6–8 KB/episódio,
+cache probecache 24h por episodeId. Falha do probe = cartão
+sem qualidade (nunca chutar). Rótulo fixo 720p removido.

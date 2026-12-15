@@ -741,11 +741,18 @@ const filaListas = [];
 // background) e nao ocupa a fila alem de 24 — capacidade
 // reservada p/ quem esta esperando na tela.
 const MAX_FILA_BACKGROUND = 24;
+// Refresh SWR ocupa no maximo 1 das 4 vagas: as outras ficam
+// p/ titulo frio de usuario (checker/Nuvio nao espera refresh
+// de titulo que ja serviu stale).
+const MAX_BACKGROUND_SIMULTANEOS = 1;
+let listasBackgroundRodando = 0;
 function adquirirVagaLista(key, opts) {
   const baixaPrioridade = !!(opts && opts.baixaPrioridade);
   const background = !!(opts && opts.background);
-  if (listasRodando < MAX_LISTAS_SIMULTANEAS) {
+  if (listasRodando < MAX_LISTAS_SIMULTANEAS &&
+      (!background || listasBackgroundRodando < MAX_BACKGROUND_SIMULTANEOS)) {
     listasRodando++;
+    if (background) listasBackgroundRodando++;
     return Promise.resolve({ ok: true, waitMs: 0, queued: false });
   }
   // v0.9.63: legenda nao compete com stream sob carga — sem vaga
@@ -781,10 +788,18 @@ function adquirirVagaLista(key, opts) {
   });
 }
 
-function liberarVagaLista() {
-  const proximo = filaListas.shift();
-  if (proximo) {
+function liberarVagaLista(opts) {
+  if (opts && opts.background && listasBackgroundRodando > 0) {
+    listasBackgroundRodando--;
+  }
+  // Primeiro elegivel da fila: usuario sempre; background so
+  // se nenhum refresh estiver rodando (reserva de vagas).
+  const i = filaListas.findIndex((item) =>
+    !item.background || listasBackgroundRodando < MAX_BACKGROUND_SIMULTANEOS);
+  if (i >= 0) {
+    const proximo = filaListas.splice(i, 1)[0];
     clearTimeout(proximo.timer);
+    if (proximo.background) listasBackgroundRodando++;
     // vaga passa direto p/ quem esperava
     proximo.resolve({ ok: true, waitMs: Date.now() - proximo.queuedAt, queued: true });
   } else {
@@ -835,7 +850,7 @@ function buildAddon() {
   // quase completo (>=80% de cobertura), ou parcial com >=8
   // providers sob carga. Fora disso devolve null e o caminho
   // normal computa (frescos sao hit barato dentro do compute).
-  function inspectCachedList(type, id, imdbId, season, episode) {
+  function inspectCachedList(type, id, imdbId, season, episode, opts) {
     const key = type + ':' + id;
     const metaHit = metaCache.get(type + ':' + imdbId);
     if (!metaHit || Date.now() - metaHit.at >= META_STALE_TTL_MS) return null;
@@ -859,14 +874,20 @@ function buildAddon() {
           const remaining = (hit.staleUntil || (hit.at + hit.ttl)) - now;
           if (remaining < minStaleRemainingMs) minStaleRemainingMs = remaining;
         }
-      } else if (hit.streams.length && now < (hit.staleUntil || 0)) {
+      } else if (now < (hit.staleUntil || 0) &&
+          (hit.streams.length || hit.empty)) {
+        // Vazio conhecido tambem conta cobertura (provider nao
+        // tinha o titulo ha pouco); erro nao conta — ausencia
+        // nao foi provada. Refresh em background revalida.
         stale++;
         usable++;
         cachedStreams.push(...hit.streams);
         const age = now - hit.at;
         if (age > oldestStaleAgeMs) oldestStaleAgeMs = age;
-        const remaining = hit.staleUntil - now;
-        if (remaining < minStaleRemainingMs) minStaleRemainingMs = remaining;
+        if (hit.streams.length) {
+          const remaining = hit.staleUntil - now;
+          if (remaining < minStaleRemainingMs) minStaleRemainingMs = remaining;
+        }
       }
     }
     if (!cachedStreams.length) return null;
@@ -874,7 +895,10 @@ function buildAddon() {
     const completeFresh = usable === applicable.length && stale === 0;
     const underLoad = listasRodando >= MAX_LISTAS_SIMULTANEAS || filaListas.length > 0;
     const serveNow = completeFresh || coverage >= 0.8 ||
-      (underLoad && usable >= 8);
+      (underLoad && usable >= 8) ||
+      // Sem vaga (fila cheia/timeout): parcial qualquer com
+      // stream e melhor que vazio p/ quem esperou.
+      !!(opts && opts.forcePartial);
     if (!serveNow) return null;
     const needsRefresh = stale > 0 || usable < applicable.length;
     // cacheMaxAge (v0.9.65): fresco completo ate 480 s (abaixo
@@ -929,7 +953,7 @@ function buildAddon() {
           (err && err.message ? err.message : err));
         return { streams: [], cacheMaxAge: 60 };
       } finally {
-        liberarVagaLista();
+        liberarVagaLista({ background: true });
       }
     })();
     inflight.set(key, promise);
@@ -1029,8 +1053,12 @@ function buildAddon() {
           at,
           streams: normalized,
           ttl: normalized.length ? ttl : EMPTY_TTL_MS,
+          // Vazio conhecido: cobertura SWR por +45 min apos o
+          // TTL (refresh revalida em background).
+          empty: normalized.length === 0,
           staleUntil: normalized.length
-            ? at + ttl + providerStaleGraceMs(job.name) : at,
+            ? at + ttl + providerStaleGraceMs(job.name)
+            : at + EMPTY_TTL_MS + 45 * MIN,
         }, PROVIDER_CACHE_MAX);
         return normalized.slice();
       } catch (err) {
@@ -1259,7 +1287,19 @@ function buildAddon() {
     const promise = (async () => {
       const vaga = await adquirirVagaLista(key, opts);
       if (!vaga.ok) {
-        console.log('[stream] ' + key + ': sem vaga fila=' + vaga.waitMs + 'ms exec=0ms');
+        const parcial = inspectCachedList(type, id, imdbId, season, episode,
+          { forcePartial: true });
+        console.log('[stream] ' + key + ': sem vaga fila=' + vaga.waitMs +
+          'ms exec=0ms' + (parcial
+            ? ' parcial=' + parcial.streams.length + ' streams (' +
+              parcial.usable + '/' + parcial.applicable + ' providers)' : ''));
+        if (parcial) {
+          if (parcial.needsRefresh) {
+            scheduleBackgroundRefresh(type, id, imdbId, season, episode);
+          }
+          return finalizeStreams(parcial.streams, parcial.display, key,
+            Date.now(), { cacheMaxAge: 60, label: 'parcial sem vaga' });
+        }
         return { streams: [], cacheMaxAge: 60 };
       }
       const execStarted = Date.now();

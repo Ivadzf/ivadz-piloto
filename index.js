@@ -77,6 +77,10 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.52: AnimeZeY (índice Drive via Workers — MKV direto até
+// 2160p HEVC dual, filme/série/anime/dorama/novela PT; análise +
+// probe Render aprovados e go do Davi em 2026-12-14 — ver
+// providers/animezey.js). Cache 15 min (TTL do expiry desconhecido).
 // v0.9.51: LikePlay rotulado 720p — qualidade confirmada pelo
 // Davi no celular nos dois testes (2026-12-14); era quality vazio
 // (a fonte não declara resolução). Só o cartão muda.
@@ -318,6 +322,7 @@ const animy = require('./providers/animy');
 const novelasflix = require('./providers/novelasflix');
 const zayro = require('./providers/zayro');
 const likeplay = require('./providers/likeplay');
+const animezey = require('./providers/animezey');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 
@@ -331,7 +336,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.51',
+  version: '0.9.52',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -435,7 +440,7 @@ const MIN = 60 * 1000;
 const PROVIDER_TTL_MS = {
   WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 5 * MIN,
   TopFilmes: 10 * MIN, Seudorama: 60 * MIN, OnePlayer: 60 * MIN,
-  Seekee: 60 * MIN, Carnaval: 60 * MIN, VisionCine: 5 * MIN, frameXTV: 60 * MIN, PtFilmes: 60 * MIN, GoodVideos: 60 * MIN, ZappTV: 60 * MIN, AnimesOnline: 60 * MIN, Otakulogia: 60 * MIN, Animy: 60 * MIN, NovelasFlix: 5 * MIN, ZAYRO: 30 * MIN, LikePlay: 60 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
+  Seekee: 60 * MIN, Carnaval: 60 * MIN, VisionCine: 5 * MIN, frameXTV: 60 * MIN, PtFilmes: 60 * MIN, GoodVideos: 60 * MIN, ZappTV: 60 * MIN, AnimesOnline: 60 * MIN, Otakulogia: 60 * MIN, Animy: 60 * MIN, NovelasFlix: 5 * MIN, ZAYRO: 30 * MIN, LikePlay: 60 * MIN, AnimeZeY: 15 * MIN, TopFlix: 60 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 60 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
@@ -743,6 +748,9 @@ function buildAddon() {
       // LikePlay (v0.9.50): índice público 30.676 títulos ->
       // MP4 direto dub+leg, sem qualidade declarada.
       { name: 'LikePlay', fresh: true, run: () => likeplay.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // AnimeZeY (v0.9.52): índice Drive/Workers, MKV direto até
+      // 2160p dual, casamento título/ano/SxxExx rigoroso.
+      { name: 'AnimeZeY', fresh: true, run: () => animezey.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name));
     const allResults = await runJobs(cacheJobs.concat(makeFreshJobs()));
     const allStreams = allResults.flat();

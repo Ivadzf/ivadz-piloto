@@ -460,6 +460,7 @@ const animezey = require('./providers/animezey');
 const homura = require('./providers/homura');
 const betteranime = require('./providers/betteranime');
 const animesfhd = require('./providers/animesfhd');
+const multicanais = require('./providers/multicanais');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
@@ -473,6 +474,10 @@ installFetchGuard();
 if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY;
 
 
+// v0.9.71: multicanaishd TV complementar (go Davi 2026-12-16;
+// probe Render 4/4 cross-IP — providers/multicanais.js). Mesmo
+// catalogo, dedupe por nome normalizado (2 streams no mesmo
+// meta), categorias nas 13 fileiras, resolve-on-play.
 // v0.9.70: AnimesFHD portado (go Davi 2026-12-16; probe Render
 // passou, 720p medido, dub+leg explicito — providers/animesfhd.js).
 // v0.9.69: TV por categorias (ideia do servidor Discord).
@@ -508,7 +513,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.70',
+  version: '0.9.71',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -1678,17 +1683,59 @@ function buildAddon() {
     if (tvListCache && Date.now() - tvListCache.at < TV_LIST_TTL_MS) return tvListCache;
     if (!tvListPromise) {
       tvListPromise = (async () => {
-        const { categories, channels } = await withDeadline(20000, () => zapptv.getLiveChannels());
+        // ZappTV + multicanais (v0.9.71) em paralelo; uma fonte
+        // fora nao derruba a outra.
+        const [zapp, mc] = await Promise.allSettled([
+          withDeadline(20000, () => zapptv.getLiveChannels()),
+          withDeadline(20000, () => multicanais.getChannels()),
+        ]);
+        if (zapp.status === 'rejected' && mc.status === 'rejected') {
+          throw zapp.reason;
+        }
+        const categories = zapp.status === 'fulfilled' ? zapp.value.categories : [];
+        const channels = zapp.status === 'fulfilled' ? zapp.value.channels : [];
+        // Dedupe por nome normalizado: canal nos dois vira um
+        // meta so, com a linha do multicanais como alternativa
+        // no play (mcSlug). So-multicanais entra com id mc-<slug>.
+        const chaveCanal = (nome) => normalizeText(nome)
+          .replace(/[^a-z0-9]/g, '').replace(/hd$/, '');
+        const porNome = new Map(channels.map((c) => [chaveCanal(c.name), c]));
+        let mcNovos = 0;
+        let mcFundidos = 0;
+        if (mc.status === 'fulfilled') {
+          for (const c of mc.value) {
+            const existente = porNome.get(chaveCanal(c.name));
+            if (existente) {
+              if (!existente.mcSlug) existente.mcSlug = c.slug;
+              for (const cat of c.categories) {
+                if (!existente.categories.includes(cat)) existente.categories.push(cat);
+              }
+              mcFundidos += 1;
+            } else {
+              const novo = {
+                id: 'mc-' + c.slug, name: c.name, logo: c.logo,
+                number: null, categories: c.categories, mcSlug: c.slug,
+              };
+              channels.push(novo);
+              porNome.set(chaveCanal(c.name), novo);
+              mcNovos += 1;
+            }
+          }
+        } else {
+          console.error('[tv] multicanais lista falhou: ' +
+            (mc.reason && mc.reason.message ? mc.reason.message : mc.reason));
+        }
         // Ordem de guia de TV: número do canal, depois nome.
         channels.sort((a, b) =>
           ((a.number || 99999) - (b.number || 99999)) ||
           a.name.localeCompare(b.name, 'pt-BR'));
         tvListCache = {
           at: Date.now(), categories, channels,
-          byId: new Map(channels.map((c) => [c.id, c])),
+          byId: new Map(channels.map((c) => [String(c.id), c])),
         };
         console.log('[tv] lista atualizada: ' + channels.length + ' canais, ' +
-          categories.length + ' categorias');
+          categories.length + ' categorias (multicanais: +' + mcNovos +
+          ' novos, ' + mcFundidos + ' fundidos)');
         return tvListCache;
       })().finally(() => { tvListPromise = null; });
     }
@@ -1752,7 +1799,7 @@ function buildAddon() {
   });
 
   builder.defineMetaHandler(async ({ type, id }) => {
-    const m = /^kc-tv:(\d+)$/.exec(String(id || ''));
+    const m = /^kc-tv:(\d+|mc-[a-z0-9-]+)$/.exec(String(id || ''));
     if (type !== 'tv' || !m) {
       // 404 limpo via noHandler do SDK (next -> 404), sem o
       // stack trace que o throw comum imprimia no log (v0.9.66).
@@ -1770,6 +1817,10 @@ function buildAddon() {
     let name = channel && channel.name;
     let logo = channel && channel.logo;
     let nowFromPlayback = null;
+    if (!name && channelId.startsWith('mc-')) {
+      // Canal so-multicanais sem lista em cache: nome do slug.
+      name = channelId.slice(3).replace(/-/g, ' ');
+    }
     if (!name) {
       const play = await withDeadline(12000, () => zapptv.getLivePlayback(channelId))
         .catch(() => null);
@@ -1784,7 +1835,7 @@ function buildAddon() {
       logo = play.logo;
       nowFromPlayback = play.now;
     }
-    const programs = await getTvEpg(channelId);
+    const programs = /^\d+$/.test(channelId) ? await getTvEpg(channelId) : [];
     const nowEpoch = Math.floor(Date.now() / 1000);
     const current = programs.find((p) => p.start <= nowEpoch && nowEpoch < p.end) ||
       nowFromPlayback;
@@ -1859,19 +1910,45 @@ function buildAddon() {
   };
 
   async function tvStreams(id) {
-    const m = /^kc-tv:(\d+)$/.exec(String(id || ''));
+    const m = /^kc-tv:(\d+|mc-[a-z0-9-]+)$/.exec(String(id || ''));
     if (!m) return { streams: [] };
     const started = Date.now();
-    let play;
-    try {
-      play = await withDeadline(15000, () => zapptv.getLivePlayback(m[1]));
-    } catch (err) {
-      console.error('[tv] playback ' + id + ' falhou: ' +
-        (err && err.message ? err.message : err));
-      return { streams: [] };
-    }
+    const channelId = m[1];
+    // Canal da lista diz se tem linha multicanais (fundido) ou
+    // se e so-multicanais; sem lista, mc-<slug> resolve direto.
+    let channel = null;
+    try { channel = (await getTvChannels()).byId.get(channelId) || null; } catch { /* segue */ }
+    const mcSlug = (channel && channel.mcSlug) ||
+      (channelId.startsWith('mc-') ? channelId.slice(3) : null);
+    const [zappRes, mcUrl] = await Promise.all([
+      /^\d+$/.test(channelId)
+        ? withDeadline(15000, () => zapptv.getLivePlayback(channelId))
+            .catch((err) => {
+              console.error('[tv] playback ' + id + ' falhou: ' +
+                (err && err.message ? err.message : err));
+              return null;
+            })
+        : Promise.resolve(null),
+      mcSlug
+        ? withDeadline(15000, () => multicanais.resolveStream(mcSlug))
+            .catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    const play = zappRes || {
+      name: (channel && channel.name) || mcSlug, lines: [], now: null,
+    };
     const validated = await Promise.all(play.lines.map(validateTvLine));
     const usable = validated.filter(Boolean);
+    if (mcUrl) {
+      // Alternativa premium (v0.9.71): playlist validada na
+      // resolucao; .txt ganha sufixo #video.m3u8 p/ o player
+      // decidir o tipo. Qualidade sem rotulo (varia por canal;
+      // SporTV 720p medido nao generaliza).
+      usable.push({
+        url: mcUrl + '#video.m3u8', quality: '', label: 'Multicanais',
+        validated: true, servidor: 'Multicanais',
+      });
+    }
     // https validado primeiro, depois qualidade declarada maior.
     usable.sort((a, b) =>
       (b.validated - a.validated) ||
@@ -1884,7 +1961,7 @@ function buildAddon() {
         '🔴 Ao vivo' + (play.now ? ' · ' + play.now.title : ''),
         // Qualidade é a declarada pela fonte (Linha2 "1080p" pode
         // ser 720p real — medido em 2026-12-14).
-        '⚡ Servidor: ZappTV · ' + label +
+        '⚡ Servidor: ' + (line.servidor || 'ZappTV') + ' · ' + label +
           (line.quality ? ' · ' + line.quality + ' declarado' : ''),
       ].join('\n');
       const headers = { 'User-Agent': BROWSER_UA };

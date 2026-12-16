@@ -77,6 +77,21 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.66: protecao anti-enumeracao (logs Davi 2026-12-15
+// 21:37: varredura sequencial de episodios de serie indiana
+// E1->E306+ a cada ~8 s ocupando a fila, fila=48 s, espera de
+// 50 s devolvendo vazio). Cache negativo por serie+idioma:
+// 6 episodios distintos com zero total (>=80% dos providers
+// aplicaveis provando vazio, resto erro) -> proximos episodios
+// da serie respondem vazio cacheado por 30 min sem fila/rede;
+// qualquer stream achada na serie desarma e impede o bloqueio
+// (novela legitima com capitulos nao e punida). Fairness por
+// IP (X-Forwarded-For da Render, hasheado, nunca logado) na
+// fila: teto de itens enfileirados por IP e escalonamento que
+// prefere quem tem menos listas rodando — 1 IP nao ocupa
+// todas as vagas sob contencao (sem contencao, work-conserving).
+// Meta inexistente vira 404 via noHandler do SDK, sem stack
+// trace; logs repetitivos amostrados/agregados por minuto.
 // v0.9.65: performance sob carga real (Davi 2026-12-15 19:02:
 // checker stremio-addons 184,5 s sem streams, Nuvio 35-40 s,
 // CdD 56,5 s). Stale-while-revalidate por provider: lista com
@@ -436,7 +451,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.65',
+  version: '0.9.66',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -660,6 +675,128 @@ const metaRefreshInflight = new Set();
 // as legendas externas.
 const subtitleCache = new Map();
 
+// ---- v0.9.66: anti-enumeracao + log amostrado ----
+// IP do cliente p/ fairness da fila: o handler do SDK nao recebe
+// o req, entao o middleware Express guarda o bucket do IP num
+// AsyncLocalStorage que atravessa o router do SDK. So o hash
+// entra no mapa (IP cru nunca e logado nem guardado).
+const { AsyncLocalStorage } = require('node:async_hooks');
+const clientIpContext = new AsyncLocalStorage();
+function clientIpBucket(req) {
+  const xff = String((req && req.get && req.get('x-forwarded-for')) || '');
+  const raw = (xff.split(',')[0] || '').trim() ||
+    String((req && (req.ip || (req.socket && req.socket.remoteAddress))) || '');
+  if (!raw || raw.length > 64 || !/^[0-9a-fA-F.:]+$/.test(raw)) return null;
+  return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
+}
+function currentClientIpBucket(opts) {
+  if (opts && opts.ipBucket) return opts.ipBucket;
+  const store = clientIpContext.getStore();
+  return (store && store.ipBucket) || null;
+}
+
+// Log amostrado/agregado: primeira ocorrencia da categoria na
+// janela loga; as seguintes so contam e viram 1 linha de resumo
+// por minuto. Varredura nao inunda o log da Render (nem esconde
+// o resto), e o resumo preserva a magnitude do fenomeno.
+const LOG_SAMPLE_WINDOW_MS = 60 * 1000;
+const sampledLogState = new Map(); // categoria -> { windowStart, suppressed, level }
+function logAmostrado(categoria, mensagem, level) {
+  const now = Date.now();
+  const st = sampledLogState.get(categoria);
+  if (!st || now - st.windowStart >= LOG_SAMPLE_WINDOW_MS) {
+    if (st && st.suppressed > 0) {
+      console.log('[log] ' + categoria + ': +' + st.suppressed +
+        ' repetidos suprimidos no ultimo minuto');
+    }
+    sampledLogState.set(categoria, { windowStart: now, suppressed: 0 });
+    if (level === 'error') console.error(mensagem);
+    else console.log(mensagem);
+    return true;
+  }
+  st.suppressed++;
+  return false;
+}
+const logSampleFlushTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [categoria, st] of sampledLogState) {
+    if (now - st.windowStart >= LOG_SAMPLE_WINDOW_MS) {
+      if (st.suppressed > 0) {
+        console.log('[log] ' + categoria + ': +' + st.suppressed +
+          ' repetidos suprimidos no ultimo minuto');
+      }
+      sampledLogState.delete(categoria);
+    }
+  }
+}, LOG_SAMPLE_WINDOW_MS);
+if (logSampleFlushTimer.unref) logSampleFlushTimer.unref();
+
+// Cache negativo por serie+idioma: varredura sequencial de
+// episodios que nenhum provider tem (ex.: novela indiana
+// E1->E306) nao pode ocupar fila/CPU/banda episodio a episodio.
+// So arma com zero TOTAL repetido: NEGATIVE_SERIES_MIN_EPISODES
+// episodios distintos, cada um com 0 streams e >=80% dos
+// providers aplicaveis provando vazio (erro/timeout nao prova
+// ausencia; os 20% toleram PrimeFlix/frameXTV estourando).
+// Qualquer stream achada em qualquer episodio da serie marca a
+// serie como positiva e desarma/impede o bloqueio — novela BR
+// legitima (NovelasFlix acha capitulos) nunca entra aqui.
+// Bloqueio dura 30 min e responde vazio cacheado (so o card
+// Discord, como lista vazia normal) sem fila, meta ou rede.
+const NEGATIVE_SERIES_MIN_EPISODES = 6;
+const NEGATIVE_SERIES_WINDOW_MS = 30 * MIN;
+const NEGATIVE_SERIES_BLOCK_MS = 30 * MIN;
+const POSITIVE_SERIES_TTL_MS = 24 * 60 * MIN;
+const NEGATIVE_SERIES_MAX = 500;
+const seriesNegativeState = new Map(); // imdbId -> { lang, zeroEpisodes:Set, firstZeroAt, blockedUntil }
+const seriesPositiveState = new Map(); // imdbId -> ate (epoch ms)
+
+function seriesNegativeBlocked(imdbId) {
+  const st = seriesNegativeState.get(imdbId);
+  if (!st || !st.blockedUntil) return null;
+  if (Date.now() >= st.blockedUntil) {
+    seriesNegativeState.delete(imdbId);
+    return null;
+  }
+  return st;
+}
+
+// Registra o desfecho de 1 episodio computado. totalStreams>0
+// desarma; zero com prova suficiente conta episodio distinto.
+function recordSeriesOutcome({ imdbId, season, episode, lang, totalStreams, applicableCount, provenEmptyCount }) {
+  if (!imdbId || season == null || episode == null) return null;
+  const now = Date.now();
+  if (totalStreams > 0) {
+    cacheSet(seriesPositiveState, imdbId, now + POSITIVE_SERIES_TTL_MS,
+      NEGATIVE_SERIES_MAX);
+    seriesNegativeState.delete(imdbId);
+    return { positive: true };
+  }
+  if ((seriesPositiveState.get(imdbId) || 0) > now) return { positive: true };
+  if (!applicableCount || provenEmptyCount / applicableCount < 0.8) {
+    return { counted: false };
+  }
+  let st = seriesNegativeState.get(imdbId);
+  if (!st || now - st.firstZeroAt >= NEGATIVE_SERIES_WINDOW_MS) {
+    st = {
+      lang: lang || null, zeroEpisodes: new Set(),
+      firstZeroAt: now, blockedUntil: 0,
+    };
+    cacheSet(seriesNegativeState, imdbId, st, NEGATIVE_SERIES_MAX);
+  }
+  st.zeroEpisodes.add(season + ':' + episode);
+  if (st.zeroEpisodes.size >= NEGATIVE_SERIES_MIN_EPISODES &&
+      !st.blockedUntil) {
+    st.blockedUntil = now + NEGATIVE_SERIES_BLOCK_MS;
+    console.log('[anti-enumeracao] serie ' + imdbId + ' idioma=' +
+      (st.lang || '?') + ': ' + st.zeroEpisodes.size +
+      ' episodios distintos com zero total; proximos episodios ' +
+      'respondem vazio cacheado por 30 min');
+  }
+  return { counted: true, zeroEpisodes: st.zeroEpisodes.size,
+    blocked: !!st.blockedUntil };
+}
+
 // Tetos de memória (v0.9.27, teto da Render grátis = 512 MB; boot
 // ~86 MB de RSS medido): entrada do providerCache guarda as streams
 // normalizadas de 1 provider p/ 1 título (~1-2 KB); 1500 entradas
@@ -702,6 +839,14 @@ const sweepTimer = setInterval(() => {
   }
   for (const [k, v] of subtitleCache) {
     if (now - v.at >= CACHE_TTL_MS) subtitleCache.delete(k);
+  }
+  for (const [k, v] of seriesNegativeState) {
+    const expiresAt = v.blockedUntil ||
+      (v.firstZeroAt + NEGATIVE_SERIES_WINDOW_MS);
+    if (now >= expiresAt) seriesNegativeState.delete(k);
+  }
+  for (const [k, until] of seriesPositiveState) {
+    if (now >= until) seriesPositiveState.delete(k);
   }
   // v0.9.29: memória no log a cada varredura — sem isso o próximo
   // OOM chega sem rastro (métrica de memória da Render é paga).
@@ -746,62 +891,115 @@ const MAX_FILA_BACKGROUND = 24;
 // de titulo que ja serviu stale).
 const MAX_BACKGROUND_SIMULTANEOS = 1;
 let listasBackgroundRodando = 0;
+// Fairness por IP (v0.9.66): varredura de 1 IP nao ocupa todas
+// as vagas nem a fila inteira sob contencao. Teto de itens
+// enfileirados por IP (excesso devolve vazio na hora, como fila
+// cheia) e, ao liberar vaga, prefere o pedido cujo IP tem menos
+// listas rodando (desempate: quem espera ha mais tempo). Sem
+// contencao e work-conserving: vaga livre admite qualquer IP,
+// mesmo repetido — usuario normal sozinho nao e punido.
+// Background nao tem IP (bucket null) e segue a regra de 1 vaga.
+const MAX_FILA_POR_IP = 8;
+const listasRodandoPorIp = new Map(); // bucket -> listas computando
+const filaPorIp = new Map(); // bucket -> itens esperando
+function ajustarContadorIp(map, bucket, delta) {
+  if (!bucket) return;
+  const next = (map.get(bucket) || 0) + delta;
+  if (next <= 0) map.delete(bucket);
+  else map.set(bucket, next);
+}
 function adquirirVagaLista(key, opts) {
   const baixaPrioridade = !!(opts && opts.baixaPrioridade);
   const background = !!(opts && opts.background);
-  if (listasRodando < MAX_LISTAS_SIMULTANEAS &&
+  const ipBucket = background ? null : currentClientIpBucket(opts);
+  // Admite na hora com vaga livre e nenhum usuario esperando
+  // (background inelegivel na fila nao segura vaga de usuario).
+  const usuarioEsperando = filaListas.some((x) => !x.background);
+  if (listasRodando < MAX_LISTAS_SIMULTANEAS && !usuarioEsperando &&
       (!background || listasBackgroundRodando < MAX_BACKGROUND_SIMULTANEOS)) {
     listasRodando++;
     if (background) listasBackgroundRodando++;
-    return Promise.resolve({ ok: true, waitMs: 0, queued: false });
+    ajustarContadorIp(listasRodandoPorIp, ipBucket, 1);
+    return Promise.resolve({ ok: true, waitMs: 0, queued: false, ipBucket });
   }
   // v0.9.63: legenda nao compete com stream sob carga — sem vaga
   // livre e com fila, desiste na hora (handler devolve cache/[]).
   if (baixaPrioridade && filaListas.length >= 3) {
-    console.log('[stream] ' + key + ': baixa prioridade, fila com ' + filaListas.length + ', nao espera');
-    return Promise.resolve({ ok: false, waitMs: 0, queued: false });
+    logAmostrado('baixa-prioridade',
+      '[stream] ' + key + ': baixa prioridade, fila com ' + filaListas.length + ', nao espera');
+    return Promise.resolve({ ok: false, waitMs: 0, queued: false, ipBucket });
   }
   if (background && filaListas.length >= MAX_FILA_BACKGROUND) {
-    console.log('[stream] ' + key + ': refresh background adiado (fila com ' + filaListas.length + ')');
-    return Promise.resolve({ ok: false, waitMs: 0, queued: false });
+    logAmostrado('background-adiado',
+      '[stream] ' + key + ': refresh background adiado (fila com ' + filaListas.length + ')');
+    return Promise.resolve({ ok: false, waitMs: 0, queued: false, ipBucket });
+  }
+  if (ipBucket && (filaPorIp.get(ipBucket) || 0) >= MAX_FILA_POR_IP) {
+    logAmostrado('fila-por-ip',
+      '[stream] ' + key + ': teto de fila por IP (' + MAX_FILA_POR_IP +
+      ' esperando), devolvendo vazio', 'error');
+    return Promise.resolve({ ok: false, waitMs: 0, queued: false, ipBucket });
   }
   if (filaListas.length >= MAX_FILA_LISTAS) {
-    console.error('[stream] ' + key + ': fila cheia (' + filaListas.length + '), devolvendo vazio');
-    return Promise.resolve({ ok: false, waitMs: 0, queued: false });
+    logAmostrado('fila-cheia',
+      '[stream] ' + key + ': fila cheia (' + filaListas.length + '), devolvendo vazio',
+      'error');
+    return Promise.resolve({ ok: false, waitMs: 0, queued: false, ipBucket });
   }
   return new Promise((resolve) => {
     const queuedAt = Date.now();
-    const item = { resolve, timer: null, background, queuedAt };
+    const item = { resolve, timer: null, background, queuedAt, ipBucket };
+    ajustarContadorIp(filaPorIp, ipBucket, 1);
     item.timer = setTimeout(() => {
       const i = filaListas.indexOf(item);
       if (i >= 0) filaListas.splice(i, 1);
-      console.error('[stream] ' + key + ': esperou ' + ESPERA_FILA_MS + 'ms na fila, devolvendo vazio');
-      resolve({ ok: false, waitMs: Date.now() - queuedAt, queued: true });
+      ajustarContadorIp(filaPorIp, ipBucket, -1);
+      logAmostrado('fila-timeout',
+        '[stream] ' + key + ': esperou ' + ESPERA_FILA_MS + 'ms na fila, devolvendo vazio',
+        'error');
+      resolve({ ok: false, waitMs: Date.now() - queuedAt, queued: true, ipBucket });
     }, ESPERA_FILA_MS);
-    if (background) {
-      filaListas.push(item);
-    } else {
-      const i = filaListas.findIndex((x) => x.background);
-      if (i >= 0) filaListas.splice(i, 0, item);
-      else filaListas.push(item);
-    }
+    filaListas.push(item);
   });
 }
 
 function liberarVagaLista(opts) {
-  if (opts && opts.background && listasBackgroundRodando > 0) {
+  const background = !!(opts && opts.background);
+  if (background && listasBackgroundRodando > 0) {
     listasBackgroundRodando--;
   }
-  // Primeiro elegivel da fila: usuario sempre; background so
-  // se nenhum refresh estiver rodando (reserva de vagas).
-  const i = filaListas.findIndex((item) =>
-    !item.background || listasBackgroundRodando < MAX_BACKGROUND_SIMULTANEOS);
-  if (i >= 0) {
-    const proximo = filaListas.splice(i, 1)[0];
+  ajustarContadorIp(listasRodandoPorIp,
+    background ? null : currentClientIpBucket(opts), -1);
+  // Elegiveis: usuario sempre; background so se nenhum refresh
+  // estiver rodando (reserva de vagas). Entre elegiveis, usuario
+  // antes de background; entre usuarios, fairness por IP —
+  // menos listas rodando do mesmo IP primeiro, depois quem
+  // espera ha mais tempo. So varredura na fila = ela pega a
+  // vaga (work-conserving, sem vaga ociosa).
+  let best = -1;
+  for (let i = 0; i < filaListas.length; i++) {
+    const item = filaListas[i];
+    if (item.background &&
+        listasBackgroundRodando >= MAX_BACKGROUND_SIMULTANEOS) continue;
+    if (best < 0) { best = i; continue; }
+    const atual = filaListas[best];
+    if (atual.background && !item.background) { best = i; continue; }
+    if (item.background || atual.background) continue;
+    const rodandoItem = item.ipBucket
+      ? (listasRodandoPorIp.get(item.ipBucket) || 0) : 0;
+    const rodandoAtual = atual.ipBucket
+      ? (listasRodandoPorIp.get(atual.ipBucket) || 0) : 0;
+    if (rodandoItem < rodandoAtual) best = i;
+  }
+  if (best >= 0) {
+    const proximo = filaListas.splice(best, 1)[0];
     clearTimeout(proximo.timer);
+    ajustarContadorIp(filaPorIp, proximo.ipBucket, -1);
+    ajustarContadorIp(listasRodandoPorIp, proximo.ipBucket, 1);
     if (proximo.background) listasBackgroundRodando++;
-    // vaga passa direto p/ quem esperava
-    proximo.resolve({ ok: true, waitMs: Date.now() - proximo.queuedAt, queued: true });
+    // vaga passa direto p/ quem esperava (listasRodando nao muda)
+    proximo.resolve({ ok: true, waitMs: Date.now() - proximo.queuedAt,
+      queued: true, ipBucket: proximo.ipBucket });
   } else {
     listasRodando--;
   }
@@ -833,9 +1031,11 @@ function buildAddon() {
       title: '💬 Entre no servidor do King Cine\n💬 Fique por dentro das notícias e atualizações\nhttps://discord.gg/MSRnMBA6Cr',
       externalUrl: 'https://discord.gg/MSRnMBA6Cr',
     });
-    console.log('[stream] ' + cacheKey + ': total ' + streams.length +
+    const totalMsg = '[stream] ' + cacheKey + ': total ' + streams.length +
       ' streams em ' + (Date.now() - started) + 'ms' +
-      (opts && opts.label ? ' (' + opts.label + ')' : ''));
+      (opts && opts.label ? ' (' + opts.label + ')' : '');
+    if (opts && opts.sampleLog) logAmostrado(opts.sampleLog, totalMsg);
+    else console.log(totalMsg);
     return {
       streams,
       cacheMaxAge: (opts && opts.cacheMaxAge) ||
@@ -1009,15 +1209,18 @@ function buildAddon() {
       const hit = providerCache.get(pKey);
       const now = Date.now();
       if (hit && now - hit.at < hit.ttl) {
-        console.log('[stream] ' + cacheKey + ' ' + job.name + ': cache (' + hit.streams.length + ' streams)');
-        return hit.streams.slice();
+        logAmostrado('provider-cache',
+          '[stream] ' + cacheKey + ' ' + job.name + ': cache (' + hit.streams.length + ' streams)');
+        return { streams: hit.streams.slice(),
+          provenEmpty: hit.empty === true && hit.streams.length === 0 };
       }
       const staleHit = (hit && hit.streams.length && now < (hit.staleUntil || 0))
         ? hit : null;
       if (staleHit && (staleHit.retryAfter || 0) > now) {
-        console.log('[stream] ' + cacheKey + ' ' + job.name + ': stale preservado (' +
+        logAmostrado('provider-stale',
+          '[stream] ' + cacheKey + ' ' + job.name + ': stale preservado (' +
           staleHit.streams.length + ' streams, retry adiado)');
-        return staleHit.streams.slice();
+        return { streams: staleHit.streams.slice(), provenEmpty: false };
       }
       if (hit && !staleHit) providerCache.delete(pKey); // vencida sem graca: apaga
       const t0 = Date.now();
@@ -1037,16 +1240,25 @@ function buildAddon() {
           runWithSignal(controller.signal, () => Promise.resolve().then(job.run)),
           jobTimeoutMs + 250, job.name);
         const arr = Array.isArray(list) ? list : [];
-        console.log('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ': ' + arr.length +
-          ' streams em ' + (Date.now() - t0) + 'ms');
+        // Log por provider: positivo sempre; zero amostrado por
+        // provider (varredura gera dezenas de zeros iguais).
+        if (arr.length) {
+          console.log('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ': ' + arr.length +
+            ' streams em ' + (Date.now() - t0) + 'ms');
+        } else {
+          logAmostrado('provider-zero-' + job.name,
+            '[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') +
+            ': 0 streams em ' + (Date.now() - t0) + 'ms');
+        }
         const normalized = arr.map((st) => toStremioStream(st, job.name, imdbId, display)).filter(Boolean);
         if (!normalized.length && staleHit) {
           // Refresh voltou vazio: preserva stale ate o fim da
           // graca e nao repete a busca a cada lista.
           staleHit.retryAfter = Date.now() + EMPTY_TTL_MS;
-          console.log('[stream] ' + cacheKey + ' ' + job.name +
+          logAmostrado('provider-stale',
+            '[stream] ' + cacheKey + ' ' + job.name +
             ': refresh vazio, stale preservado (' + staleHit.streams.length + ' streams)');
-          return staleHit.streams.slice();
+          return { streams: staleHit.streams.slice(), provenEmpty: false };
         }
         const at = Date.now();
         cacheSet(providerCache, pKey, {
@@ -1060,21 +1272,24 @@ function buildAddon() {
             ? at + ttl + providerStaleGraceMs(job.name)
             : at + EMPTY_TTL_MS + 45 * MIN,
         }, PROVIDER_CACHE_MAX);
-        return normalized.slice();
+        return { streams: normalized.slice(),
+          provenEmpty: normalized.length === 0 };
       } catch (err) {
-        console.error('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ' falhou em ' + (Date.now() - t0) +
-          'ms: ' + (err && err.message ? err.message : err));
+        logAmostrado('provider-erro-' + job.name,
+          '[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ' falhou em ' + (Date.now() - t0) +
+          'ms: ' + (err && err.message ? err.message : err), 'error');
         if (staleHit) {
           staleHit.retryAfter = Date.now() + ERROR_TTL_MS;
-          console.log('[stream] ' + cacheKey + ' ' + job.name +
+          logAmostrado('provider-stale',
+            '[stream] ' + cacheKey + ' ' + job.name +
             ': stale preservado apos erro (' + staleHit.streams.length + ' streams)');
-          return staleHit.streams.slice();
+          return { streams: staleHit.streams.slice(), provenEmpty: false };
         }
         const at = Date.now();
         cacheSet(providerCache, pKey, {
           at, streams: [], ttl: ERROR_TTL_MS, staleUntil: at,
         }, PROVIDER_CACHE_MAX);
-        return [];
+        return { streams: [], provenEmpty: false };
       } finally {
         clearTimeout(deadline);
         // Mata fetch/corpo que o provider deixou pendurado ao
@@ -1093,11 +1308,13 @@ function buildAddon() {
       const metaAge = Date.now() - metaHit.at;
       if (metaAge >= META_CACHE_TTL_MS) {
         // SWR de meta: usa a vencida e refresca sem bloquear.
-        console.log('[stream] ' + cacheKey + ': meta stale em cache (tmdb=' +
+        logAmostrado('meta-cache',
+          '[stream] ' + cacheKey + ': meta stale em cache (tmdb=' +
           info.tmdbId + ', idade=' + Math.round(metaAge / 60000) + 'min)');
         scheduleMetaRefresh(type, imdbId);
       } else {
-        console.log('[stream] ' + cacheKey + ': meta em cache (tmdb=' + info.tmdbId + ')');
+        logAmostrado('meta-cache',
+          '[stream] ' + cacheKey + ': meta em cache (tmdb=' + info.tmdbId + ')');
       }
     } else {
       const metaController = new AbortController();
@@ -1114,7 +1331,10 @@ function buildAddon() {
       cacheSet(metaCache, metaKey, { at: Date.now(), info }, META_CACHE_MAX);
     }
     tmdbId = info.tmdbId;
-    console.log('[stream] ' + cacheKey + ': tmdb=' + tmdbId + ' titulo="' + info.title +
+    // Titulo repetido em varredura de episodios: amostrado por
+    // serie (1/min + resumo), nao 1 linha por episodio.
+    logAmostrado('titulo-' + imdbId,
+      '[stream] ' + cacheKey + ': tmdb=' + tmdbId + ' titulo="' + info.title +
       '" ano=' + info.year + ' fonte=' + info.source);
 
     // O que o formatador de streams precisa (ver lib/streams.js).
@@ -1220,10 +1440,21 @@ function buildAddon() {
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name) && applicable.has(job.name));
     const jobs = cacheJobs.filter((job) => applicable.has(job.name))
       .concat(makeFreshJobs());
-    console.log('[stream] ' + cacheKey + ': ' + jobs.length +
+    logAmostrado('providers-aplicaveis',
+      '[stream] ' + cacheKey + ': ' + jobs.length +
       ' providers aplicaveis (tipo=' + type + ' idioma=' + (lang || '?') + ')');
     const allResults = await runJobs(jobs);
-    const flat = allResults.flat();
+    const flat = allResults.flatMap((r) => r.streams);
+    // Anti-enumeracao (v0.9.66): alimenta o cache negativo da
+    // serie com o desfecho provado deste episodio.
+    if (type === 'series') {
+      recordSeriesOutcome({
+        imdbId, season, episode, lang,
+        totalStreams: flat.length,
+        applicableCount: jobs.length,
+        provenEmptyCount: allResults.filter((r) => r.provenEmpty).length,
+      });
+    }
     // cacheMaxAge dinamico (v0.9.65): ate 480 s, limitado pelo
     // fim da graca da stream nao-vazia mais curta (WatchPlay
     // assinatura 10 min); lista so com card Discord = 120 s.
@@ -1257,6 +1488,24 @@ function buildAddon() {
     const season = m[2] ? parseInt(m[2], 10) : undefined;
     const episode = m[3] ? parseInt(m[3], 10) : undefined;
     const key = type + ':' + id;
+    // Anti-enumeracao (v0.9.66): serie com zero total repetido
+    // responde vazio cacheado na hora — sem fila, meta ou rede.
+    // So arma apos 6 episodios distintos provados vazios e
+    // desarma se qualquer provider achar stream na serie.
+    if (type === 'series' && season != null && episode != null &&
+        seriesNegativeBlocked(imdbId)) {
+      const metaHit = metaCache.get(type + ':' + imdbId);
+      const info = metaHit && metaHit.info;
+      return finalizeStreams([], {
+        title: info ? info.title : imdbId,
+        year: info ? info.year : undefined,
+        type, season, episode,
+        originalLanguage: info ? (info.originalLanguage || null) : null,
+      }, key, Date.now(), {
+        cacheMaxAge: 1800, label: 'anti-enumeracao: vazio cacheado',
+        sampleLog: 'anti-enumeracao-' + imdbId,
+      });
+    }
     // SWR/fast-path (v0.9.65, amplia o fast-path v0.9.63):
     // cache fresco completo ou stale com cobertura serve na
     // hora, sem vaga/rede/parse; stale agenda 1 refresh em
@@ -1266,7 +1515,8 @@ function buildAddon() {
     if (cached) {
       const label = cached.completeFresh ? 'cache fresco completo'
         : (cached.stale > 0 ? 'SWR stale' : 'cache parcial sob carga');
-      console.log('[stream] ' + key + ': ' + label + ' (' +
+      logAmostrado('cache-serve',
+        '[stream] ' + key + ': ' + label + ' (' +
         cached.usable + '/' + cached.applicable + ' providers, ' +
         cached.fresh + ' frescos, ' + cached.stale + ' stale' +
         (cached.oldestStaleAgeMs
@@ -1311,7 +1561,7 @@ function buildAddon() {
           'ms streams=' + result.streams.length);
         return result;
       } finally {
-        liberarVagaLista();
+        liberarVagaLista({ ipBucket: vaga.ipBucket });
       }
     })();
     inflight.set(key, promise);
@@ -1440,7 +1690,15 @@ function buildAddon() {
 
   builder.defineMetaHandler(async ({ type, id }) => {
     const m = /^kc-tv:(\d+)$/.exec(String(id || ''));
-    if (type !== 'tv' || !m) throw new Error('meta nao encontrada');
+    if (type !== 'tv' || !m) {
+      // 404 limpo via noHandler do SDK (next -> 404), sem o
+      // stack trace que o throw comum imprimia no log (v0.9.66).
+      logAmostrado('meta-nao-encontrada',
+        '[meta] ' + type + ':' + id + ': meta nao encontrada (404)');
+      const err = new Error('meta nao encontrada');
+      err.noHandler = true;
+      throw err;
+    }
     const channelId = m[1];
     let channel = null;
     try {
@@ -1452,7 +1710,13 @@ function buildAddon() {
     if (!name) {
       const play = await withDeadline(12000, () => zapptv.getLivePlayback(channelId))
         .catch(() => null);
-      if (!play || !play.name) throw new Error('canal nao encontrado');
+      if (!play || !play.name) {
+        logAmostrado('meta-nao-encontrada',
+          '[meta] ' + id + ': canal nao encontrado (404)');
+        const err = new Error('canal nao encontrado');
+        err.noHandler = true;
+        throw err;
+      }
       name = play.name;
       logo = play.logo;
       nowFromPlayback = play.now;
@@ -1635,10 +1899,18 @@ module.exports._test = {
   cacheSet, providerCache, metaCache, subtitleCache,
   backgroundRefreshCooldown, PROVIDER_CACHE_MAX, META_CACHE_MAX,
   adquirirVagaLista, liberarVagaLista,
-  filaStats: () => ({ rodando: listasRodando, fila: filaListas.length }),
+  filaStats: () => ({ rodando: listasRodando, fila: filaListas.length,
+    rodandoPorIp: Object.fromEntries(listasRodandoPorIp),
+    filaPorIp: Object.fromEntries(filaPorIp) }),
   MAX_LISTAS_SIMULTANEAS, MAX_FILA_LISTAS, ESPERA_FILA_MS,
+  MAX_FILA_POR_IP,
   applicableProviderNames, providerStaleGraceMs, PROVIDER_TTL_MS,
   ACTIVE_PROVIDER_NAMES,
+  // v0.9.66 anti-enumeracao / fairness / log amostrado
+  recordSeriesOutcome, seriesNegativeBlocked,
+  seriesNegativeState, seriesPositiveState,
+  NEGATIVE_SERIES_MIN_EPISODES,
+  logAmostrado, sampledLogState, clientIpBucket,
 };
 
 // A URL pública do manifest é derivada do host da requisição (ver
@@ -1729,7 +2001,10 @@ if (require.main === module) {
     if (host && !/^(localhost|127\.)/.test(host)) {
       setPublicBaseUrl('https://' + host);
     }
-    next();
+    // Fairness por IP (v0.9.66): bucket hasheado do
+    // X-Forwarded-For (Render) atravessa o router do SDK via
+    // AsyncLocalStorage ate a fila de listas.
+    clientIpContext.run({ ipBucket: clientIpBucket(req) }, () => next());
   });
   // Estatico pre-serializado (v0.9.64): manifest/landing sao
   // constantes por host — buffer + ETag forte montados 1x, request

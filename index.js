@@ -77,6 +77,13 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.68: cooldown progressivo anti-bot (go Davi 2026-12-15
+// 22:33; bots ate 4 IPs, meta:429 ate 129/min) — reincidente
+// 5 min -> 30 min -> 2 h (decai em 24 h; insistencia durante o
+// bloqueio escala), vale p/ cooldown-ids, serie-sequencial e
+// rajada de meta. Stream bloqueado retorna CARD explicativo
+// (ideia Davi: motivo generico + tempo restante + Discord,
+// cacheMaxAge 60) em vez de vazio.
 // v0.9.67: protecao anti-bot em camadas (lib/antibot.js, pedido
 // Davi 2026-12-15 noite; varredura indiana parou, ele vigia logs/
 // checker). Token bucket por IP hasheado por rota (stream burst
@@ -466,7 +473,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.67',
+  version: '0.9.68',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar

@@ -77,6 +77,20 @@
 // v0.9.10: descrição nova do manifest (texto do Davi) — sem provider novo.
 // v0.9.11: card do Discord no fim dos resultados (externalUrl p/ o
 // convite do servidor do King Cine — ver defineStreamHandler).
+// v0.9.67: protecao anti-bot em camadas (lib/antibot.js, pedido
+// Davi 2026-12-15 noite; varredura indiana parou, ele vigia logs/
+// checker). Token bucket por IP hasheado por rota (stream burst
+// 30/refill 12-min; manifest/catalog 120/60; meta/subtitles/
+// static 60/30), rajada de ids distintos (>30 ids + >35 pedidos
+// de stream em 5 min -> cooldown 5 min), episodios sequenciais
+// (>12 da mesma serie em 10 min -> so aquela serie bloqueada
+// 10 min p/ o IP), UA vazio/script como sinal que aperta os
+// limites pela metade (nunca bloqueio sozinho). Stream cortado
+// devolve 200 vazio cacheado (sem erro/retry no player); resto
+// 429 + Retry-After. Sem allowlist de IP: checker/Nuvio/Stremio/
+// AOTV passam pelos mesmos limites generosos; maratona (proximo
+// episodio a cada ~20-45 min) nao encosta nos tetos. Metricas
+// agregadas [bot] 1x/min, sem IP.
 // v0.9.66: protecao anti-enumeracao (logs Davi 2026-12-15
 // 21:37: varredura sequencial de episodios de serie indiana
 // E1->E306+ a cada ~8 s ocupando a fila, fila=48 s, espera de
@@ -440,6 +454,7 @@ const homura = require('./providers/homura');
 const betteranime = require('./providers/betteranime');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
+const { createAntiBot } = require('./lib/antibot');
 
 // v0.9.29: deadline real + teto de corpo nos fetches dos providers
 // (ver lib/fetchguard.js). Fora do contexto de job o fetch é o original.
@@ -451,7 +466,7 @@ if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.66',
+  version: '0.9.67',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -2006,6 +2021,11 @@ if (require.main === module) {
     // AsyncLocalStorage ate a fila de listas.
     clientIpContext.run({ ipBucket: clientIpBucket(req) }, () => next());
   });
+  // Anti-bot (v0.9.67, lib/antibot.js): token bucket por IP
+  // hasheado por rota + rajada de ids + episodios sequenciais.
+  // Antes de qualquer rota (manifest/catalogo/stream), sem
+  // allowlist — limites generosos p/ checker e cliente real.
+  app.use(createAntiBot().middleware);
   // Estatico pre-serializado (v0.9.64): manifest/landing sao
   // constantes por host — buffer + ETag forte montados 1x, request
   // so compara If-None-Match (304) ou entrega o buffer. Zero

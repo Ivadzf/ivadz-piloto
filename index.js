@@ -459,6 +459,7 @@ const likeplay = require('./providers/likeplay');
 const animezey = require('./providers/animezey');
 const homura = require('./providers/homura');
 const betteranime = require('./providers/betteranime');
+const animesfhd = require('./providers/animesfhd');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
@@ -472,6 +473,8 @@ installFetchGuard();
 if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY;
 
 
+// v0.9.70: AnimesFHD portado (go Davi 2026-12-16; probe Render
+// passou, 720p medido, dub+leg explicito — providers/animesfhd.js).
 // v0.9.69: TV por categorias (ideia do servidor Discord).
 // O extra genre ja existia desde v0.9.41 e filtrava no servidor,
 // mas cliente que ignora extra (ou nao mostra filtro p/ tv) via
@@ -505,7 +508,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.69',
+  version: '0.9.70',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -626,7 +629,7 @@ const PROVIDER_TTL_MS = {
   CineAgora: 15 * MIN,
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
-  MegaEmbed: 60 * MIN, CNVS: 5 * MIN, Homura: 60 * MIN, BetterAnime: 60 * MIN,
+  MegaEmbed: 60 * MIN, CNVS: 5 * MIN, Homura: 60 * MIN, BetterAnime: 60 * MIN, AnimesFHD: 60 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
@@ -648,7 +651,7 @@ const PROVIDER_STALE_GRACE_MS = {
   CineAgora: 15 * MIN, Cinegratis: 15 * MIN, NovelasFlix: 15 * MIN,
   TopFilmes: 15 * MIN, frameXTV: 60 * MIN, TopFlix: 60 * MIN,
   ZAYRO: 10 * MIN, AnimeZeY: 15 * MIN, Homura: 60 * MIN,
-  BetterAnime: 15 * MIN, EmbedMovies: 30 * MIN, PrimeFlix: 180 * MIN,
+  BetterAnime: 15 * MIN, AnimesFHD: 15 * MIN, EmbedMovies: 30 * MIN, PrimeFlix: 180 * MIN,
   FilmeFlix: 0, Pomfy: 5 * MIN, Kairou: 0, CNVS: 0,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN,
   MegaFilmesHD50: 60 * MIN, MegaEmbed: 60 * MIN,
@@ -673,7 +676,7 @@ const ACTIVE_PROVIDER_NAMES = [
   'Seekee', 'Carnaval', 'VisionCine', 'frameXTV', 'PtFilmes',
   'GoodVideos', 'ZappTV', 'AnimesOnline', 'Otakulogia', 'Animy',
   'NovelasFlix', 'ZAYRO', 'LikePlay', 'AnimeZeY', 'Homura',
-  'BetterAnime',
+  'BetterAnime', 'AnimesFHD',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
 // DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria
@@ -697,7 +700,7 @@ function applicableProviderNames(type, originalLanguage) {
     if (!lang || asian.includes(lang)) names.push('Seudorama', 'DoramaOnline', 'Homura');
     if (lang === 'ja') names.push('AnimesOnline', 'Otakulogia', 'Animy');
     if (!lang || lang === 'pt' || lang === 'es') names.push('NovelasFlix');
-    if (!lang || lang === 'ja') names.push('BetterAnime');
+    if (!lang || lang === 'ja') names.push('BetterAnime', 'AnimesFHD');
   }
   return names.filter((name) => !DISABLED_PROVIDERS.has(name));
 }
@@ -1491,6 +1494,9 @@ function buildAddon() {
       // BetterAnime (v0.9.60): anime 720p dub+leg via Blogspot/
       // googlevideo; so japones.
       { name: 'BetterAnime', fresh: true, run: gate(['ja'], () => betteranime.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
+      // AnimesFHD (v0.9.70): anime dub+leg 720p medido via API
+      // JSON sem login; fonte validada c/ fallback (s5 502).
+      { name: 'AnimesFHD', fresh: true, run: gate(['ja'], () => animesfhd.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name) && applicable.has(job.name));
     const jobs = cacheJobs.filter((job) => applicable.has(job.name))
       .concat(makeFreshJobs());

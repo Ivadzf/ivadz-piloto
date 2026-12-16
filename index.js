@@ -2151,35 +2151,9 @@ if (require.main === module) {
   // Probes Homura/betteranime de 2026-12-15 removidas: Homura passou
   // tudo na Render + cross-IP; betteranime passou Kimetsu dub ponta a
   // ponta + cross-IP, Blogspot 429 intermitente do IP da Render.
-  // PROBE TEMPORARIA multicanaishd 2026-12-16 (go Davi): canais
-  // fixos, playlist+segmento do IP da Render. Remover apos veredito.
-  app.get('/_probe-multicanais', async (req, res) => {
-    const slugs = ['sportv', 'espn', 'premiere', 'globosp'];
-    const out = {};
-    const grab = async (url, headers) => {
-      const r = await fetch(url, { headers, signal: AbortSignal.timeout(12000) });
-      const buf = Buffer.from(await r.arrayBuffer());
-      return { status: r.status, bytes: buf.length, text: buf.toString('utf8'), type: r.headers.get('content-type') };
-    };
-    for (const slug of slugs) {
-      try {
-        const page = await grab('https://e.ebtv2.lat/' + slug, { 'User-Agent': 'Mozilla/5.0', Referer: 'https://multicanaishd.bayern/canal/' + slug });
-        const m = page.text.match(/https:\/\/[^\s"']+\/error\.txt/);
-        if (!m) { out[slug] = { page: page.status, pageBytes: page.bytes, playlist: null }; continue; }
-        const pl = await grab(m[0], { 'User-Agent': 'Mozilla/5.0' });
-        const segPath = pl.text.split('\n').find((l) => l.trim() && !l.startsWith('#'));
-        const segUrl = segPath ? new URL(segPath.trim(), m[0]).href : null;
-        let seg = null;
-        if (segUrl) {
-          const r = await fetch(segUrl, { headers: { 'User-Agent': 'Mozilla/5.0', Range: 'bytes=0-65535' }, signal: AbortSignal.timeout(12000) });
-          const buf = Buffer.from(await r.arrayBuffer());
-          seg = { status: r.status, bytes: buf.length, type: r.headers.get('content-type'), tsSync: buf[0] === 0x47 };
-        }
-        out[slug] = { page: page.status, pageBytes: page.bytes, playlistHost: new URL(m[0]).host, playlist: pl.status, playlistBytes: pl.bytes, extm3u: pl.text.startsWith('#EXTM3U'), seg, playlistUrl: m[0] };
-      } catch (e) { out[slug] = { error: String(e && e.message || e) }; }
-    }
-    res.json(out);
-  });
+  // Probe multicanaishd de 2026-12-16 removida: passou na Render
+  // (sportv/espn/premiere/globosp pagina+playlist+segmento 206 sem
+  // Referer, cross-IP ok). Aguardando go p/ portar como TV complementar.
   app.use(getRouter(builder.getInterface()));
   // Monitor de lag do event loop (v0.9.64): deriva do timer de 1 s
   // = tempo que o loop ficou bloqueado (parse/build/CPU 0.15 sob

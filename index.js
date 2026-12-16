@@ -2139,62 +2139,12 @@ if (require.main === module) {
   // VidRift challenge Cloudflare na Render, bikiniflix exige Referer
   // em tudo (morre no bug de proxyHeaders do Nuvio) e o host de mídia
   // do fprime derruba a conexão também no celular do Davi.
+  // Probe AnimesFHD de 2026-12-16 removida: passou na Render
+  // (Kimetsu/One Piece dub+leg playlist+segmento 206 sem Referer,
+  // cross-IP ok, 720p real; Jujutsu dub s5 502, s13 MP4 direto).
   // Probes Homura/betteranime de 2026-12-15 removidas: Homura passou
   // tudo na Render + cross-IP; betteranime passou Kimetsu dub ponta a
   // ponta + cross-IP, Blogspot 429 intermitente do IP da Render.
-  // PROBE TEMPORARIA AnimesFHD (go Davi 2026-12-16) — remover apos veredito.
-  app.get('/_probe-afhd-7f3k', async (req, res) => {
-    const UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36';
-    const out = [];
-    const jget = async (u) => {
-      const r = await fetch(u, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) });
-      const t = await r.text();
-      let j = null; try { j = JSON.parse(t); } catch {}
-      return { status: r.status, bytes: t.length, json: j };
-    };
-    const norm = (s) => (s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    for (const title of ['Kimetsu no Yaiba', 'Jujutsu Kaisen', 'One Piece']) {
-      const item = { title };
-      try {
-        const s = await jget('https://animesfhd.net/api/series?q=' + encodeURIComponent(title));
-        item.search = { status: s.status, results: s.json?.series?.length };
-        const hit = (s.json?.series || []).find((x) => norm(x.title) === norm(title));
-        item.match = hit ? { id: String(hit.id), title: hit.title, category: hit.category } : null;
-        if (hit) {
-          const d = await jget('https://animesfhd.net/api/series/' + hit.id);
-          item.versionsS1 = (d.json?.versions || []).filter((v) => v.season === 1).map((v) => v.audio);
-          item.sources = [];
-          for (const v of (d.json?.versions || []).filter((v) => v.season === 1)) {
-            const vd = await jget('https://animesfhd.net/api/series/' + v.series_id);
-            const ep1 = (vd.json?.episodes || []).find((e) => e.episode_number === 1);
-            if (!ep1) { item.sources.push({ audio: v.audio, error: 'sem ep1' }); continue; }
-            const ed = await jget('https://animesfhd.net/api/episodes/' + ep1.id);
-            for (const src of ed.json?.sources || []) {
-              const rec = { audio: v.audio, label: src.label, kind: src.media_kind, srcAudio: src.audio };
-              const plUrl = 'https://animesfhd.net' + src.url;
-              const pr = await fetch(plUrl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) });
-              const pl = await pr.text();
-              rec.playlist = { status: pr.status, bytes: pl.length, isM3u8: pl.startsWith('#EXTM3U') };
-              const segLines = pl.split('\n').filter((l) => l && !l.startsWith('#'));
-              rec.segments = segLines.length;
-              const resMatch = pl.match(/RESOLUTION=(\d+x\d+)/);
-              if (resMatch) rec.resolution = resMatch[1];
-              if (segLines.length) {
-                const segUrl = new URL(segLines[0], 'https://animesfhd.net').href;
-                rec.firstSegmentUrl = segUrl;
-                const sr = await fetch(segUrl, { headers: { 'User-Agent': UA, Range: 'bytes=0-65535' }, signal: AbortSignal.timeout(15000) });
-                const buf = Buffer.from(await sr.arrayBuffer());
-                rec.segmentNoReferer = { status: sr.status, bytes: buf.length, tsSync: buf[0] === 0x47, contentType: sr.headers.get('content-type') };
-              }
-              item.sources.push(rec);
-            }
-          }
-        }
-      } catch (e) { item.error = String(e && e.message || e); }
-      out.push(item);
-    }
-    res.json({ probe: 'animesfhd', at: new Date().toISOString(), out });
-  });
   app.use(getRouter(builder.getInterface()));
   // Monitor de lag do event loop (v0.9.64): deriva do timer de 1 s
   // = tempo que o loop ficou bloqueado (parse/build/CPU 0.15 sob

@@ -471,9 +471,41 @@ installFetchGuard();
 // quando a chave vem de variável de ambiente — nunca embutida no código.
 if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY;
 
+
+// v0.9.69: TV por categorias (ideia do servidor Discord).
+// O extra genre ja existia desde v0.9.41 e filtrava no servidor,
+// mas cliente que ignora extra (ou nao mostra filtro p/ tv) via
+// catalogo plano, e os nomes vinham em ingles da origem. Agora:
+// rotulos PT-BR no genre + catalogo separado por categoria
+// principal (fileira propria em qualquer cliente). Rotulo ->
+// categorias internas do ZappTV (merge de afins).
+const TV_CATEGORIAS = [
+  ['Destaques', ['Destaques']],
+  ['TV Aberta', ['TV Aberta']],
+  ['Esportes', ['Sports', 'Football']],
+  ['Notícias', ['News']],
+  ['Infantil', ['Infantil', 'Cartoons']],
+  ['Filmes', ['Movies']],
+  ['Séries', ['Series', '24 Horas']],
+  ['Documentários', ['Documentary']],
+  ['Variedades', ['Entertainment']],
+  ['Música', ['Music']],
+  ['Regionais', ['Regionais']],
+  ['Educação e Cultura', ['Education', 'Culture', 'Public', 'Cooking', 'Agribusiness']],
+  ['A Fazenda', ['A Fazenda']],
+];
+const TV_CATALOGOS = Object.fromEntries(TV_CATEGORIAS.map(([rotulo, internas]) => [
+  'kingcine-tv-' + rotulo.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+  { rotulo, internas },
+]));
+const TV_GENERO_INTERNO = Object.fromEntries(
+  TV_CATEGORIAS.flatMap(([rotulo, internas]) => [[rotulo, internas],
+    ...internas.map((i) => [i, [i]])]));
+
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.68',
+  version: '0.9.69',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -504,17 +536,17 @@ const MANIFEST = {
       // na lista sem gênero até atualizar aqui; busca acha igual.
       {
         name: 'genre', isRequired: false,
-        options: [
-          'Destaques', 'A Fazenda', 'TV Aberta', 'Sports', 'Football',
-          'News', 'Regionais', 'Infantil', 'Cartoons', 'Documentary',
-          'Movies', 'Series', 'Entertainment', '24 Horas', 'Music',
-          'Agribusiness', 'Cooking', 'Education', 'Public', 'Culture',
-          'Cars', 'Weather', 'High Definition (HD)',
-        ],
+        options: TV_CATEGORIAS.map(([rotulo]) => rotulo),
       },
       { name: 'skip', isRequired: false },
     ],
-  }],
+  },
+  // Catalogos por categoria: fileira propria mesmo em cliente
+  // que ignora o extra genre.
+  ...Object.entries(TV_CATALOGOS).map(([id, { rotulo }]) => ({
+    type: 'tv', id, name: 'King Cine TV — ' + rotulo,
+    extra: [{ name: 'search', isRequired: false }, { name: 'skip', isRequired: false }],
+  }))],
   // v0.9.7: rotação da assinatura pelo stremio-addons.net — o site
   // emitiu uma assinatura nova (a da v0.9.6 deixou de ser válida e o
   // Verify falhava mesmo com o campo presente). A assinatura nova
@@ -1688,13 +1720,16 @@ function buildAddon() {
   });
 
   builder.defineCatalogHandler(async ({ type, id, extra }) => {
-    if (type !== 'tv' || id !== 'kingcine-tv') return { metas: [] };
+    if (type !== 'tv' || (id !== 'kingcine-tv' && !TV_CATALOGOS[id])) return { metas: [] };
     try {
       const { channels } = await getTvChannels();
       let list = channels;
       const genre = extra && extra.genre;
       const search = extra && extra.search;
-      if (genre) list = list.filter((c) => c.categories.includes(genre));
+      const internas = TV_CATALOGOS[id] ? TV_CATALOGOS[id].internas
+        : (genre ? (TV_GENERO_INTERNO[genre] || [genre]) : null);
+      if (internas) list = list.filter((c) =>
+        c.categories.some((cat) => internas.includes(cat)));
       if (search) {
         const q = normalizeText(search).trim();
         if (q) list = list.filter((c) => normalizeText(c.name).includes(q));

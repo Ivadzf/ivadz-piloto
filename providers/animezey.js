@@ -87,7 +87,18 @@
 // tambem e o link assinado dele toca no mesmo host (Range 206) —
 // vira o par principal. Os pares limitados ficam de fallback com
 // cooldown proprio (nao queimar a quota deles a cada titulo).
+// v0.9.72 (2026-12-17): dono brigando com a Cloudflare (Telegram
+// oficial: contas banidas, dominio animezey.xyz morto). Par
+// principal 16082023 = 404/1042, 23112022 = 404/1042, animezeydl
+// = 429/1027. Host novo anunciado no Telegram
+// (animezey2.orezraey2.workers.dev): raiz 200 mas busca 500/1101
+// (worker quebrado/sincronizando) — entra como 1o par p/ recuperar
+// sozinho quando o dono arrumar; cooldown longo segura o custo.
 const PAIRS = [
+  {
+    search: 'https://animezey2.orezraey2.workers.dev',
+    download: 'https://animezey2.orezraey2.workers.dev',
+  },
   {
     search: 'https://animezey16082023.animezey16082023.workers.dev',
     download: 'https://animezey16082023.animezey16082023.workers.dev',
@@ -101,9 +112,11 @@ const PAIRS = [
     download: 'https://animezey16082023.animezey16082023.workers.dev',
   },
 ];
-// Cooldown por par apos 429/1027: par limitado nao e chamado de
-// novo por 60 min (cada chamada conta na quota do dono).
+// Cooldown por par apos erro: 429/1027 = 60 min (quota do dono);
+// par morto (404/1042, 500/1101, rede) = 2 h (v0.9.72, nao gastar
+// banda batendo em worker banido/quebrado a cada titulo).
 const PAIR_COOLDOWN_MS = 60 * 60 * 1000;
+const PAIR_DEAD_COOLDOWN_MS = 2 * 60 * 60 * 1000;
 const pairCooldownUntil = new Map();
 const SEARCH_TIMEOUT_MS = 5000;
 const MAX_STREAMS = 3;
@@ -427,6 +440,10 @@ async function getStreamsInner(tmdbId, mediaType, season, episode, opts) {
           saw429 = true;
           pairCooldownUntil.set(pair.search, Date.now() + PAIR_COOLDOWN_MS);
           console.log('[AnimeZeY] par ' + pair.search + ' 429/1027, cooldown 60 min');
+        } else {
+          pairCooldownUntil.set(pair.search, Date.now() + PAIR_DEAD_COOLDOWN_MS);
+          console.log('[AnimeZeY] par ' + pair.search + ' erro (' +
+            String(err && err.message || err).slice(0, 80) + '), cooldown 2 h');
         }
         break; // erro abandona o par, nao insiste nas queries
       }
@@ -441,6 +458,7 @@ async function getStreamsInner(tmdbId, mediaType, season, episode, opts) {
     const err = new Error('AnimeZeY: buscas falharam nos pares' +
       (saw429 ? ' (429)' : ''));
     if (saw429) err.status = 429;
+    err.allPairsFailed = true; // breaker pausa longa (v0.9.72)
     throw err;
   }
 
@@ -485,7 +503,7 @@ async function getStreamsInner(tmdbId, mediaType, season, episode, opts) {
 
 
 // --- Circuit breaker 429 (v0.9.58, estilo FSHD v0.9.27) ---------
-const BREAKER_PAUSE_MS = 60 * 60 * 1000; // v0.9.59: 60 min sem chamar os workers (1027 = quota do dono estourada; prova depois e 1 busca so, etapas)
+const BREAKER_PAUSE_MS = 2 * 60 * 60 * 1000; // v0.9.72: 2 h (workers banidos/quebrados; prova depois e 1 busca so, etapas)
 const breaker = { openUntil: 0, probing: false, lastSkipLogAt: 0 };
 
 function is429(err) {
@@ -548,7 +566,7 @@ async function getStreams(tmdbId, mediaType, season, episode, opts) {
       breakerSuccess(gate.probe);
       return streams;
     } catch (err) {
-      if (is429(err)) breakerTrip();
+      if (is429(err) || err.allPairsFailed) breakerTrip();
       else if (gate.probe) breakerReleaseProbe();
       throw err;
     }

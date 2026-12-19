@@ -624,7 +624,7 @@ const PROVIDER_TIMEOUT_OVERRIDES_MS = {
   PrimeFlix: 6500, frameXTV: 9000,
   // Indices singleton frios (SeeYou 10,6 MB gzip streaming,
   // SuperAnimes 1,8 MB) + resolve: teto maior so no frio.
-  SeeYou: 12000, SuperAnimes: 12000, MegaFilmesHD50: 12000, Kairou: 12000,
+  SeeYou: 12000, SuperAnimes: 12000, MegaFilmesHD50: 12000, Kairou: 30000,
   // Lemovie frio lento (s2/s3 paralelo, timeout proprio 9 s);
   // Overflix busca+ficha+Byse em cadeia.
   Lemovie: 12000, Overflix: 14000,

@@ -463,6 +463,10 @@ const animesfhd = require('./providers/animesfhd');
 const multicanais = require('./providers/multicanais');
 const seeyou = require('./providers/seeyou');
 const superanimes = require('./providers/superanimes');
+const vizer = require('./providers/vizer');
+const overflix = require('./providers/overflix');
+const lemovie = require('./providers/lemovie');
+const vidrift = require('./providers/vidrift');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
@@ -476,6 +480,16 @@ installFetchGuard();
 if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY;
 
 
+// v0.9.76: 4 providers provados 2026-12-19 (go Davi portar
+// limpos — GUIREPO-REANALISE-2026-12-19.md +
+// RETESTE-DATACENTER-IPBR-2026-12-19.md). Vizer (TMDB direto,
+// dub 720p cross-IP, leg so com legenda PT provada), Overflix
+// (busca videobox + ficha confere TMDB id, so Byse via lib/byse,
+// dub 1080p variante), Lemovie s2+s3 e VidRift (EN com PT
+// parcial: so servem com audio PT ou legenda PT provados na
+// playlist — sem excecao EN nova; qualidade variante, breaker/
+// timeout, VidRift nao rotula dublado sem faixa PT). Sem proxy/
+// decrypt novo/credencial; cartao honesto sem prova sem qualidade.
 // v0.9.75: reteste BRFlix/Kairou/FilmeFlix/MegaEmbed no IP BR
 // (2026-12-19 — RETESTE-4-PROVIDERS-2026-12-19.md). Kairou
 // REATIVADO corrigido (PoW de sessao, type=tv, so fonte direta
@@ -539,7 +553,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.75',
+  version: '0.9.76',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -599,6 +613,9 @@ const PROVIDER_TIMEOUT_OVERRIDES_MS = {
   // Indices singleton frios (SeeYou 10,6 MB gzip streaming,
   // SuperAnimes 1,8 MB) + resolve: teto maior so no frio.
   SeeYou: 12000, SuperAnimes: 12000, MegaFilmesHD50: 12000, Kairou: 12000,
+  // Lemovie frio lento (s2/s3 paralelo, timeout proprio 9 s);
+  // Overflix busca+ficha+Byse em cadeia.
+  Lemovie: 12000, Overflix: 12000,
 };
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
 // Providers desativados NESTE host: v0.9.74 reativou no IP BR da
@@ -668,6 +685,9 @@ const PROVIDER_TTL_MS = {
   // v0.9.74: SeeYou URL assinada/play (expiry nao provado, resolve
   // cache interno 45 min); SuperAnimes MP4 estavel sem token.
   SeeYou: 60 * MIN, SuperAnimes: 180 * MIN,
+  // v0.9.76: Vizer R2 assinado 5 h; Overflix master Byse ~15 min
+  // (igual Pomfy); Lemovie/VidRift URL sem expiry conhecido.
+  Vizer: 60 * MIN, Overflix: 5 * MIN, Lemovie: 60 * MIN, VidRift: 60 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
@@ -694,6 +714,7 @@ const PROVIDER_STALE_GRACE_MS = {
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN,
   MegaFilmesHD50: 60 * MIN, MegaEmbed: 60 * MIN,
   RedeCanaisBuilders: 60 * MIN, SeeYou: 30 * MIN,
+  Vizer: 60 * MIN, Overflix: 5 * MIN, Lemovie: 30 * MIN, VidRift: 30 * MIN,
 };
 function providerStaleGraceMs(name) {
   if (Object.prototype.hasOwnProperty.call(PROVIDER_STALE_GRACE_MS, name)) {
@@ -718,6 +739,8 @@ const ACTIVE_PROVIDER_NAMES = [
   // v0.9.74 reativados + novos geo IP BR
   'Pomfy', 'RedeCanaisBuilders', 'MegaFilmesHD50', 'Streamberry',
   'HypeFlixVIP', 'SeeYou', 'SuperAnimes', 'Kairou',
+  // v0.9.76
+  'Vizer', 'Overflix', 'Lemovie', 'VidRift',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
 // DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria
@@ -729,6 +752,9 @@ const ALWAYS_PROVIDER_NAMES = [
   'LikePlay', 'AnimeZeY', 'Cinegratis', 'SeeYou',
   'MovieBox', 'BRFlix', 'RedeFlix', 'PobreFlixDirect', 'Pomfy',
   'Kairou', 'RedeCanaisBuilders', 'Streamberry', 'MegaFilmesHD50',
+  // v0.9.76: filme+serie, qualquer idioma (gate PT interno no
+  // Lemovie/VidRift; Vizer/Overflix catalogo PT).
+  'Vizer', 'Overflix', 'Lemovie', 'VidRift',
 ];
 function applicableProviderNames(type, originalLanguage) {
   const lang = originalLanguage || null;
@@ -1543,6 +1569,18 @@ function buildAddon() {
       { name: 'SeeYou', fresh: true, run: () => seeyou.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
       // SuperAnimes (v0.9.74): anime dub+leg MP4 direto, gate ja.
       { name: 'SuperAnimes', fresh: true, run: gate(['ja'], () => superanimes.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
+      // Vizer (v0.9.76): TMDB direto dub 720p cross-IP; leg so
+      // com legenda PT provada.
+      { name: 'Vizer', fresh: true, run: () => vizer.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // Overflix (v0.9.76): busca videobox, ficha confere TMDB
+      // id, so Byse (lib/byse) dub/leg pela etiqueta do site.
+      { name: 'Overflix', fresh: true, run: () => overflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // Lemovie (v0.9.76): EN PT-parcial, gate audio/legenda PT
+      // provados; s2+s3 paralelo c/ breaker.
+      { name: 'Lemovie', fresh: true, run: () => lemovie.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // VidRift (v0.9.76): EN PT-parcial, gate idem; dublado so
+      // com faixa PT no master.
+      { name: 'VidRift', fresh: true, run: () => vidrift.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name) && applicable.has(job.name));
     const jobs = cacheJobs.filter((job) => applicable.has(job.name))
       .concat(makeFreshJobs());

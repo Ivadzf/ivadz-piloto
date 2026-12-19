@@ -35,8 +35,12 @@
 // fontes (mesmo após alternates) é vazio legítimo -> [].
 // Sem login, sem captcha, sem credencial.
 
-const API_BASES = ['https://api.framextv.tech', 'https://api.framextv.cc'];
-const REFERER = 'https://framextv.cc/';
+// 2026-12-19: domínios velhos (.tech/.cc/.xyz) só devolvem o vídeo
+// "Unavailable here, watch on framextv.fun" (bumper.m3u8); os vivos
+// são .fun/.app/.pro E exigem headers Sec-Fetch-* de navegador —
+// sem eles, até o .fun devolve o bumper (provado na VPS).
+const API_BASES = ['https://api.framextv.fun', 'https://api.framextv.app', 'https://api.framextv.pro'];
+const REFERER = 'https://framextv.fun/';
 const TIMEOUT_MS = 8000;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 // Servidor rotulado de outro idioma (áudio dublado que não é o
@@ -48,7 +52,11 @@ async function fetchTimeout(url, extraHeaders) {
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     return await fetch(url, {
-      headers: { 'User-Agent': UA, Referer: REFERER, ...(extraHeaders || {}) },
+      headers: {
+        'User-Agent': UA, Referer: REFERER,
+        'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty',
+        ...(extraHeaders || {}),
+      },
       signal: controller.signal, redirect: 'follow',
     });
   } finally {
@@ -87,11 +95,32 @@ function ptSubtitles(data) {
 
 // Fontes úteis da resposta: sem outro idioma, sem repetir a mesma
 // fonte em toda rota (1ª rota do grupo + Direct), dedupe por URL.
+// Desembrulha rota de proxy deles (api/proxy, workers.dev) p/ a URL
+// direta do parâmetro url=; bumper/banner é o aviso, nunca stream.
+function unwrap(s) {
+  let url = s.url;
+  let referer = REFERER;
+  try {
+    const u = new URL(url);
+    const inner = u.searchParams.get('url');
+    if (inner && /^https?:\/\//.test(inner) &&
+        (/\/api\/proxy$/.test(u.pathname) || u.hostname.endsWith('workers.dev'))) {
+      url = inner;
+      const ref = u.searchParams.get('referer') || u.searchParams.get('ref') || u.searchParams.get('origin');
+      if (ref) referer = ref.endsWith('/') ? ref : ref + '/';
+    }
+  } catch (_) { /* url crua */ }
+  if (/bumper|banner/i.test(url)) return null;
+  return { ...s, url, referer };
+}
+
 function pickSources(data) {
   const sources = (data && Array.isArray(data.sources)) ? data.sources : [];
   const groups = new Map();
-  for (const s of sources) {
-    if (!s || typeof s.url !== 'string' || !s.url) continue;
+  for (const raw of sources) {
+    if (!raw || typeof raw.url !== 'string' || !raw.url) continue;
+    const s = unwrap(raw);
+    if (!s) continue;
     const server = String(s.server || '');
     if (OTHER_LANG_RE.test(server)) continue;
     const group = server.replace(/\s*·\s*(Direct|Relay|Worker|VPS)\s*$/i, '').trim() || 'padrao';
@@ -151,7 +180,8 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     try {
       data = await fetchJson(b + '/api/stream?' + params);
       base = b;
-      if (data && data.success) break;
+      // Sucesso só com bumper = espelho morto; tenta o próximo.
+      if (data && data.success && pickSources(data).length) break;
     } catch (err) {
       lastError = err;
       data = null;
@@ -184,7 +214,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     title: 'Original',
     url: s.url,
     quality: (await probeQuality(s.url)) || normalizeQuality(s.quality),
-    headers: { Referer: REFERER },
+    headers: { Referer: s.referer || REFERER },
     subtitles,
   })));
   return streams;

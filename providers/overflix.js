@@ -30,11 +30,38 @@ const { parseMaster, isPtTrack } = require('../lib/hlsmaster');
 
 const BASE = 'https://www.overflix.codes';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const FETCH_TIMEOUT_MS = 8000;
+const FETCH_TIMEOUT_MS = 10000;
 const BREAKER_MS = 30 * 60 * 1000;
 const FICHA_TTL_MS = 6 * 60 * 60 * 1000;
 let breakerUntil = 0;
 const fichaCache = new Map(); // tmdb+tipo -> {at, ficha|null}
+const fichaInflight = new Map(); // dedupe busca simultânea
+// Semáforo (v0.9.78): a busca ajax da origem degrada sob
+// concorrência (3 s -> 13 s medido na estreia); no máximo 3
+// resoluções Overflix ao mesmo tempo, fila curta e desiste.
+let activeJobs = 0;
+const jobQueue = [];
+function acquireJob() {
+  if (activeJobs < 3) { activeJobs++; return Promise.resolve(true); }
+  return new Promise((resolve) => {
+    const waiter = { resolve, timer: null };
+    waiter.timer = setTimeout(() => {
+      const i = jobQueue.indexOf(waiter);
+      if (i >= 0) jobQueue.splice(i, 1);
+      resolve(false);
+    }, 4000);
+    jobQueue.push(waiter);
+  });
+}
+function releaseJob() {
+  const waiter = jobQueue.shift();
+  if (waiter) {
+    clearTimeout(waiter.timer);
+    waiter.resolve(true); // vaga passa direto, activeJobs igual
+  } else {
+    activeJobs = Math.max(0, activeJobs - 1);
+  }
+}
 
 function normalize(s) {
   return String(s || '')
@@ -116,6 +143,14 @@ async function searchFicha(tmdbId, isTv, info) {
   const key = (isTv ? 'tv:' : 'movie:') + tmdbId;
   const hit = fichaCache.get(key);
   if (hit && Date.now() - hit.at < FICHA_TTL_MS) return hit.ficha;
+  if (fichaInflight.has(key)) return fichaInflight.get(key);
+  const promise = searchFichaUncached(key, tmdbId, isTv, info)
+    .finally(() => fichaInflight.delete(key));
+  fichaInflight.set(key, promise);
+  return promise;
+}
+
+async function searchFichaUncached(key, tmdbId, isTv, info) {
   const queries = [...new Set([info && info.title, info && info.originalTitle]
     .map((t) => String(t || '').trim()).filter(Boolean))];
   let ficha = null;
@@ -217,6 +252,15 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   if (!/^\d+$/.test(String(tmdbId || ''))) return [];
   if (!info || (!info.title && !info.originalTitle)) return [];
   if (Date.now() < breakerUntil) return [];
+  if (!(await acquireJob())) return [];
+  try {
+    return await getStreamsInner(tmdbId, mediaType, season, episode, info);
+  } finally {
+    releaseJob();
+  }
+}
+
+async function getStreamsInner(tmdbId, mediaType, season, episode, info) {
   const isTv = mediaType === 'tv';
   const s = Number(season) || 1;
   const e = Number(episode) || 1;

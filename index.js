@@ -480,6 +480,9 @@ installFetchGuard();
 if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY;
 
 
+// v0.9.78: Overflix com semaforo de 3 resolucoes + dedupe de
+// busca (origem degrada sob concorrencia, busca 3->13 s) e
+// teto de job 14 s.
 // v0.9.77: ajustes da estreia da v0.9.76 sob carga real —
 // Overflix busca unica sem ano (ajax ~3 s repetida estourava o
 // teto), Lemovie breaker por source (502 frio nao derruba o
@@ -557,7 +560,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.77',
+  version: '0.9.78',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -619,7 +622,7 @@ const PROVIDER_TIMEOUT_OVERRIDES_MS = {
   SeeYou: 12000, SuperAnimes: 12000, MegaFilmesHD50: 12000, Kairou: 12000,
   // Lemovie frio lento (s2/s3 paralelo, timeout proprio 9 s);
   // Overflix busca+ficha+Byse em cadeia.
-  Lemovie: 12000, Overflix: 12000,
+  Lemovie: 12000, Overflix: 14000,
 };
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
 // Providers desativados NESTE host: v0.9.74 reativou no IP BR da

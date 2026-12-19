@@ -1,7 +1,7 @@
 // providers/megafilmeshd50.js — provider MegaFilmesHD50 (v0.9.8, 2026-12-09)
 //
-// Fonte: megafilmeshd.center (alias megafilmeshd50.cyou -> 301 p/ o
-// .center) — IPS (Invision Community) + app videobox, filmes + séries
+// Fonte: megafilmeshd.city (v0.9.74; era .center, que virou 404
+// na busca — probe VPS IP BR 2026-12-19) — IPS (Invision Community) + app videobox, filmes + séries
 // PT-BR, dublado e legendado. Cadeia provada em LEVA-LIETBR-6-ANALISE.md
 // §1 (VM, tudo como guest, sem login, sem Turnstile):
 //
@@ -28,14 +28,12 @@
 //      código `hide` / 404 — nenhum dos três foi provado, NÃO entram).
 //      Embed `https://bysebuho.com/e/<código>` -> fluxo Byse via o
 //      `lib/byse.js` já existente, sem adaptação (parentPage = ficha
-//      do título no .center). PoW dificuldade 12 (<100 ms nos testes).
+//      do título no .city). PoW dificuldade 12 (<100 ms nos testes).
 //   6. Master `.m3u8` do CDN (`edge<N>-<região>-sprintcdn.<id>.com/
 //      hls2/...`, mesmo CDN do Pomfy/Streamberry) validado (#EXTM3U)
-//      e servido pelo proxy do addon (`/proxy/megafilmeshd50/hls/*` —
-//      entrada a criar em lib/proxy.js, mesmo padrão do streamberry).
-//      O CDN exige o UA do cliente Android do Byse (provado p/ o
-//      Streamberry no mesmo CDN: UA de Windows dá 404) — o UA vai na
-//      URL do proxy (`&ua=`) e nos headers da stream.
+//      e servido DIRETO (proxy desmontado desde a v0.9.20). O CDN
+//      exige o UA do cliente Android do Byse (UA de Windows dá
+//      404) — o UA + Referer vão nos headers da stream.
 //
 // Áudio: vem de QUAL lista o código saiu (`servers_dub` -> Dublado,
 // `servers_leg` -> Legendado) — o master é variante única sem
@@ -67,8 +65,9 @@
 // (nunca hardcodada) e logada pelo lib/byse.js.
 
 const { resolveByse } = require('../lib/byse');
+const { qualityFromMaster } = require('../lib/mp4probe');
 
-const BASE = 'https://www.megafilmeshd.center';
+const BASE = 'https://www.megafilmeshd.city'; // v0.9.74: dominio novo (probe VPS 2026-12-19)
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const FETCH_TIMEOUT_MS = 10000;
 
@@ -238,21 +237,11 @@ function parseServers(str) {
   return out;
 }
 
-// Maior altura do master -> rótulo de qualidade. O label "1080p" do
-// Byse NÃO manda: o LEG do BB 1x1 traz label 1080p mas o master é
-// 1280x720 — o cartão tem que dizer 720p, que é o vídeo real.
-function qualityFromMaster(text) {
-  let maxH = 0;
-  for (const line of String(text || '').split(/\r?\n/)) {
-    const m = /RESOLUTION=\d+x(\d+)/.exec(line.trim());
-    if (m) maxH = Math.max(maxH, Number(m[1]));
-  }
-  if (maxH >= 2000) return '2160p';
-  if (maxH >= 1000) return '1080p';
-  if (maxH >= 650) return '720p';
-  if (maxH >= 450) return '480p';
-  if (maxH >= 300) return '360p';
-  return 'Auto';
+// Qualidade pela maior variante do master (classe 1280x536 =
+// 720p); o label "1080p" do Byse nao manda. Sem RESOLUTION ->
+// '' (cartao sem qualidade, v0.9.74 — era 'Auto').
+function qualityFromMasterText(text) {
+  return qualityFromMaster(text);
 }
 
 async function resolveByseCode(byseBase, code, parentPage, audio) {
@@ -275,7 +264,7 @@ async function resolveByseCode(byseBase, code, parentPage, audio) {
     // embed vão em proxyHeaders — o CDN exige esse UA no
     // master/variante/segmentos (o de Windows dá 404 — 2026-12-09).
     url: best.url,
-    quality: qualityFromMaster(masterText),
+    quality: qualityFromMasterText(masterText),
     language: audio,
     headers: { 'User-Agent': resolved.userAgent, Referer: embedUrl },
     // Sem subtitles: o master não traz #EXT-X-MEDIA e o Byse devolve
@@ -334,7 +323,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     const dub = parseServers(pd.servers_dub);
     const leg = parseServers(pd.servers_leg);
     const jobs = [];
-    if (dub.byse) jobs.push(['Dublado', dub.byse]);
+    if (dub.byse) jobs.push([info && info.originalLanguage === 'pt' ? 'Original' : 'Dublado', dub.byse]);
     if (leg.byse && leg.byse !== dub.byse) jobs.push(['Legendado', leg.byse]);
     if (!jobs.length) return [];
 
@@ -360,4 +349,4 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
 module.exports = { getStreams };
 
 // Exportado só para testes em Node (não usado pelo addon).
-module.exports._test = { normalizeTitle, parseSearchCards, findCard, parseServers, qualityFromMaster };
+module.exports._test = { normalizeTitle, parseSearchCards, findCard, parseServers, qualityFromMaster: qualityFromMasterText };

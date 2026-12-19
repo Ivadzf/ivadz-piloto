@@ -461,6 +461,8 @@ const homura = require('./providers/homura');
 const betteranime = require('./providers/betteranime');
 const animesfhd = require('./providers/animesfhd');
 const multicanais = require('./providers/multicanais');
+const seeyou = require('./providers/seeyou');
+const superanimes = require('./providers/superanimes');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
@@ -474,6 +476,20 @@ installFetchGuard();
 if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY;
 
 
+// v0.9.74: IP BR da VPS EletricHost (go Davi retestar+construir
+// geo, probes 2026-12-19 — PROBE-GEO-VPS-2026-12-19.md +
+// PROVIDERS-IPBR-2026-12-19.md). REATIVADOS: Pomfy (fresco,
+// legenda PT direta do master), RedeCanaisBuilders e
+// MegaFilmesHD50 (BASE megafilmeshd.city) — Auto vira cartao sem
+// qualidade; Streamberry corrigido (qualidade so do master,
+// 1280x536=720p, DIRECT MP4 R2 com probe SPS preferido por
+// audio); HypeFlixVIP (BASE hypeflixtube.com, cookie starstruck
+// nunca cross-domain, 3+ controles 480p na VPS). NOVOS: SeeYou
+// VOD (indice catalogo.json streaming, resolve sem conta,
+// breaker region/locked) e SuperAnimes (indices dub+leg, slug
+// sem "(Dublado)", qualidade por token amostrado). Seguem
+// desativados: MovieBox, CNVS, BRFlix, Kairou, FilmeFlix,
+// MegaEmbed, RedeFlix, PobreFlixDirect, Cinegratis.
 // v0.9.71: multicanaishd TV complementar (go Davi 2026-12-16;
 // probe Render 4/4 cross-IP — providers/multicanais.js). Mesmo
 // catalogo, dedupe por nome normalizado (2 streams no mesmo
@@ -513,7 +529,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.73',
+  version: '0.9.74',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -568,19 +584,23 @@ const MANIFEST = {
 const PROVIDER_TIMEOUT_MS = 10000; // v0.9.63: era 12 s; lista nao espera o mais lento p/ sempre
 // v0.9.63: teto por provider p/ quem segura a vaga devolvendo 0
 // (logs 2026-12-15: PrimeFlix 12.002/10.393/7.651 ms com 0 streams).
-const PROVIDER_TIMEOUT_OVERRIDES_MS = { PrimeFlix: 6500, frameXTV: 9000 };
+const PROVIDER_TIMEOUT_OVERRIDES_MS = {
+  PrimeFlix: 6500, frameXTV: 9000,
+  // Indices singleton frios (SeeYou 10,6 MB gzip streaming,
+  // SuperAnimes 1,8 MB) + resolve: teto maior so no frio.
+  SeeYou: 12000, SuperAnimes: 12000, MegaFilmesHD50: 12000,
+};
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
-// Providers desativados NESTE host (v0.9.18, decisão do Davi): na
-// Render eles só gastam tempo/CPU — 403 de IP datacenter (CNVS,
-// FilmeFlix, BRFlix, Kairou; RedeCanaisBuilders desde a v0.9.35,
-// domínio novo redecanaisby.cfd barra datacenter), timeout
-// (MovieBox, Pomfy), 404/zero (MegaFilmesHD50, HypeFlixVIP,
-// Streamberry, MegaEmbed) e RedeFlix morto. Código intacto: p/
-// reativar (ex.: voltar p/ a BeamUp), basta tirar o nome daqui.
+// Providers desativados NESTE host: v0.9.74 reativou no IP BR da
+// VPS Pomfy, RedeCanaisBuilders, MegaFilmesHD50, Streamberry e
+// HypeFlixVIP (probe 2026-12-19). Seguem fora: MovieBox
+// (Referer+cross-IP 426, celular decide), CNVS (env Firebase
+// vazias), BRFlix/Kairou/FilmeFlix/MegaEmbed/RedeFlix/
+// PobreFlixDirect (proxy de video) e Cinegratis (banda/
+// redundancia). Codigo intacto: reativa tirando o nome daqui.
 const DISABLED_PROVIDERS = new Set([
   'MovieBox', 'BRFlix', 'RedeFlix', 'PobreFlixDirect',
-  'FilmeFlix', 'Pomfy', 'Kairou', 'HypeFlixVIP', 'Streamberry',
-  'MegaFilmesHD50', 'MegaEmbed', 'CNVS', 'RedeCanaisBuilders',
+  'FilmeFlix', 'Kairou', 'MegaEmbed', 'CNVS',
   // v0.9.58 (banda, go do Davi): Cinegratis redundante na familia
   // brstream (VisionCine + CineAgora cobrem; ver cabecalho).
   // Codigo intacto — reativa tirando daqui.
@@ -635,6 +655,9 @@ const PROVIDER_TTL_MS = {
   FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
   MegaEmbed: 60 * MIN, CNVS: 5 * MIN, Homura: 60 * MIN, BetterAnime: 60 * MIN, AnimesFHD: 60 * MIN,
+  // v0.9.74: SeeYou URL assinada/play (expiry nao provado, resolve
+  // cache interno 45 min); SuperAnimes MP4 estavel sem token.
+  SeeYou: 60 * MIN, SuperAnimes: 180 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
@@ -660,7 +683,7 @@ const PROVIDER_STALE_GRACE_MS = {
   FilmeFlix: 0, Pomfy: 5 * MIN, Kairou: 0, CNVS: 0,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN,
   MegaFilmesHD50: 60 * MIN, MegaEmbed: 60 * MIN,
-  RedeCanaisBuilders: 60 * MIN,
+  RedeCanaisBuilders: 60 * MIN, SeeYou: 30 * MIN,
 };
 function providerStaleGraceMs(name) {
   if (Object.prototype.hasOwnProperty.call(PROVIDER_STALE_GRACE_MS, name)) {
@@ -682,6 +705,9 @@ const ACTIVE_PROVIDER_NAMES = [
   'GoodVideos', 'ZappTV', 'AnimesOnline', 'Otakulogia', 'Animy',
   'NovelasFlix', 'ZAYRO', 'LikePlay', 'AnimeZeY', 'Homura',
   'BetterAnime', 'AnimesFHD',
+  // v0.9.74 reativados + novos geo IP BR
+  'Pomfy', 'RedeCanaisBuilders', 'MegaFilmesHD50', 'Streamberry',
+  'HypeFlixVIP', 'SeeYou', 'SuperAnimes',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
 // DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria
@@ -690,7 +716,7 @@ const ALWAYS_PROVIDER_NAMES = [
   'PrimeFlix', 'CineAgora', 'EmbedMovies', 'WatchPlay', 'FSHD',
   'TopFlix', 'OnePlayer', 'Seekee', 'Carnaval', 'VisionCine',
   'frameXTV', 'PtFilmes', 'GoodVideos', 'ZappTV', 'ZAYRO',
-  'LikePlay', 'AnimeZeY', 'Cinegratis',
+  'LikePlay', 'AnimeZeY', 'Cinegratis', 'SeeYou',
   'MovieBox', 'BRFlix', 'RedeFlix', 'PobreFlixDirect', 'Pomfy',
   'Kairou', 'RedeCanaisBuilders', 'Streamberry', 'MegaFilmesHD50',
 ];
@@ -705,7 +731,7 @@ function applicableProviderNames(type, originalLanguage) {
     if (!lang || asian.includes(lang)) names.push('Seudorama', 'DoramaOnline', 'Homura');
     if (lang === 'ja') names.push('AnimesOnline', 'Otakulogia', 'Animy');
     if (!lang || lang === 'pt' || lang === 'es') names.push('NovelasFlix');
-    if (!lang || lang === 'ja') names.push('BetterAnime', 'AnimesFHD');
+    if (!lang || lang === 'ja') names.push('BetterAnime', 'AnimesFHD', 'SuperAnimes');
   }
   return names.filter((name) => !DISABLED_PROVIDERS.has(name));
 }
@@ -1434,17 +1460,17 @@ function buildAddon() {
       { name: 'WatchPlay', fresh: true, run: () => watchplay.getStreams(tmdbId, mediaType, season, episode) },
       { name: 'FSHD', fresh: true, run: () => fshd.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
       { name: 'FilmeFlix', fresh: true, run: () => filmeflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
-      { name: 'Pomfy', fresh: true, run: () => pomfy.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'Pomfy', fresh: true, run: () => pomfy.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
       { name: 'TopFlix', fresh: true, run: () => topflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'TopFilmes', fresh: true, run: () => topfilmes.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'Seudorama', fresh: true, run: gate(['ko', 'zh', 'ja', 'th'], () => seudorama.getStreams(tmdbId, mediaType, season, episode)) },
       { name: 'DoramaOnline', fresh: true, run: gate(['ko', 'zh', 'ja', 'th'], () => doramasonline.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId })) },
       { name: 'Kairou', fresh: true, run: () => kairou.getStreams(tmdbId, mediaType, season, episode, { title: display.title }) },
-      { name: 'HypeFlixVIP', fresh: true, run: () => hypeflixvip.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
-      { name: 'RedeCanaisBuilders', fresh: true, run: () => redecanaisbuilders.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
-      { name: 'Streamberry', fresh: true, run: () => streamberry.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'HypeFlixVIP', fresh: true, run: () => hypeflixvip.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      { name: 'RedeCanaisBuilders', fresh: true, run: () => redecanaisbuilders.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      { name: 'Streamberry', fresh: true, run: () => streamberry.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
       { name: 'Cinegratis', fresh: true, run: () => cinegratis.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
-      { name: 'MegaFilmesHD50', fresh: true, run: () => megafilmeshd50.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
+      { name: 'MegaFilmesHD50', fresh: true, run: () => megafilmeshd50.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
       { name: 'MegaEmbed', fresh: true, run: () => megaembed.getStreams(tmdbId, mediaType, season, episode, { title: display.title, year: display.year, imdbId }) },
       { name: 'CNVS', fresh: true, run: () => cnvs.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
       // OnePlayer (v0.9.21): MP4 direto dublado resolvido pela página do
@@ -1502,6 +1528,11 @@ function buildAddon() {
       // AnimesFHD (v0.9.70): anime dub+leg 720p medido via API
       // JSON sem login; fonte validada c/ fallback (s5 502).
       { name: 'AnimesFHD', fresh: true, run: gate(['ja'], () => animesfhd.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
+      // SeeYou (v0.9.74): catalogo PT por TMDB id (filme/serie/
+      // anime/dorama/novela), MP4 direto validado, sem qualidade.
+      { name: 'SeeYou', fresh: true, run: () => seeyou.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // SuperAnimes (v0.9.74): anime dub+leg MP4 direto, gate ja.
+      { name: 'SuperAnimes', fresh: true, run: gate(['ja'], () => superanimes.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name) && applicable.has(job.name));
     const jobs = cacheJobs.filter((job) => applicable.has(job.name))
       .concat(makeFreshJobs());

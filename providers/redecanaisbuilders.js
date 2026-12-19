@@ -32,6 +32,7 @@
 
 const { parseSps, removeEmulationPrevention } = require('../lib/h264');
 const probeCache = require('../lib/probecache');
+const { qualityFromDims } = require('../lib/mp4probe');
 
 // v0.9.34: domínio novo (Davi, 2026-12-14) — o antigo
 // redecanais.builders redireciona 301 p/ cá.
@@ -73,16 +74,11 @@ function buildVid(tmdbId, mediaType, season, episode) {
   return 'm' + id + '.mp4';
 }
 
-// Qualidade pela altura do SPS (mesmos cortes do TopFlix).
-function qualityFromHeight(h) {
-  if (!h || h <= 0) return 'Auto';
-  if (h >= 2160) return '2160p';
-  if (h >= 1440) return '1440p';
-  if (h >= 1080) return '1080p';
-  if (h >= 720) return '720p';
-  if (h >= 480) return '480p';
-  if (h >= 360) return '360p';
-  return Math.round(h) + 'p';
+// Qualidade pela dimensao do SPS (classe por largura OU altura:
+// 1280x536 = 720p). Sem SPS legivel -> 'Auto' interno, que vira
+// cartao SEM qualidade na saida (v0.9.74).
+function qualityFromHeight(h, w) {
+  return qualityFromDims(w || 0, h || 0) || 'Auto';
 }
 
 // Resolução do SPS dentro do box avcC do MP4 (moov faststart no início
@@ -139,7 +135,7 @@ async function probeMp4(url, cacheKey) {
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length < 12 || buf.toString('latin1', 4, 8) !== 'ftyp') return { ok: false };
     const res2 = resolutionFromAvcc(buf);
-    const quality = qualityFromHeight(res2 && res2.height);
+    const quality = qualityFromHeight(res2 && res2.height, res2 && res2.width);
     if (cacheKey) probeCache.set(cacheKey, quality);
     return { ok: true, quality };
   } catch (err) {
@@ -297,9 +293,10 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     if (!resolved) return [];
     const stream = {
       name: 'RedeCanaisBuilders',
-      title: audio,
+      title: audio === 'Dublado' && info && info.originalLanguage === 'pt'
+        ? 'Original' : audio,
       url: resolved.url,
-      quality: resolved.quality,
+      quality: resolved.quality === 'Auto' ? '' : resolved.quality,
       headers: { 'User-Agent': UA },
     };
     console.log(`[RedeCanaisBuilders] ${mediaType === 'tv' ? 'S' + season + 'E' + episode : 'filme'} tmdb=${tmdbId} ${audio} ${resolved.quality} em ${Date.now() - t0}ms`);

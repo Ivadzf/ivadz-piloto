@@ -1,4 +1,4 @@
-// HypeFlix VIP (hypeflixvip.com) — filmes em PT-BR, HLS com áudio PT
+// HypeFlix VIP (hypeflixtube.com; era hypeflixvip.com, que hoje redireciona p/ ca — v0.9.74) — filmes em PT-BR, HLS com áudio PT
 // via FirePlayer/vaiquecol. Ver HYPEFLIX-REDEFLIX-LEVA.md §2 e TESTE.md
 // (probe rodada 4, 2026-12-08).
 //
@@ -57,9 +57,9 @@
 //     pelo Cinemeta ("City of God") e a busca não acha; com a chave,
 //     funciona.
 
-const { proxyHlsFileUrl, isProxiableHlsUrl } = require('../lib/proxy');
+const { qualityFromMaster } = require('../lib/mp4probe');
 
-const BASE = 'https://www.hypeflixvip.com';
+const BASE = 'https://www.hypeflixtube.com';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const FETCH_TIMEOUT_MS = 10000;
@@ -222,7 +222,7 @@ function parseMaster(text) {
       else if (entry.type === 'SUBTITLES') subtitles.push(entry);
     }
   }
-  return { audio, subtitles, heights };
+  return { audio, subtitles, heights, raw: String(text || '') };
 }
 
 function normLang(l) {
@@ -236,36 +236,23 @@ function normLang(l) {
 // dublado-first; o master do CdD provado na probe traz só a faixa
 // por). Sem faixa por: legenda PT no master -> Legendado; sem
 // nenhuma das duas -> Original (nunca inventar idioma).
-function audioLabel(parsed) {
+function audioLabel(parsed, originalLanguage) {
   const langs = [...new Set(parsed.audio.map((a) => normLang(a.language)).filter(Boolean))];
-  if (langs.includes('pt')) return 'Dublado';
+  if (langs.includes('pt') && langs.length > 1) return 'dual';
+  if (langs.includes('pt')) return originalLanguage === 'pt' ? 'Original' : 'Dublado';
   if (parsed.subtitles.some((s) => normLang(s.language) === 'pt')) return 'Legendado';
   return 'Original';
 }
 
-// Qualidade: maior altura das variantes do master; sem RESOLUTION
-// no master -> 'Auto' (o formatador não põe qualidade no nome).
+// Qualidade: maior variante do master (classe 1280x536 = 720p;
+// controles VPS 2026-12-19: 854x480). Sem RESOLUTION -> ''.
 function qualityLabel(parsed) {
-  const maxH = parsed.heights.length ? Math.max(...parsed.heights) : 0;
-  if (!maxH) return 'Auto';
-  if (maxH >= 2160) return '2160p';
-  if (maxH >= 1440) return '1440p';
-  if (maxH >= 1080) return '1080p';
-  if (maxH >= 720) return '720p';
-  if (maxH >= 540) return '540p';
-  if (maxH >= 480) return '480p';
-  if (maxH >= 360) return '360p';
-  return Math.round(maxH) + 'p';
+  return qualityFromMaster(parsed.raw || '');
 }
 
-// Legenda PT do master: .vtt/.srt/.ass via proxy (mesmo host do
-// CDN — serviável); .m3u8 é playlist de legenda (vai reescrita na
-// variante do proxy) e não entra aqui. Se a URL for de outro host,
-// devolve direta (a rota /proxy/hypeflixvip/hls/file só aceita o
-// vaiquecol). NÃO PROVADO: o master do CdD medido na probe (1.257
-// bytes) não trouxe legenda — este caminho só existe p/ o caso de
-// um título trazer #EXT-X-MEDIA de legenda PT.
-function subtitleEntries(parsed, masterUrl, playerUrl) {
+// Legenda PT do master: .vtt/.srt/.ass DIRETA (v0.9.74 — /proxy
+// desmontado). .m3u8 e playlist de legenda, nao entra aqui.
+function subtitleEntries(parsed, masterUrl) {
   const out = [];
   const seen = new Set();
   const pts = parsed.subtitles.filter((s) => normLang(s.language) === 'pt');
@@ -278,10 +265,7 @@ function subtitleEntries(parsed, masterUrl, playerUrl) {
     seen.add(abs);
     let path = '';
     try { path = new URL(abs).pathname.toLowerCase(); } catch (_) { continue; }
-    if (path.endsWith('.m3u8')) continue; // playlist — vai na variante do proxy
-    if (/\.(vtt|srt|ass)$/.test(path)) {
-      out.push({ url: isProxiableHlsUrl(abs, 'hypeflixvip') ? proxyHlsFileUrl(abs, playerUrl, 'hypeflixvip') : abs, lang: 'pt' });
-    }
+    if (/\.(vtt|srt|ass)$/.test(path)) out.push({ url: abs, lang: 'pt' });
   }
   return out;
 }
@@ -295,10 +279,29 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     const year = info && info.year ? Number(info.year) : null;
     if (!title) return [];
     const t0 = Date.now();
-    const cookies = [];
-    const headers = (extra) => {
+    // Cookie jar POR HOST (v0.9.74): o cookie starstruck_* do
+    // hypeflixtube NAO pode vazar p/ o vaiquecol (cross-domain),
+    // nem o fireplayer_player do embed p/ o site. Cada host so
+    // recebe os cookies que ele mesmo setou (res.url final).
+    const jar = new Map(); // host -> [pares nome=valor]
+    const storeCookies = (res) => {
+      let host = '';
+      try { host = new URL(res.url).host; } catch (_) { return; }
+      const pairs = parseSetCookie(res);
+      if (!host || !pairs.length) return;
+      const arr = jar.get(host) || [];
+      for (const pair of pairs) {
+        const name = pair.split('=')[0];
+        const i = arr.findIndex((x) => x.split('=')[0] === name);
+        if (i >= 0) arr[i] = pair; else arr.push(pair);
+      }
+      jar.set(host, arr);
+    };
+    const headers = (url, extra) => {
       const h = { 'User-Agent': UA, ...(extra || {}) };
-      const c = cookieHeaderValue(cookies);
+      let host = '';
+      try { host = new URL(url).host; } catch (_) { /* sem cookie */ }
+      const c = cookieHeaderValue(jar.get(host) || []);
       if (c) h.Cookie = c;
       return h;
     };
@@ -312,7 +315,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
         headers: { 'User-Agent': UA, Referer: BASE + '/' },
       });
       const searchHtml = await sres.text();
-      cookies.push(...parseSetCookie(sres));
+      storeCookies(sres);
       if (sres.ok) {
         const results = parseSearchResults(searchHtml);
         const want = normalizeTitle(title);
@@ -334,17 +337,17 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     }
 
     // 2. Página do título -> iframe do vaiquecol.
-    const page = await fetchTimeout(titleUrl, { headers: headers({ Referer: BASE + '/' }) });
+    const page = await fetchTimeout(titleUrl, { headers: headers(titleUrl, { Referer: BASE + '/' }) });
     const pageHtml = await page.text();
-    cookies.push(...parseSetCookie(page));
+    storeCookies(page);
     if (!page.ok) return [];
     const embedUrl = extractEmbedIframe(pageHtml);
     if (!embedUrl) return [];
 
     // 3. Embed -> ID do FirePlayer (primeiro 32-hex no HTML cru).
-    const em = await fetchTimeout(embedUrl, { headers: headers({ Referer: titleUrl }) });
+    const em = await fetchTimeout(embedUrl, { headers: headers(embedUrl, { Referer: titleUrl }) });
     const embedHtml = await em.text();
-    cookies.push(...parseSetCookie(em));
+    storeCookies(em);
     if (!em.ok) return [];
     const { id: fireplayerId, hex32Count } = extractFireplayerId(embedHtml);
     if (!fireplayerId) {
@@ -361,7 +364,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     }
     const gv = await fetchTimeout(getVideoUrl, {
       method: 'POST',
-      headers: headers({
+      headers: headers(getVideoUrl, {
         Referer: embedUrl,
         'X-Requested-With': 'XMLHttpRequest',
         Accept: 'application/json',
@@ -383,13 +386,13 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     if (!securedLink || gvHls === false) return [];
 
     // 5. Valida o master (#EXTM3U) antes de devolver a stream.
-    const mres = await fetchTimeout(securedLink, { headers: headers({ Referer: embedUrl }) });
+    const mres = await fetchTimeout(securedLink, { headers: headers(securedLink, { Referer: embedUrl }) });
     const masterText = await mres.text();
     if (!mres.ok || !masterText.startsWith('#EXTM3U')) return [];
     const parsed = parseMaster(masterText);
-    const audio = audioLabel(parsed);
+    const audio = audioLabel(parsed, info && info.originalLanguage);
     const quality = qualityLabel(parsed);
-    const subtitles = subtitleEntries(parsed, securedLink, embedUrl);
+    const subtitles = subtitleEntries(parsed, securedLink);
     // Log sem a URL assinada: só host + expires (número), como na probe.
     let expires = null;
     try {

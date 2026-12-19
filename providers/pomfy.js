@@ -34,7 +34,7 @@
 // (nunca hardcodada) e logada; se for >12, lib/byse.js avisa no log.
 
 const { resolveByse } = require('../lib/byse');
-const { proxyHlsFileUrl, isProxiableHlsUrl } = require('../lib/proxy');
+const { qualityFromMaster } = require('../lib/mp4probe');
 
 const BASE = 'https://pomfy.my';
 const POMFY_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -96,7 +96,7 @@ function parseMaster(text) {
       else if (entry.type === 'SUBTITLES') subtitles.push(entry);
     }
   }
-  return { audio, subtitles, heights };
+  return { audio, subtitles, heights, raw: String(text || '') };
 }
 
 function normLang(l) {
@@ -111,36 +111,30 @@ function normLang(l) {
 // Dublado; só legenda pt = Legendado; sem trilha declarada (áudio
 // muxado, sem lang/por) = Original (o áudio é o original do título —
 // é o caso do CdD, filme BR com áudio original PT).
-function audioLabel(parsed, masterUrl, mediaType) {
+function audioLabel(parsed, masterUrl, mediaType, originalLanguage) {
   const langs = [...new Set(parsed.audio.map((a) => normLang(a.language)).filter(Boolean))];
   const hasPt = langs.includes('pt');
-  if (hasPt && langs.length > 1) return 'Dublado';
-  if (hasPt) return mediaType === 'tv' ? 'Dublado' : 'Original';
-  if (/\/lang\/por(?:\/|,)/i.test(masterUrl)) return 'Dublado';
+  if (hasPt && langs.length > 1) return 'dual';
+  if (hasPt) return originalLanguage === 'pt' ? 'Original' : 'Dublado';
+  if (/\/lang\/por(?:\/|,)/i.test(masterUrl)) {
+    return originalLanguage === 'pt' ? 'Original' : 'Dublado';
+  }
   const subPt = parsed.subtitles.some((s) => normLang(s.language) === 'pt');
   if (subPt) return 'Legendado';
   return 'Original';
 }
 
-// Qualidade: o label da fonte ("1080p") primeiro — o height do master
-// pode ser 1040 (1920x1040, caso do CdD) e viraria "1040p" sem motivo.
-// Depois a maior altura do master, depois o height da fonte.
-function qualityLabel(parsed, source) {
-  const m = String(source.label || '').match(/(2160|1440|1080|720|480|360|240)p?/i);
-  if (m) return m[1] + 'p';
-  const maxH = parsed.heights.length ? Math.max(...parsed.heights) : 0;
-  if (maxH > 0) return maxH + 'p';
-  if (Number(source.height) > 0) return Math.round(Number(source.height)) + 'p';
-  return 'Auto';
+// Qualidade: altura/largura da maior variante do master (classe
+// 1280x536 = 720p). Nunca o label da fonte (mente: 1080p em
+// arquivo menor — regra sem prova = sem rotulo, v0.9.74).
+function qualityLabel(parsed) {
+  return qualityFromMaster(parsed.raw || '');
 }
 
-// Legenda PT do master: .vtt/.srt/.ass via proxy (mesmo host do CDN —
-// serviável); .m3u8 é playlist de legenda (vai reescrita na variante
-// do proxy) e não entra aqui. Se a URL for de outro host, devolve
-// direta (a rota /proxy/pomfy/hls/file só aceita o host do CDN).
-// `userAgent` é o UA do cliente Android do Byse — o proxy usa ele no
-// upstream (o CDN dá 404 com o UA de Windows).
-function subtitleEntries(parsed, masterUrl, playerUrl, userAgent) {
+// Legenda PT do master: .vtt/.srt/.ass DIRETA (v0.9.74 — a rota
+// /proxy esta desmontada desde a v0.9.20; URL de proxy nascia
+// morta). .m3u8 e playlist de legenda, nao entra aqui.
+function subtitleEntries(parsed, masterUrl) {
   const out = [];
   const seen = new Set();
   const pts = parsed.subtitles.filter((s) => normLang(s.language) === 'pt');
@@ -153,12 +147,7 @@ function subtitleEntries(parsed, masterUrl, playerUrl, userAgent) {
     seen.add(abs);
     let path = '';
     try { path = new URL(abs).pathname.toLowerCase(); } catch (_) { continue; }
-    if (path.endsWith('.m3u8')) continue; // playlist — vai na variante do proxy
-    if (/\.(vtt|srt|ass)$/.test(path)) {
-      // O UA do cliente Android vai junto: o CDN do Pomfy exige esse UA
-      // (o de Windows dá 404 no master — provado 2026-12-06).
-      out.push({ url: isProxiableHlsUrl(abs, 'pomfy') ? proxyHlsFileUrl(abs, playerUrl, 'pomfy', userAgent) : abs, lang: 'pt' });
-    }
+    if (/\.(vtt|srt|ass)$/.test(path)) out.push({ url: abs, lang: 'pt' });
   }
   return out;
 }
@@ -190,9 +179,9 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     const masterText = await masterRes.text();
     if (!masterText.startsWith('#EXTM3U')) return [];
     const parsed = parseMaster(masterText);
-    const audio = audioLabel(parsed, best.url, isTv ? 'tv' : 'movie');
-    const quality = qualityLabel(parsed, best);
-    let subtitles = subtitleEntries(parsed, best.url, byse.embedUrl, resolved.userAgent);
+    const audio = audioLabel(parsed, best.url, isTv ? 'tv' : 'movie', info && info.originalLanguage);
+    const quality = qualityLabel(parsed);
+    let subtitles = subtitleEntries(parsed, best.url);
     if (!subtitles.length && Array.isArray(resolved.tracks)) {
       // Fallback: legendas vindas do playback (raro — o master já
       // traz as #EXT-X-MEDIA de legendas).
@@ -205,7 +194,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
         if (!/por|pt/.test(label) && !/pt/.test(String(t.srclang || t.lang || ''))) continue;
         const path = u.split('?')[0].toLowerCase();
         if (path.endsWith('.m3u8') || !/\.(vtt|srt|ass)$/.test(path)) continue;
-        subtitles.push({ url: isProxiableHlsUrl(u, 'pomfy') ? proxyHlsFileUrl(u, byse.embedUrl, 'pomfy', resolved.userAgent) : u, lang: 'pt' });
+        subtitles.push({ url: u, lang: 'pt' });
       }
     }
     console.log(`[Pomfy] ${isTv ? 'S' + s + 'E' + e : 'filme'} tmdb=${tmdbId} ${quality} ${audio || 'sem áudio'} ${subtitles.length ? '+ legenda PT' : 'sem legenda'} em ${Date.now() - t0}ms`);

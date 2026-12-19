@@ -59,7 +59,7 @@
 // CdD (tmdb 598) e BB (tmdb 1396) NÃO estão no catálogo Streamberry.
 
 const { resolveByse } = require('../lib/byse');
-const { proxyHlsFileUrl, isProxiableHlsUrl } = require('../lib/proxy');
+const { qualityFromMaster, probeMp4 } = require('../lib/mp4probe');
 
 const BASE = 'https://streamberry.com.br';
 const API = BASE + '/api/v1';
@@ -124,7 +124,7 @@ function parseMaster(text) {
       else if (entry.type === 'SUBTITLES') subtitles.push(entry);
     }
   }
-  return { audio, subtitles, heights };
+  return { audio, subtitles, heights, raw: String(text || '') };
 }
 
 function normLang(l) {
@@ -146,24 +146,17 @@ function audioLabel(player) {
   return 'Original';
 }
 
-// Qualidade: o label do player ("1080p") primeiro, depois o label da
-// fonte do Byse, depois a maior altura do master.
-function qualityLabel(player, source, parsed) {
-  const m = String(player.quality || '').match(/(2160|1440|1080|720|480|360|240)p?/i);
-  if (m) return m[1] + 'p';
-  const m2 = String(source && source.label || '').match(/(2160|1440|1080|720|480|360|240)p?/i);
-  if (m2) return m2[1] + 'p';
-  const maxH = parsed.heights.length ? Math.max(...parsed.heights) : 0;
-  if (maxH > 0) return maxH + 'p';
-  if (source && Number(source.height) > 0) return Math.round(Number(source.height)) + 'p';
-  return 'Auto';
+// Qualidade: SO a maior variante do master (classe 1280x536 =
+// 720p). NUNCA o label do player/fonte: medido 2026-12-19 label
+// 1080p em arquivo 1280x720 e 1280x534. Sem RESOLUTION -> ''.
+function qualityLabel(parsed) {
+  return qualityFromMaster(parsed.raw || '');
 }
 
-// Legenda PT do master (se houver): .vtt/.srt/.ass via proxy; .m3u8 é
-// playlist de legenda (vai reescrita na variante do proxy) e não entra
-// aqui. `userAgent` é o UA do cliente Android do Byse — o proxy usa
-// ele no upstream (o CDN dá 404 com o UA de Windows).
-function subtitleEntries(parsed, masterUrl, playerUrl, userAgent) {
+// Legenda PT do master (se houver): .vtt/.srt/.ass DIRETA
+// (v0.9.74 — /proxy desmontado desde a v0.9.20). .m3u8 e
+// playlist de legenda, nao entra aqui.
+function subtitleEntries(parsed, masterUrl) {
   const out = [];
   const seen = new Set();
   const pts = parsed.subtitles.filter((s) => normLang(s.language) === 'pt');
@@ -176,10 +169,7 @@ function subtitleEntries(parsed, masterUrl, playerUrl, userAgent) {
     seen.add(abs);
     let path = '';
     try { path = new URL(abs).pathname.toLowerCase(); } catch (_) { continue; }
-    if (path.endsWith('.m3u8')) continue; // playlist — vai na variante do proxy
-    if (/\.(vtt|srt|ass)$/.test(path)) {
-      out.push({ url: isProxiableHlsUrl(abs, 'streamberry') ? proxyHlsFileUrl(abs, playerUrl, 'streamberry', userAgent) : abs, lang: 'pt' });
-    }
+    if (/\.(vtt|srt|ass)$/.test(path)) out.push({ url: abs, lang: 'pt' });
   }
   return out;
 }
@@ -195,6 +185,32 @@ function stripEmbedUrl(embedUrl) {
 function isBysePlayer(p) {
   return p && typeof p.embedUrl === 'string' && p.isActive !== false &&
     /^BYSE\b/i.test(String(p.serverName || ''));
+}
+
+// DIRECT/DIRETO (v0.9.74): MP4 direto no R2 publico
+// (pub-*.r2.dev/filmes/<tmdb>.mp4, series/<tmdb>/t<S>/e<E>.mp4),
+// sem token. Aceito com probe SPS (lib/mp4probe.js): qualidade
+// medida, nunca o label. Range morto descarta o player.
+function isDirectPlayer(p) {
+  return p && typeof p.embedUrl === 'string' && p.isActive !== false &&
+    p.isDirect === true && /^https:\/\/[^/]+\.r2\.dev\/[^?#]+\.mp4$/i.test(p.embedUrl);
+}
+
+async function resolveDirectPlayer(player, originalLanguage) {
+  const probe = await probeMp4(player.embedUrl, {
+    cacheKey: 'streamberry:' + player.embedUrl.split('/').slice(-3).join('/'),
+  });
+  if (!probe.ok) return null;
+  let audio = audioLabel(player);
+  if (audio === 'Dublado' && originalLanguage === 'pt') audio = 'Original';
+  return {
+    name: 'Streamberry',
+    title: audio,
+    url: player.embedUrl,
+    quality: probe.quality,
+    language: audio,
+    headers: {},
+  };
 }
 
 // Busca por título e casa pelo tmdbId (nunca o 1º da lista). Devolve o
@@ -217,7 +233,7 @@ async function findSlug(tmdbId, mediaType, title) {
   return null;
 }
 
-async function resolveBysePlayer(player, parentPage) {
+async function resolveBysePlayer(player, parentPage, originalLanguage) {
   const embedUrl = stripEmbedUrl(player.embedUrl);
   const resolved = await resolveByse(embedUrl, { parentPage, parentOrigin: 'streamberry.com.br' });
   const candidates = (resolved.sources || []).filter((x) => x && typeof x.url === 'string' && x.url.startsWith('https://'));
@@ -231,9 +247,10 @@ async function resolveBysePlayer(player, parentPage) {
   const masterText = await masterRes.text();
   if (!masterText.startsWith('#EXTM3U')) return null;
   const parsed = parseMaster(masterText);
-  const audio = audioLabel(player);
-  const quality = qualityLabel(player, best, parsed);
-  let subtitles = subtitleEntries(parsed, best.url, embedUrl, resolved.userAgent);
+  let audio = audioLabel(player);
+  if (audio === 'Dublado' && originalLanguage === 'pt') audio = 'Original';
+  const quality = qualityLabel(parsed);
+  let subtitles = subtitleEntries(parsed, best.url);
   if (!subtitles.length && Array.isArray(resolved.tracks)) {
     // Fallback: legendas vindas do playback (o master do Byse aqui
     // não traz #EXT-X-MEDIA de legendas).
@@ -246,7 +263,7 @@ async function resolveBysePlayer(player, parentPage) {
       if (!/por|pt/.test(label) && !/pt/.test(String(t.srclang || t.lang || ''))) continue;
       const path = u.split('?')[0].toLowerCase();
       if (path.endsWith('.m3u8') || !/\.(vtt|srt|ass)$/.test(path)) continue;
-      subtitles.push({ url: isProxiableHlsUrl(u, 'streamberry') ? proxyHlsFileUrl(u, embedUrl, 'streamberry', resolved.userAgent) : u, lang: 'pt' });
+      subtitles.push({ url: u, lang: 'pt' });
     }
   }
   return {
@@ -286,16 +303,34 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     } else {
       players = Array.isArray(detail.players) ? detail.players : [];
     }
-    // SÓ BYSE — LULU/VIDARA/LOADVID/STREAMCASH fora do escopo.
+    // DIRECT (MP4 R2) + BYSE — LULU/VIDARA/LOADVID/STREAMCASH
+    // fora do escopo. Por audio, DIRECT primeiro (estavel, sem
+    // PoW); BYSE so se nao houver DIRECT vivo daquele audio.
+    const direct = players.filter(isDirectPlayer);
     const byse = players.filter(isBysePlayer);
-    if (!byse.length) return [];
+    if (!direct.length && !byse.length) return [];
     const parentPage = `${BASE}/${isTv ? 'series' : 'filmes'}/${slug}`;
-    // DUB + LEG em paralelo (cada resolve ~2 s; sequencial dobraria).
-    const settled = await Promise.allSettled(byse.map((p) => resolveBysePlayer(p, parentPage)));
+    const lang = info && info.originalLanguage;
     const streams = [];
-    for (const r of settled) {
-      if (r.status === 'fulfilled' && r.value) streams.push(r.value);
-      else if (r.status === 'rejected') console.warn('[Streamberry] player falhou:', r.reason && r.reason.message ? r.reason.message : r.reason);
+    const audiosComDirect = new Set();
+    const settledDirect = await Promise.allSettled(
+      direct.map((p) => resolveDirectPlayer(p, lang)));
+    settledDirect.forEach((r, i) => {
+      if (r.status === 'fulfilled' && r.value) {
+        streams.push(r.value);
+        audiosComDirect.add(audioLabel(direct[i]));
+      } else if (r.status === 'rejected') {
+        console.warn('[Streamberry] direct falhou:', r.reason && r.reason.message ? r.reason.message : r.reason);
+      }
+    });
+    const byseJobs = byse.filter((p) => !audiosComDirect.has(audioLabel(p)));
+    if (byseJobs.length) {
+      const settled = await Promise.allSettled(
+        byseJobs.map((p) => resolveBysePlayer(p, parentPage, lang)));
+      for (const r of settled) {
+        if (r.status === 'fulfilled' && r.value) streams.push(r.value);
+        else if (r.status === 'rejected') console.warn('[Streamberry] player falhou:', r.reason && r.reason.message ? r.reason.message : r.reason);
+      }
     }
     if (streams.length) {
       console.log(`[Streamberry] ${isTv ? 'S' + s + 'E' + e : 'filme'} tmdb=${tmdbId} ${streams.length} stream(s) em ${Date.now() - t0}ms`);

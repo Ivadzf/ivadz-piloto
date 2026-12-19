@@ -69,7 +69,18 @@ const { qualityFromMaster } = require('../lib/mp4probe');
 
 const BASE = 'https://www.megafilmeshd.city'; // v0.9.74: dominio novo (probe VPS 2026-12-19)
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const FETCH_TIMEOUT_MS = 10000;
+const FETCH_TIMEOUT_MS = 6000;
+// Breaker Cloudflare (v0.9.74): rajada de listas disparou
+// cf-mitigated: challenge na homepage (403) em 2026-12-19.
+// Challenge nunca se fura: cooldown 30 min devolvendo [] rapido
+// (sem segurar a lista nem martelar o site).
+let breakerUntil = 0;
+// Caches de busca/playerData (codigos Byse estaveis; master
+// assinado continua fresco): menos requests ao site por titulo
+// repetido = menos pressao no CF e cadeia mais curta.
+const searchCache = new Map(); // titulo norm -> { at, cards }
+const playerDataCache = new Map(); // videoId -> { at, pd }
+const SITE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 // Cookie da sessão IPS (`ips4_IPSSessionFront=<valor>`) — capturado do
 // Set-Cookie do GET na homepage e reutilizado entre chamadas; renovado
@@ -103,6 +114,10 @@ function storeSessionCookie(res) {
 async function createSession() {
   const res = await fetchTimeout(BASE + '/', { headers: { 'User-Agent': UA } });
   storeSessionCookie(res);
+  if (res.status === 403) {
+    breakerUntil = Date.now() + 30 * 60 * 1000;
+    console.error('[MegaFilmesHD50] 403 homepage (challenge CF?): cooldown 30 min');
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status} na homepage ${BASE}`);
   if (!sessionCookie) throw new Error('Homepage não devolveu o cookie ips4_IPSSessionFront');
   return sessionCookie;
@@ -197,13 +212,21 @@ function findCard(cards, kind, title, year) {
 
 // Busca POST (só com cookie + XHR). Devolve os cartões ou [].
 async function searchCards(title) {
+  const key = normalizeTitle(title);
+  const hit = searchCache.get(key);
+  if (hit && Date.now() - hit.at < SITE_CACHE_TTL_MS) return hit.cards;
   const url = BASE + '/?app=videobox&module=video&controller=index&do=buscarContent';
   const data = await fetchSiteJson(url, {
     method: 'POST',
     body: 'q=' + encodeURIComponent(title),
     contentType: 'application/x-www-form-urlencoded; charset=UTF-8',
   });
-  return parseSearchCards(data.html || '');
+  const cards = parseSearchCards(data.html || '');
+  if (cards.length) {
+    searchCache.set(key, { at: Date.now(), cards });
+    while (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value);
+  }
+  return cards;
 }
 
 // Episódios de uma temporada: {episodes:[{number, title, url}]}.
@@ -218,9 +241,16 @@ async function getEpisodes(seriesId, season) {
 // playerData: players[] (base do embed por label) + servers_dub/leg
 // (`byse=<código>&mixdrop=...`, com `&amp;` escapado).
 async function getPlayerData(videoId, parentPage) {
+  const hit = playerDataCache.get(String(videoId));
+  if (hit && Date.now() - hit.at < SITE_CACHE_TTL_MS) return hit.pd;
   const url = BASE + '/?app=videobox&module=video&controller=view&do=playerData&id=' +
     encodeURIComponent(videoId);
-  return fetchSiteJson(url, { referer: parentPage });
+  const pd = await fetchSiteJson(url, { referer: parentPage });
+  playerDataCache.set(String(videoId), { at: Date.now(), pd });
+  while (playerDataCache.size > 200) {
+    playerDataCache.delete(playerDataCache.keys().next().value);
+  }
+  return pd;
 }
 
 // `servers_dub`/`servers_leg` -> {byse: <código>, ...} (só o Byse interessa).
@@ -280,6 +310,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     const title = info && typeof info.title === 'string' ? info.title.trim() : '';
     const year = info && info.year ? Number(info.year) : 0;
     if (!title) return [];
+    if (Date.now() < breakerUntil) return [];
     const s = Number(season) || 1;
     const e = Number(episode) || 1;
     const t0 = Date.now();

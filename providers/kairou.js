@@ -56,7 +56,8 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const TMDB_API_URL = 'https://api.themoviedb.org/3';
 const crypto = require('crypto');
-const { probeMp4 } = require('../lib/mp4probe');
+const { probeMp4, qualityFromMaster } = require('../lib/mp4probe');
+const { resolutionFromTs } = require('../lib/h264');
 
 // Cookie da sessão de playback ("kairou_playback=<valor>") — capturado
 // do Set-Cookie do POST /api/playback/session e reutilizado entre
@@ -256,6 +257,73 @@ function mapLegacyStream(st) {
   };
 }
 
+
+// v0.9.80: Arara (direta) caiu; fontes vêm needsProxy=true com url
+// /api/proxy?url=<upstream>&referer=... O upstream desembrulhado
+// responde direto sem Referer (jade/embedplayer2, gaviao/topflix
+// provados 2026-12-19) — servir o upstream, nunca o proxy deles.
+function unwrapProxy(u) {
+  try {
+    const url = new URL(absoluteUrl(u));
+    if (url.pathname === '/api/proxy') {
+      const up = url.searchParams.get('url') || '';
+      if (/^https?:\/\//.test(up)) return up;
+    }
+  } catch (_) {}
+  return absoluteUrl(u);
+}
+
+async function fetchTextTimeout(url, timeoutMs) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), timeoutMs || 6000);
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: c.signal });
+    if (!res.ok) return null;
+    return await res.text();
+  } catch (_) { return null; } finally { clearTimeout(t); }
+}
+
+// Valida HLS direto sem Referer (master->variante->segmento) e mede
+// qualidade: RESOLUTION do master ou SPS do 1o segmento. null=descarta.
+async function validateHls(url) {
+  let text = await fetchTextTimeout(url);
+  if (!text || !text.includes('#EXTM3U')) return null;
+  let quality = qualityFromMaster(text);
+  let playlistUrl = url;
+  if (text.includes('#EXT-X-STREAM-INF')) {
+    const lines = text.split(/\r?\n/);
+    let best = null, bestScore = -1;
+    for (let i = 0; i < lines.length; i++) {
+      const m = /RESOLUTION=(\d+)x(\d+)/.exec(lines[i]);
+      const next = (lines[i + 1] || '').trim();
+      if (lines[i].includes('#EXT-X-STREAM-INF') && next && !next.startsWith('#')) {
+        const score = m ? Number(m[1]) * Number(m[2]) : 0;
+        if (score > bestScore) { bestScore = score; best = next; }
+      }
+    }
+    if (!best) return null;
+    playlistUrl = new URL(best, url).href;
+    text = await fetchTextTimeout(playlistUrl);
+    if (!text || !text.includes('#EXTM3U')) return null;
+  }
+  const seg = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+  if (!seg) return null;
+  const segUrl = new URL(seg, playlistUrl).href;
+  try {
+    const c = new AbortController();
+    const t = setTimeout(() => c.abort(), 6000);
+    const res = await fetch(segUrl, { headers: { 'User-Agent': UA, Range: 'bytes=0-262143' }, signal: c.signal });
+    clearTimeout(t);
+    if (!res.ok && res.status !== 206) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!quality) {
+      const dims = resolutionFromTs(buf);
+      if (dims) quality = require('../lib/mp4probe').qualityFromDims(dims.width, dims.height);
+    }
+  } catch (_) { return null; }
+  return { quality: quality || '' };
+}
+
 async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
   try {
     const isTv = mediaType === 'tv';
@@ -273,26 +341,39 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
       '&type=' + (isTv ? 'tv' : 'movie') +
       '&season=' + s + '&episode=' + e +
       '&title=' + encodeURIComponent(title);
-    const data = await fetchExtractJson(url);
+    let data = await fetchExtractJson(url);
+    if (!data || !data.ok) {
+      // 1a chamada pode vir cached_miss em todos (aquece o cache
+      // deles); o site repete e a 2a devolve sources (provado
+      // Homem-Aranha: Um Novo Dia 2026-12-19).
+      await new Promise((r) => setTimeout(r, 2500));
+      data = await fetchExtractJson(url);
+    }
     if (!data || !data.ok) return [];
 
     // Novo schema: sources[]; fallback para o antigo streams[].
     if (Array.isArray(data.sources)) {
       const direct = data.sources.filter((src) =>
-        src && typeof src.url === 'string' && src.url &&
-        src.needsProxy === false &&
-        !absoluteUrl(src.url).startsWith(MAIN_URL));
+        src && typeof src.url === 'string' && src.url && src.kind !== 'dash' &&
+        !unwrapProxy(src.url).startsWith(MAIN_URL));
       const streams = [];
       for (const src of direct) {
-        const st = mapSource(src);
-        // Qualidade só medida no moov; label/resolution não prova.
-        const probe = await probeMp4(st.url, {
-          headers: { 'User-Agent': UA },
-          cacheKey: 'kairou:' + tmdbId + ':' + (src.height || ''),
-          timeoutMs: 6000,
-        });
-        if (!probe.ok) continue;
-        st.quality = probe.quality || '';
+        const st = mapSource({ ...src, url: unwrapProxy(src.url) });
+        st.headers = { 'User-Agent': UA };
+        if (/\.m3u8(\?|$)/i.test(st.url) || src.kind === 'hls') {
+          const v = await validateHls(st.url);
+          if (!v) continue;
+          st.quality = v.quality;
+        } else {
+          // Qualidade só medida no moov; label/resolution não prova.
+          const probe = await probeMp4(st.url, {
+            headers: { 'User-Agent': UA },
+            cacheKey: 'kairou:' + tmdbId + ':' + (src.height || ''),
+            timeoutMs: 6000,
+          });
+          if (!probe.ok) continue;
+          st.quality = probe.quality || '';
+        }
         streams.push(st);
       }
       // Ordena por latencyMs (menor primeiro); sem latência, mantém a

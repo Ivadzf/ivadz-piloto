@@ -1,4 +1,4 @@
-// Multicanais (multicanaishd.bayern) — TV ao vivo complementar ao
+// Multicanais (multicanais.dk) — TV ao vivo complementar ao
 // ZappTV (go do Davi em 2026-12-16; probe na Render 4/4, cross-IP
 // provado — APPS-LEVA-2026-12-16-ANALISE.md).
 //
@@ -10,7 +10,8 @@
 // curto por slug. Breaker: falhas seguidas no e.ebtv2.lat pausam
 // a fonte (ZappTV continua sozinho).
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
-const LIST_URL = 'https://multicanaishd.bayern/canais';
+const LIST_URL = 'https://multicanais.dk/tvonline/';
+const CHANNEL_BASE = 'https://multicanais.dk/canal/';
 const PLAYER_BASE = 'https://e.ebtv2.lat/';
 const RESOLVE_CACHE_MS = 2 * 60 * 1000;
 const BREAKER_FAILS = 5;
@@ -19,10 +20,13 @@ const BREAKER_PAUSE_MS = 10 * 60 * 1000;
 let fails = 0;
 let pausedUntil = 0;
 const resolveCache = new Map();
+const playerSlugCache = new Map();
 
-function categoriaInterna(slug) {
+function categoriaInterna(rawSlug) {
+  const slug = String(rawSlug).replace(/-ao-vivo$/, '').replace(/-/g, '');
+  if (/portugal$/.test(slug)) return ['Sports'];
   if (/^afazenda/.test(slug)) return ['A Fazenda'];
-  if (/^24h-/.test(slug)) {
+  if (/^24h/.test(slug)) {
     return /naruto|dragonball|picapau/.test(slug)
       ? ['24 Horas', 'Cartoons'] : ['24 Horas'];
   }
@@ -50,7 +54,7 @@ async function getChannels() {
   const html = await res.text();
   const channels = [];
   const seen = new Set();
-  const re = /<a href="https:\/\/multicanaishd\.bayern\/canal\/([a-z0-9-]+)" title="Assistir (.*?) ao vivo">\s*<img src="([^"]+)"/g;
+  const re = /<a class="mtv-channel-card" href="https:\/\/multicanais\.dk\/canal\/([a-z0-9-]+)\/"[^>]*><img[^>]*src="([^"]+)"[^>]*alt="Assistir (.*?) ao vivo"/g;
   let m;
   while ((m = re.exec(html)) !== null) {
     const slug = m[1];
@@ -58,8 +62,8 @@ async function getChannels() {
     seen.add(slug);
     channels.push({
       slug,
-      name: decodeEntities(m[2]),
-      logo: m[3],
+      name: decodeEntities(m[3]),
+      logo: m[2],
       categories: categoriaInterna(slug),
     });
   }
@@ -75,7 +79,17 @@ async function resolveStream(slug) {
   if (hit && Date.now() - hit.at < RESOLVE_CACHE_MS) return hit.url;
   if (Date.now() < pausedUntil) return null;
   try {
-    const page = await fetch(PLAYER_BASE + slug, { headers: { 'User-Agent': UA } });
+    let playerSlug = playerSlugCache.get(slug);
+    if (!playerSlug) {
+      const ch = await fetch(CHANNEL_BASE + slug + '/', { headers: { 'User-Agent': UA } });
+      if (!ch.ok) throw new Error('canal HTTP ' + ch.status);
+      const pm = /(?:[a-z0-9-]+\.)?ebtv2\.lat\/([a-z0-9_]+)/i.exec(await ch.text());
+      if (!pm) throw new Error('player slug nao encontrado');
+      playerSlug = pm[1];
+      if (playerSlugCache.size > 300) playerSlugCache.clear();
+      playerSlugCache.set(slug, playerSlug);
+    }
+    const page = await fetch(PLAYER_BASE + playerSlug, { headers: { 'User-Agent': UA } });
     if (!page.ok) throw new Error('player HTTP ' + page.status);
     const html = await page.text();
     const m = /https?:\/\/[^\s"'<>]+\/error\.txt[^\s"'<>]*/.exec(html);

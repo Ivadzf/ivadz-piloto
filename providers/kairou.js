@@ -39,11 +39,24 @@
 // (3 sources: arara 1080p dublado MP4 direto, jade 1080p dublado HLS via
 // proxy, solstice 1080p HLS via proxy) e Breaking Bad 1x1 (4 sources: as
 // 3 acima + zephyr 1080p DASH via proxy). Antes do fix, 0 streams.
+//
+// v0.9.75 (2026-12-19, IP BR da VPS): a sessão passou a exigir PoW
+// (GET /api/playback/challenge -> SHA-256(challenge:nonce) com N bits
+// zero, N=12 medido; headers X-Kairou-Challenge/Nonce no POST session,
+// igual ao frontend) e o extract trocou type=series por type=tv
+// (series = 400 Invalid media type). Só entram fontes DIRETAS
+// (needsProxy=false, na prática arara MP4 em filmes; séries só têm
+// fonte via /api/proxy deles e devolvem [] — zero proxy). Qualidade
+// medida no moov (lib/mp4probe), nunca do label (jade dizia 1080p com
+// master 720p); sem medida = cartão sem qualidade. Cross-IP provado:
+// MP4 206 sem Referer de outro IP (CdD 1080p, Duna 2/Ultimato 4K+1080p).
 
 const MAIN_URL = 'https://www.kairou.space';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const TMDB_API_URL = 'https://api.themoviedb.org/3';
+const crypto = require('crypto');
+const { probeMp4 } = require('../lib/mp4probe');
 
 // Cookie da sessão de playback ("kairou_playback=<valor>") — capturado
 // do Set-Cookie do POST /api/playback/session e reutilizado entre
@@ -60,11 +73,38 @@ async function fetchJson(url, options) {
 // Cria a sessão de playback: POST /api/playback/session com
 // X-Kairou-Playback: 1 + Origin (sem Origin, 403 playback_origin_denied).
 // Devolve 204 + Set-Cookie; guarda só o par nome=valor.
+function powOk(buf, bits) {
+  const full = Math.floor(bits / 8);
+  const rem = bits % 8;
+  for (let i = 0; i < full; i++) if (buf[i] !== 0) return false;
+  if (rem && (buf[full] & ((0xff << (8 - rem)) & 0xff)) !== 0) return false;
+  return true;
+}
+
 async function createPlaybackSession() {
+  // PoW do frontend: challenge -> nonce SHA-256 com N bits zero.
+  const chRes = await fetch(MAIN_URL + '/api/playback/challenge', {
+    headers: {
+      'X-Kairou-Playback': '1',
+      Origin: MAIN_URL,
+      Referer: MAIN_URL + '/',
+      'User-Agent': UA,
+    },
+  });
+  if (!chRes.ok) throw new Error('HTTP ' + chRes.status + ' em challenge');
+  const { challenge } = await chRes.json();
+  const bits = Number(String(challenge).split('.')[2]) || 12;
+  let nonce = 0;
+  while (!powOk(crypto.createHash('sha256').update(challenge + ':' + nonce).digest(), bits)) {
+    nonce++;
+    if (nonce > 2000000) throw new Error('PoW Kairou esgotado');
+  }
   const res = await fetch(MAIN_URL + '/api/playback/session', {
     method: 'POST',
     headers: {
       'X-Kairou-Playback': '1',
+      'X-Kairou-Challenge': challenge,
+      'X-Kairou-Nonce': String(nonce),
       Origin: MAIN_URL,
       Referer: MAIN_URL + '/',
       'User-Agent': UA,
@@ -138,7 +178,7 @@ function normalizeQuality(q) {
   if (/4k/i.test(s)) return '2160p';
   const m = /(\d{3,4})p/.exec(s);
   if (m) return m[1] + 'p';
-  return '720p';
+  return '';
 }
 
 // Áudio a partir de serverLabel + audioTracks (novo schema):
@@ -230,7 +270,7 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
 
     const url =
       MAIN_URL + '/api/extract?tmdbId=' + encodeURIComponent(tmdbId) +
-      '&type=' + (isTv ? 'series' : 'movie') +
+      '&type=' + (isTv ? 'tv' : 'movie') +
       '&season=' + s + '&episode=' + e +
       '&title=' + encodeURIComponent(title);
     const data = await fetchExtractJson(url);
@@ -238,9 +278,23 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
 
     // Novo schema: sources[]; fallback para o antigo streams[].
     if (Array.isArray(data.sources)) {
-      const streams = data.sources
-        .filter((src) => src && typeof src.url === 'string' && src.url)
-        .map(mapSource);
+      const direct = data.sources.filter((src) =>
+        src && typeof src.url === 'string' && src.url &&
+        src.needsProxy === false &&
+        !absoluteUrl(src.url).startsWith(MAIN_URL));
+      const streams = [];
+      for (const src of direct) {
+        const st = mapSource(src);
+        // Qualidade só medida no moov; label/resolution não prova.
+        const probe = await probeMp4(st.url, {
+          headers: { 'User-Agent': UA },
+          cacheKey: 'kairou:' + tmdbId + ':' + (src.height || ''),
+          timeoutMs: 6000,
+        });
+        if (!probe.ok) continue;
+        st.quality = probe.quality || '';
+        streams.push(st);
+      }
       // Ordena por latencyMs (menor primeiro); sem latência, mantém a
       // ordem do backend (sort estável).
       streams.sort((a, b) => {
@@ -253,7 +307,8 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
 
     if (Array.isArray(data.streams)) {
       const streams = data.streams
-        .filter((st) => st && typeof st.url === 'string' && st.url)
+        .filter((st) => st && typeof st.url === 'string' && st.url &&
+          !absoluteUrl(st.url).startsWith(MAIN_URL))
         .map(mapLegacyStream);
       // Ordena: vivos (alive=true) e com sonda 200 primeiro, mantendo a
       // ordem do backend dentro de cada grupo.

@@ -476,6 +476,16 @@ installFetchGuard();
 if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY;
 
 
+// v0.9.75: reteste BRFlix/Kairou/FilmeFlix/MegaEmbed no IP BR
+// (2026-12-19 — RETESTE-4-PROVIDERS-2026-12-19.md). Kairou
+// REATIVADO corrigido (PoW de sessao, type=tv, so fonte direta
+// arara MP4 c/ qualidade medida no moov; series so via proxy
+// deles = []). BRFlix segue fora (403 Acesso bloqueado no
+// resolver mesmo IP BR — datacenter, nao geo), FilmeFlix fora
+// (dominio .courses vivo mas so Abyss: legacy 403 cross-IP e
+// .fd cifrado exige decrypt/proxy do addon) e MegaEmbed fora
+// (fonte direta 1/8 filmes, resto so hls.php deles; audio sem
+// prova na direta).
 // v0.9.74: IP BR da VPS EletricHost (go Davi retestar+construir
 // geo, probes 2026-12-19 — PROBE-GEO-VPS-2026-12-19.md +
 // PROVIDERS-IPBR-2026-12-19.md). REATIVADOS: Pomfy (fresco,
@@ -529,7 +539,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.74',
+  version: '0.9.75',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -588,19 +598,19 @@ const PROVIDER_TIMEOUT_OVERRIDES_MS = {
   PrimeFlix: 6500, frameXTV: 9000,
   // Indices singleton frios (SeeYou 10,6 MB gzip streaming,
   // SuperAnimes 1,8 MB) + resolve: teto maior so no frio.
-  SeeYou: 12000, SuperAnimes: 12000, MegaFilmesHD50: 12000,
+  SeeYou: 12000, SuperAnimes: 12000, MegaFilmesHD50: 12000, Kairou: 12000,
 };
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
 // Providers desativados NESTE host: v0.9.74 reativou no IP BR da
 // VPS Pomfy, RedeCanaisBuilders, MegaFilmesHD50, Streamberry e
 // HypeFlixVIP (probe 2026-12-19). Seguem fora: MovieBox
 // (Referer+cross-IP 426, celular decide), CNVS (env Firebase
-// vazias), BRFlix/Kairou/FilmeFlix/MegaEmbed/RedeFlix/
+// vazias), BRFlix/FilmeFlix/MegaEmbed/RedeFlix/
 // PobreFlixDirect (proxy de video) e Cinegratis (banda/
 // redundancia). Codigo intacto: reativa tirando o nome daqui.
 const DISABLED_PROVIDERS = new Set([
   'MovieBox', 'BRFlix', 'RedeFlix', 'PobreFlixDirect',
-  'FilmeFlix', 'Kairou', 'MegaEmbed', 'CNVS',
+  'FilmeFlix', 'MegaEmbed', 'CNVS',
   // v0.9.58 (banda, go do Davi): Cinegratis redundante na familia
   // brstream (VisionCine + CineAgora cobrem; ver cabecalho).
   // Codigo intacto — reativa tirando daqui.
@@ -707,7 +717,7 @@ const ACTIVE_PROVIDER_NAMES = [
   'BetterAnime', 'AnimesFHD',
   // v0.9.74 reativados + novos geo IP BR
   'Pomfy', 'RedeCanaisBuilders', 'MegaFilmesHD50', 'Streamberry',
-  'HypeFlixVIP', 'SeeYou', 'SuperAnimes',
+  'HypeFlixVIP', 'SeeYou', 'SuperAnimes', 'Kairou',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
 // DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria

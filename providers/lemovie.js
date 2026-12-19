@@ -6,11 +6,12 @@
 //       ?title=&year=&format=png   (e /tv/<tmdb>/<s>/<e>)
 //     -> {url:<master HLS>, captions:[{label,language,url:.vtt}]}
 // Master/variante/segmento sem Referer, cross-IP provado.
-// GATE PT (sem exceção EN nova; frameXTV segue a única): só serve
-// quando o master prova áudio PT (LANGUAGE=pt) ou legenda PT
-// (captions pt / faixa SUBTITLES pt) — lib/hlsmaster ptGateLabel.
-// Duna 2/Ultimato/Interestelar só en = fora; Oppenheimer áudio pt +
-// legenda pt, CdD áudio pt = dentro. Qualidade pela RESOLUTION da
+// v0.9.79 (decisão Davi): exceção de idioma tipo frameXTV — serve
+// também sem PT. Cartão honesto via lib/hlsmaster audioLabel:
+// Dublado/Dual só com áudio PT provado (LANGUAGE=pt), Legendado só
+// com legenda PT provada (captions pt / faixa SUBTITLES pt), sem
+// PT = Original (Duna 2/Ultimato/Interestelar só en entram como
+// Original). Qualidade pela RESOLUTION da
 // variante (360/720/1080; SPS 1920x1080 provado), nunca bitrate.
 //
 // Risco: título frio lento (até ~24 s) e 502 intermitente — s2/s3
@@ -18,7 +19,7 @@
 // por source (5 falhas seguidas = 5 min fora). Sources 1/4 fora
 // (mortas/Referer — bikiniflix fechado).
 
-const { parseMaster, ptGateLabel, isPtLang } = require('../lib/hlsmaster');
+const { parseMaster, audioLabel, isPtLang } = require('../lib/hlsmaster');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const RESOLVE_TIMEOUT_MS = 9000;
@@ -66,8 +67,7 @@ async function resolveSource(n, tmdbId, isTv, season, episode, info) {
   const masterText = await masterRes.text();
   if (!masterText.startsWith('#EXTM3U')) return null;
   const parsed = parseMaster(masterText);
-  const label = ptGateLabel(parsed, ptCaptions.length > 0, info && info.originalLanguage);
-  if (!label) return null; // sem PT provado: fora (PT-only)
+  const label = audioLabel(parsed, ptCaptions.length > 0, info && info.originalLanguage);
   return {
     name: 'Lemovie',
     title: label,

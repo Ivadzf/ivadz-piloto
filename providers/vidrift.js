@@ -8,11 +8,13 @@
 //        subtitleTracks[] (/api/subtitles/.../<code>) e
 //        bigbangSubtitles[] (.vtt direto)
 // Master/variante/segmento sem Referer, cross-IP provado.
-// GATE PT (sem exceção EN nova): só serve com áudio PT provado no
-// master (NAME Portuguese/Portuguese Brazil — BB S1E1, CdD) ou
-// legenda PT provada (faixa SUBTITLES pt/pt-br no master, ou
-// legenda externa pt validada WEBVTT — Matrix/Duna 2/Ultimato/
-// Oppenheimer 4/4 com texto PT). Áudio de filme com NAME estranho
+// v0.9.79 (decisão Davi): exceção de idioma tipo frameXTV — serve
+// também sem PT. Cartão honesto via lib/hlsmaster audioLabel:
+// Dublado/Dual só com áudio PT provado no master (NAME Portuguese/
+// Portuguese Brazil — BB S1E1, CdD), Legendado só com legenda PT
+// provada (faixa SUBTITLES pt/pt-br no master, ou legenda externa
+// pt validada WEBVTT — Matrix/Duna 2/Ultimato/Oppenheimer 4/4 com
+// texto PT), sem PT = Original. Áudio de filme com NAME estranho
 // único (Chinese/Ukrainian/English [CC]) NÃO vira Dublado.
 // Qualidade pela RESOLUTION da variante (SPS CdD 1920x1032;
 // variante nomeada 720p com RES 1080p e bitrate baixo — nome e
@@ -20,7 +22,7 @@
 // celular decide. 403/challenge = breaker 30 min.
 
 const https = require('node:https');
-const { parseMaster, ptGateLabel, isPtLang, isPtName } = require('../lib/hlsmaster');
+const { parseMaster, audioLabel, isPtLang, isPtName } = require('../lib/hlsmaster');
 
 const BASE = 'https://embed.vidrift.net';
 // UA Android: o desktop Chrome/131 recebe 403 (9 B) no embed;
@@ -194,8 +196,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     candidates.map(async (c) => (await validateSubtitle(c.url)) ? c : null));
   const validSubs = validated.filter(Boolean)
     .slice(0, 2).map((c) => ({ url: c.url, lang: 'pt' }));
-  const label = ptGateLabel(parsed, validSubs.length > 0, info && info.originalLanguage);
-  if (!label) return []; // sem PT provado: fora (PT-only)
+  const label = audioLabel(parsed, validSubs.length > 0, info && info.originalLanguage);
   console.log('[VidRift] tmdb=' + tmdbId + ' ' + label + ' ' +
     (parsed.quality || '?') + (validSubs.length ? ' + legenda PT' : ''));
   return [{

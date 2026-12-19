@@ -480,6 +480,11 @@ installFetchGuard();
 if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY;
 
 
+// v0.9.79: Lemovie e VidRift excecao de idioma tipo frameXTV
+// (decisao Davi 2026-12-19) — gate PT-only removido dos dois,
+// servem tambem sem PT; cartao honesto via lib/hlsmaster
+// audioLabel (Dublado/Dual so com faixa PT provada, Legendado so
+// com legenda PT provada, sem PT = Original).
 // v0.9.78: Overflix com semaforo de 3 resolucoes + dedupe de
 // busca (origem degrada sob concorrencia, busca 3->13 s) e
 // teto de job 14 s.
@@ -560,7 +565,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.78',
+  version: '0.9.79',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar

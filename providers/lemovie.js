@@ -14,18 +14,23 @@
 // variante (360/720/1080; SPS 1920x1080 provado), nunca bitrate.
 //
 // Risco: título frio lento (até ~24 s) e 502 intermitente — s2/s3
-// em paralelo com timeout próprio, uma cobre a outra; falha das
-// duas 3x seguidas = breaker 10 min. Sources 1/4 fora (mortas/
-// Referer — bikiniflix fechado).
+// em paralelo com timeout próprio, uma cobre a outra; breaker
+// por source (5 falhas seguidas = 5 min fora). Sources 1/4 fora
+// (mortas/Referer — bikiniflix fechado).
 
 const { parseMaster, ptGateLabel, isPtLang } = require('../lib/hlsmaster');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const RESOLVE_TIMEOUT_MS = 9000;
 const MASTER_TIMEOUT_MS = 6000;
-const BREAKER_MS = 10 * 60 * 1000;
-let breakerUntil = 0;
-let failStreak = 0;
+const BREAKER_MS = 5 * 60 * 1000;
+// Breaker POR SOURCE (v0.9.77): título frio 502 nas duas é comum
+// e não pode derrubar o provider inteiro p/ título quente —
+// source que falha 5x seguidas descansa 5 min, a outra segue.
+const sourceState = {
+  2: { streak: 0, until: 0 },
+  3: { streak: 0, until: 0 },
+};
 
 async function fetchTimeout(url, timeoutMs) {
   const controller = new AbortController();
@@ -77,7 +82,6 @@ async function resolveSource(n, tmdbId, isTv, season, episode, info) {
 
 async function getStreams(tmdbId, mediaType, season, episode, info) {
   if (!/^\d+$/.test(String(tmdbId || ''))) return [];
-  if (Date.now() < breakerUntil) return [];
   const isTv = mediaType === 'tv';
   const s = Number(season) || 1;
   const e = Number(episode) || 1;
@@ -90,9 +94,24 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     let graceTimer = null;
     const finish = () => { clearTimeout(graceTimer); resolve(results); };
     [2, 3].forEach((n, i) => {
-      resolveSource(n, tmdbId, isTv, s, e, info).then(
-        (value) => { results[i] = { status: 'fulfilled', value }; },
-        (reason) => { results[i] = { status: 'rejected', reason }; },
+      const st = sourceState[n];
+      const job = Date.now() < st.until
+        ? Promise.resolve(null)
+        : resolveSource(n, tmdbId, isTv, s, e, info);
+      job.then(
+        (value) => {
+          st.streak = 0;
+          results[i] = { status: 'fulfilled', value };
+        },
+        (reason) => {
+          st.streak++;
+          if (st.streak >= 5) {
+            st.until = Date.now() + BREAKER_MS;
+            st.streak = 0;
+            console.error('[Lemovie] source' + n + ' falhando: breaker 5 min');
+          }
+          results[i] = { status: 'rejected', reason };
+        },
       ).then(() => {
         done++;
         if (done === 2) finish();
@@ -110,16 +129,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     if (r.status === 'fulfilled' && r.value) out.push(r.value);
     else if (r.status === 'rejected') { errors++; if (!firstError) firstError = r.reason; }
   }
-  if (errors === 2) {
-    failStreak++;
-    if (failStreak >= 3) {
-      breakerUntil = Date.now() + BREAKER_MS;
-      failStreak = 0;
-      console.error('[Lemovie] s2+s3 falhando: breaker 10 min');
-    }
-    throw firstError;
-  }
-  failStreak = 0;
+  if (errors === 2) throw firstError;
   if (out.length) {
     console.log('[Lemovie] tmdb=' + tmdbId + ' ' +
       out.map((x) => x.title + ' ' + (x.quality || '?')).join(', '));

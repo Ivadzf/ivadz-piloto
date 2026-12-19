@@ -187,13 +187,13 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   if (!masterText) return [];
   const parsed = parseMaster(masterText);
 
-  // Legenda externa PT: valida até 2 candidatas (BR primeiro).
+  // Legenda externa PT: valida candidatas em paralelo (BR
+  // primeiro na ordem), anexa até 2 válidas.
   const candidates = ptExternalSubs(html).slice(0, 3);
-  const validSubs = [];
-  for (const c of candidates) {
-    if (validSubs.length >= 2) break;
-    if (await validateSubtitle(c.url)) validSubs.push({ url: c.url, lang: 'pt' });
-  }
+  const validated = await Promise.all(
+    candidates.map(async (c) => (await validateSubtitle(c.url)) ? c : null));
+  const validSubs = validated.filter(Boolean)
+    .slice(0, 2).map((c) => ({ url: c.url, lang: 'pt' }));
   const label = ptGateLabel(parsed, validSubs.length > 0, info && info.originalLanguage);
   if (!label) return []; // sem PT provado: fora (PT-only)
   console.log('[VidRift] tmdb=' + tmdbId + ' ' + label + ' ' +

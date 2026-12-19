@@ -480,6 +480,10 @@ installFetchGuard();
 if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY;
 
 
+// v0.9.77: ajustes da estreia da v0.9.76 sob carga real —
+// Overflix busca unica sem ano (ajax ~3 s repetida estourava o
+// teto), Lemovie breaker por source (502 frio nao derruba o
+// provider), VidRift valida legendas PT em paralelo.
 // v0.9.76: 4 providers provados 2026-12-19 (go Davi portar
 // limpos — GUIREPO-REANALISE-2026-12-19.md +
 // RETESTE-DATACENTER-IPBR-2026-12-19.md). Vizer (TMDB direto,
@@ -553,7 +557,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.76',
+  version: '0.9.77',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar

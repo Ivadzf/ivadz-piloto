@@ -119,19 +119,18 @@ async function searchFicha(tmdbId, isTv, info) {
   const queries = [...new Set([info && info.title, info && info.originalTitle]
     .map((t) => String(t || '').trim()).filter(Boolean))];
   let ficha = null;
+  // Busca sem filtro de ano (o casamento confere o ano): a ajax
+  // leva ~3 s da origem, repetir com/sem ano estourava o teto do
+  // job sob carga (v0.9.77). Título PT primeiro, original depois.
   for (const q of queries) {
-    for (const year of [info && info.year ? String(info.year) : '', '']) {
-      const url = BASE + '/index.php?app=videobox&module=video&controller=index&do=buscarContent' +
-        '&q=' + encodeURIComponent(q) +
-        '&type=' + (isTv ? 'series' : 'filmes') +
-        '&genre=&year=' + encodeURIComponent(year) + '&page=1';
-      const data = await fetchJson(url);
-      if (!data) return null; // breaker
-      const found = matchResult(parseSearchHtml(data.html || ''), info);
-      if (found) { ficha = found; break; }
-      if (!year) break;
-    }
-    if (ficha) break;
+    const url = BASE + '/index.php?app=videobox&module=video&controller=index&do=buscarContent' +
+      '&q=' + encodeURIComponent(q) +
+      '&type=' + (isTv ? 'series' : 'filmes') +
+      '&genre=&year=&page=1';
+    const data = await fetchJson(url);
+    if (!data) return null; // breaker
+    const found = matchResult(parseSearchHtml(data.html || ''), info);
+    if (found) { ficha = found; break; }
   }
   if (ficha) {
     // Confere o TMDB id na ficha: busca por título nunca serve

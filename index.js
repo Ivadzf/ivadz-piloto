@@ -463,6 +463,7 @@ const animesfhd = require('./providers/animesfhd');
 const multicanais = require('./providers/multicanais');
 const seeyou = require('./providers/seeyou');
 const superanimes = require('./providers/superanimes');
+const anibunker = require('./providers/anibunker');
 const vizer = require('./providers/vizer');
 const overflix = require('./providers/overflix');
 const lemovie = require('./providers/lemovie');
@@ -480,6 +481,14 @@ installFetchGuard();
 if (process.env.TMDB_API_KEY) globalThis.TMDB_API_KEY = process.env.TMDB_API_KEY;
 
 
+// Proxima versao (2026-12-20, go Davi): MovieBox REATIVADO sem
+// gate de idioma (todas as dublagens/legendas, cartao honesto
+// Dublado/Legendado/<Idioma> Dub, qualidade medida MP4/DASH,
+// espera todos os subjects — o fechamento antecipado dropava o
+// ptbr dub). Resolver rapido na VPS (2-6 s, 4 titulos); midia
+// MP4 exige Referer e DASH headers completos (proxyHeaders);
+// cross-IP da VM = 426 (sign amarrado ao IP do resolver, XFF nao
+// honrado) — play no celular decide. Codinome Safira (v0.9.83).
 // v0.9.79: Lemovie e VidRift excecao de idioma tipo frameXTV
 // (decisao Davi 2026-12-19) — gate PT-only removido dos dois,
 // servem tambem sem PT; cartao honesto via lib/hlsmaster
@@ -565,7 +574,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.84',
+  version: '0.9.85',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -628,18 +637,22 @@ const PROVIDER_TIMEOUT_OVERRIDES_MS = {
   // Lemovie frio lento (s2/s3 paralelo, timeout proprio 9 s);
   // Overflix busca+ficha+Byse em cadeia.
   Lemovie: 12000, Overflix: 14000,
+  // MovieBox: token+busca 2 titulos+detalhe+todos os subjects em
+  // paralelo+sonda de qualidade; frio 2-6 s na VPS (2026-12-20).
+  MovieBox: 12000,
 };
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
 // Providers desativados NESTE host: v0.9.74 reativou no IP BR da
 // VPS Pomfy, RedeCanaisBuilders, MegaFilmesHD50, Streamberry e
 // HypeFlixVIP (probe 2026-12-19). v0.9.82: CNVS reativado
 // (env Firebase preenchidas na VPS, 4/4 filmes MP4+legenda PT).
-// Seguem fora: MovieBox (Referer+cross-IP 426, celular decide),
-// BRFlix/FilmeFlix/MegaEmbed/RedeFlix/
+// Seguem fora: BRFlix/FilmeFlix/MegaEmbed/RedeFlix/
 // PobreFlixDirect (proxy de video) e Cinegratis (banda/
 // redundancia). Codigo intacto: reativa tirando o nome daqui.
+// MovieBox reativado 2026-12-20 (go Davi, sem gate de idioma;
+// cross-IP VM 426, play no celular decide — ver providers/moviebox.js).
 const DISABLED_PROVIDERS = new Set([
-  'MovieBox', 'BRFlix', 'RedeFlix', 'PobreFlixDirect',
+  'BRFlix', 'RedeFlix', 'PobreFlixDirect',
   'FilmeFlix', 'MegaEmbed',
   // v0.9.58 (banda, go do Davi): Cinegratis redundante na familia
   // brstream (VisionCine + CineAgora cobrem; ver cabecalho).
@@ -697,10 +710,14 @@ const PROVIDER_TTL_MS = {
   MegaEmbed: 60 * MIN, CNVS: 5 * MIN, Homura: 60 * MIN, BetterAnime: 60 * MIN, AnimesFHD: 60 * MIN,
   // v0.9.74: SeeYou URL assinada/play (expiry nao provado, resolve
   // cache interno 45 min); SuperAnimes MP4 estavel sem token.
-  SeeYou: 60 * MIN, SuperAnimes: 180 * MIN,
+  SeeYou: 60 * MIN, SuperAnimes: 180 * MIN, AniBunker: 180 * MIN,
   // v0.9.76: Vizer R2 assinado 5 h; Overflix master Byse ~15 min
   // (igual Pomfy); Lemovie/VidRift URL sem expiry conhecido.
   Vizer: 60 * MIN, Overflix: 5 * MIN, Lemovie: 60 * MIN, VidRift: 60 * MIN,
+  // MovieBox: sign da midia rotaciona com o tempo (t/sign novos a
+  // cada resolve) e a validade nao e provada — TTL curto igual ao
+  // cache interno do provider (10 min).
+  MovieBox: 10 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
@@ -728,6 +745,8 @@ const PROVIDER_STALE_GRACE_MS = {
   MegaFilmesHD50: 60 * MIN, MegaEmbed: 60 * MIN,
   RedeCanaisBuilders: 60 * MIN, SeeYou: 30 * MIN,
   Vizer: 60 * MIN, Overflix: 5 * MIN, Lemovie: 30 * MIN, VidRift: 30 * MIN,
+  // MovieBox: sem graca — sign vencido nao serve stale.
+  MovieBox: 0,
 };
 function providerStaleGraceMs(name) {
   if (Object.prototype.hasOwnProperty.call(PROVIDER_STALE_GRACE_MS, name)) {
@@ -751,9 +770,11 @@ const ACTIVE_PROVIDER_NAMES = [
   'BetterAnime', 'AnimesFHD',
   // v0.9.74 reativados + novos geo IP BR
   'Pomfy', 'RedeCanaisBuilders', 'MegaFilmesHD50', 'Streamberry',
-  'HypeFlixVIP', 'SeeYou', 'SuperAnimes', 'Kairou',
+  'HypeFlixVIP', 'SeeYou', 'SuperAnimes', 'Kairou', 'AniBunker',
   // v0.9.76
   'Vizer', 'Overflix', 'Lemovie', 'VidRift',
+  // 2026-12-20 reativado sem gate de idioma
+  'MovieBox',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
 // DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria
@@ -780,7 +801,7 @@ function applicableProviderNames(type, originalLanguage) {
     if (!lang || asian.includes(lang)) names.push('Seudorama', 'DoramaOnline', 'Homura');
     if (lang === 'ja') names.push('AnimesOnline', 'Otakulogia', 'Animy');
     if (!lang || lang === 'pt' || lang === 'es') names.push('NovelasFlix');
-    if (!lang || lang === 'ja') names.push('BetterAnime', 'AnimesFHD', 'SuperAnimes');
+    if (!lang || lang === 'ja') names.push('BetterAnime', 'AnimesFHD', 'SuperAnimes', 'AniBunker');
   }
   return names.filter((name) => !DISABLED_PROVIDERS.has(name));
 }
@@ -1582,6 +1603,10 @@ function buildAddon() {
       { name: 'SeeYou', fresh: true, run: () => seeyou.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
       // SuperAnimes (v0.9.74): anime dub+leg MP4 direto, gate ja.
       { name: 'SuperAnimes', fresh: true, run: gate(['ja'], () => superanimes.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
+      // AniBunker (2026-12-20, sem bump): anime so legendado
+      // MP4 direto url_hd (IP BR destravou; gate ja, breaker
+      // 403 CF 2 h, qualidade medida — providers/anibunker.js).
+      { name: 'AniBunker', fresh: true, run: gate(['ja'], () => anibunker.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
       // Vizer (v0.9.76): TMDB direto dub 720p cross-IP; leg so
       // com legenda PT provada.
       { name: 'Vizer', fresh: true, run: () => vizer.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },

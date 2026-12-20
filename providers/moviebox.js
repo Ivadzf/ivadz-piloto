@@ -31,8 +31,34 @@
  * Nenhuma chave embutida: no addon, TMDB_API_KEY só vem de variável de
  * ambiente, se existir. Todo o resto (assinatura HMAC, hosts, H5, play-info)
  * está byte a byte como no repo.
+ *
+ * REATIVAÇÃO SEM GATE DE IDIOMA (2026-12-20, go Davi): serve TODAS as
+ * dublagens/legendas que a fonte traz (igual Lemovie/VidRift/frameXTV),
+ * cartão honesto — "ptbr dub" vira Dublado, "Portuguese sub" vira
+ * Legendado (antes saía "Portuguese Dub": áudio original rotulado de
+ * dublagem), demais idiomas "<Idioma> Dub/Sub". Correções da mesma
+ * leva, provadas na VPS: (1) espera TODOS os subjects — o fechamento
+ * antecipado descartava o "ptbr dub" (último da lista) em Duna 2 e
+ * Breaking Bad; (2) DASH é 1 cartão por manifesto (antes 1 por
+ * resolução declarada, mesmo URL); (3) qualidade do MP4 medida nas
+ * dimensões reais (lib/mp4probe) e do DASH no MPD — o rótulo da fonte
+ * mente p/ cima e p/ baixo (720p declarado = 640x342 em Cidade de
+ * Deus; 480p declarado = 1280x534 em Duna 2); sem medida, sem rótulo;
+ * (4) legendas mescladas de todos os subjects e anexadas a todas as
+ * streams, com idioma ISO (antes só os 4 primeiros links tinham, e
+ * "Português" não virava pob no player).
+ * Mídia: MP4 exige Referer (sem = 429) e DASH exige os headers
+ * completos (cookie/token; só Referer = 403) — vão em proxyHeaders.
+ * Cross-IP da VM (datacenter estrangeiro) devolve 426 com Referer:
+ * o sign parece amarrado ao IP que resolveu (VPS); X-Forwarded-For
+ * no H5 não é honrado. Play no celular decide — se der 426 lá
+ * também, volta p/ o DISABLED_PROVIDERS.
  */
 var CryptoJS = require('crypto-js');
+// Qualidade medida do MP4 (só no addon; no plugin o require falha e
+// o provider segue com o rótulo declarado, como antes).
+var mp4probe = null;
+try { mp4probe = require('../lib/mp4probe'); } catch (e) { mp4probe = null; }
 
 var TMDB_API_URL = 'https://api.themoviedb.org/3';
 var H5_BASE = 'https://movie-box.co';
@@ -367,9 +393,17 @@ function stripTags(t) {
     .replace(/\bS\d+(\s*-\s*S?\d+)?\b/gi, ' '));
 }
 
-// "ptbr dub" -> "Portuguese (BR) Dub"; rótulo desconhecido passa direto.
+// Rótulo cru da fonte -> cartão honesto (2026-12-20). A fonte mistura
+// dublagem e legenda no mesmo array `dubs` ("ptbr dub", "Portuguese
+// sub", "Hindi dub", "esla dub"): sub NÃO é dub. PT-BR dublado vira
+// "Dublado" e PT legendado vira "Legendado" (padrão dos outros
+// providers; ordenação/bandeira do lib/streams.js já sabem ler).
+// "Portuguese dub" sem marca BR não vira Dublado (pode ser PT-PT):
+// fica "Portuguese Dub". Demais idiomas: "<Idioma> Dub/Sub".
+// Rótulo desconhecido passa direto, como antes.
 function niceDubLabel(raw) {
   var lower = String(raw || '').toLowerCase();
+  var isSub = /\bsub(s|bed|title|titles)?\b|legend/.test(lower);
   var code = null;
   if (/ptbr|pt[-_ ]?br|portuguese|brazil|brasil/.test(lower)) code = 'pt';
   else if (/esla|latam|latino|spanish|espa/.test(lower)) code = 'es';
@@ -386,11 +420,52 @@ function niceDubLabel(raw) {
   else if (/russian/.test(lower)) code = 'ru';
   else if (/italian/.test(lower)) code = 'it';
   else if (/indonesian/.test(lower)) code = 'id';
-  if (!code) return String(raw || '');
+  if (!code) return String(raw || '').trim();
+  var isBR = /ptbr|pt[-_ ]?br|brazil|brasil/.test(lower);
+  if (code === 'pt' && isSub) return 'Legendado';
+  if (code === 'pt' && isBR) return 'Dublado';
   var region = '';
-  if (/pt[-_ ]?br|brazil|brasil/.test(lower)) region = ' (BR)';
+  if (code === 'pt' && isBR) region = ' (BR)';
   else if (/esla|latam|latino/.test(lower)) region = ' (LatAm)';
-  return labelOf(code) + region + ' Dub';
+  return labelOf(code) + region + (isSub ? ' Sub' : ' Dub');
+}
+
+// Legenda: a fonte rotula no nome nativo ("Português", "Français",
+// "Русский"...) — o player precisa de ISO. PT sai 'pt' (o
+// lib/streams.js converte p/ pob); o resto, ISO 639-2 conhecido;
+// desconhecido vira 'und' em vez de texto livre que o player ignora.
+var SUB_LANG_ISO = [
+  [/portugu|portuguese|^pt/i, 'pt'],
+  [/english|ingl/i, 'eng'],
+  [/espa|spanish|castellano/i, 'spa'],
+  [/fran|french/i, 'fra'],
+  [/deutsch|german|alem/i, 'deu'],
+  [/italian/i, 'ita'],
+  [/hindi/i, 'hin'],
+  [/tamil/i, 'tam'],
+  [/telugu/i, 'tel'],
+  [/bengali|বাংলা/i, 'ben'],
+  [/punjabi|ਪੰਜਾਬੀ/i, 'pan'],
+  [/urdu|اُردُو|اردو/i, 'urd'],
+  [/arab|العربية|اَلْعَرَبِيَّةُ/i, 'ara'],
+  [/russ|русский/i, 'rus'],
+  [/japan|japon/i, 'jpn'],
+  [/korean|coreano/i, 'kor'],
+  [/chinese|chin|mandarin/i, 'zho'],
+  [/indonesian/i, 'ind'],
+  [/filipino|tagalog/i, 'fil'],
+  [/turkish|turco/i, 'tur'],
+  [/thai/i, 'tha'],
+  [/vietnamese/i, 'vie'],
+  [/malay/i, 'msa'],
+];
+function subtitleLang(label) {
+  var s = String(label || '').trim();
+  if (/^[a-z]{2,3}(-[a-z]{2})?$/i.test(s)) return s.toLowerCase();
+  for (var i = 0; i < SUB_LANG_ISO.length; i++) {
+    if (SUB_LANG_ISO[i][0].test(s)) return SUB_LANG_ISO[i][1];
+  }
+  return 'und';
 }
 
 // ---- TMDB (chave do usuário, como os demais providers do repo) --------------
@@ -861,23 +936,62 @@ async function scrapeSubject(s, type, se, ep, streams, pushCaps, isClosed) {
   pushCaps(data && data.captions, data && data.extCaptions);
 }
 
-// Espera até `enough(done)` ou até todos terminarem. Sem timers no runtime,
-// não há timeout aqui: quem trava fica p/ trás quando os outros bastam.
-function parallelUntil(items, enough, fn) {
-  return new Promise(function (resolve) {
-    var done = {};
-    var doneCount = 0;
-    var remaining = items.length;
-    if (remaining === 0) { resolve(done); return; }
-    items.forEach(function (it, i) {
-      Promise.resolve().then(function () { return fn(it); }).catch(function () {})
-        .then(function () {
-          done[i] = true;
-          doneCount++;
-          remaining--;
-          if (enough(done) || remaining === 0) resolve(done);
-        });
-    });
+// Qualidade MEDIDA (2026-12-20): o `resolutions` da fonte mente p/
+// cima e p/ baixo (medido na VPS: 720p declarado = 640x342, 480p
+// declarado = 1280x534). MP4: dimensões reais do moov via
+// lib/mp4probe (Range pequeno, com os headers da própria stream —
+// sem Referer o CDN devolve 429). DASH: maior height dos
+// Representation do MPD (fetch com os headers completos; só Referer
+// devolve 403). Sem medida = quality '' (cartão sem qualidade, regra
+// da casa). HTTP >= 400 na sonda = stream morta p/ quem resolveu,
+// sai da lista; erro de rede mantém a stream sem rótulo.
+async function probeDashQuality(url, headers) {
+  try {
+    var res = await fetch(url, { headers: headers });
+    if (res.status >= 400) return { ok: false, quality: '', status: res.status };
+    var text = await res.text();
+    var maxH = 0;
+    var re = /<Representation[^>]*\bheight="(\d+)"/g;
+    var m;
+    while ((m = re.exec(text)) !== null) {
+      var h = parseInt(m[1], 10);
+      if (h > maxH) maxH = h;
+    }
+    if (!maxH) return { ok: true, quality: '', status: res.status };
+    var q = mp4probe ? mp4probe.qualityFromDims(0, maxH) : '';
+    // qualityFromDims exige largura OU altura; altura de crop scope
+    // (800) não é classe — o MPD declara a altura cheia da variante
+    // (1080/720/480), então o mapa direto por altura basta aqui.
+    if (!q) q = maxH >= 2160 ? '2160p' : maxH >= 1440 ? '1440p'
+      : maxH >= 1080 ? '1080p' : maxH >= 720 ? '720p'
+      : maxH >= 480 ? '480p' : maxH >= 360 ? '360p' : '240p';
+    return { ok: true, quality: q, status: res.status };
+  } catch (e) {
+    return { ok: false, quality: '', error: e && e.message ? e.message : String(e) };
+  }
+}
+
+async function measureQuality(streams) {
+  if (!mp4probe) return streams;
+  var byUrl = {};
+  var urls = [];
+  streams.forEach(function (st) {
+    if (!byUrl[st.url]) { byUrl[st.url] = st; urls.push(st.url); }
+  });
+  var results = {};
+  await Promise.allSettled(urls.map(async function (u) {
+    var st = byUrl[u];
+    results[u] = st.format === 'dash'
+      ? await probeDashQuality(u, st.headers)
+      : await mp4probe.probeMp4(u, { headers: st.headers, timeoutMs: 6000 });
+  }));
+  return streams.filter(function (st) {
+    var r = results[st.url];
+    if (!r) return true;
+    if (r.status && r.status >= 400) return false;
+    st.quality = r.quality || '';
+    st.qualityNum = qualityNum(st.quality);
+    return true;
   });
 }
 
@@ -948,14 +1062,12 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
     var ep = isTv ? e : 0;
     var streams = detectorStreams(d && d.resourceDetectors, type, s, e, originalLang);
     var captions = [];
-    var closed = false;
-    function isClosed() { return closed; }
     function pushCaps(a, b) {
       [a, b].forEach(function (list) {
         if (!Array.isArray(list)) return;
         list.forEach(function (cap) {
           var url = (cap && (cap.url || cap.file)) || '';
-          if (!url || isClosed()) return;
+          if (!url) return;
           // O H5 e o play-info podem devolver a mesma legenda (o H5 fino
           // agora também roda o play-info) — sem dedup ela apareceria 2x.
           var dup = false;
@@ -963,36 +1075,20 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
             if (captions[i].url === url) { dup = true; break; }
           }
           if (dup) return;
-          captions.push({ url: url, label: (cap && (cap.lanName || cap.language || cap.name)) || 'Unknown' });
+          captions.push({ url: url, label: (cap && (cap.lanName || cap.language || cap.name || cap.label)) || 'Unknown' });
         });
       });
     }
 
-    var needed = Math.min(subjects.length, Math.max(2, Math.floor((subjects.length + 1) / 2)));
-    // Quando o resultado está fino no momento em que `needed` resolve, a
-    // decisão é esperar TODAS as dublagens (não só até chegar a 4 streams):
-    // sem o latch, a 3ª dublagem completaria o total e a 4ª seria descartada.
-    var waitForAll = false;
-    await parallelUntil(
-      subjects.map(function (_, i) { return i; }),
-      function (got) {
-        var n = 0;
-        for (var k in got) n++;
-        if (n < needed) return false;
-        if (!(got[0] || streams.length > 0)) return false;
-        // Resultado fino (< 4 streams): NÃO fecha cedo — espera as demais
-        // dublagens terminarem. Sem isso, o original + 1 dublado resolvem e
-        // o resto (que pode trazer os 720p/DASH que faltam) é descartado
-        // pelo isClosed(). O runtime não tem timers, então não há teto aqui:
-        // o limite é o do próprio fetch/motor, como já é em todo o resto do
-        // provider (busca, detalhe e token também aguardam sem timeout).
-        if (streams.length < 4) { waitForAll = true; return false; }
-        if (waitForAll) return false;
-        return true;
-      },
-      function (idx) { return scrapeSubject(subjects[idx], type, se, ep, streams, pushCaps, isClosed); }
-    );
-    closed = true;
+    // TODOS os subjects, em paralelo (2026-12-20): o fechamento
+    // antecipado antigo resolvia com metade das dublagens e o
+    // isClosed() descartava o resto — em Duna 2 e Breaking Bad o
+    // "ptbr dub" (último da lista) sumia do resultado. Subjects são
+    // poucos (<= ~6) e rodam em paralelo; o teto é o timeout do job
+    // no index.js, como nos demais providers.
+    await Promise.allSettled(subjects.map(function (subj) {
+      return scrapeSubject(subj, type, se, ep, streams, pushCaps, function () { return false; });
+    }));
 
     // Uma dublagem que resolveu p/ o arquivo do original não é uma versão real.
     var origUrls = {};
@@ -1004,15 +1100,49 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
     var filtered = streams.filter(function (st) {
       return !(st.subjectId !== null && st.subjectId !== subjectId && origUrls[st.url.split('?')[0]]);
     });
+    // DASH: 1 cartão por manifesto+idioma (o manifesto é adaptativo;
+    // 1 cartão por resolução declarada duplicava o mesmo URL).
+    // MP4 de play-info com resolutions em CSV (mesmo URL, vários
+    // rótulos) cai no mesmo dedupe — a qualidade medida decide o
+    // rótulo do cartão que fica.
     filtered.sort(function (a, b) {
       if (a.cdnThrottled !== b.cdnThrottled) return a.cdnThrottled ? 1 : -1;
       return b.qualityNum - a.qualityNum;
     });
+    var seenUrlLang = {};
+    filtered = filtered.filter(function (st) {
+      if (st.format !== 'dash') return true;
+      var k = st.url + '|' + st.language;
+      if (seenUrlLang[k]) return false;
+      seenUrlLang[k] = true;
+      return true;
+    });
 
     var complete = info.runtimeMin > 0 ? await dropShortFiles(filtered, info.runtimeMin) : filtered;
+    complete = await measureQuality(complete);
+    // Depois da medida, mesmo URL+idioma pode ter virado duplicata
+    // idêntica (play-info CSV) — dedupe final por URL+idioma+qualidade.
+    // Cartão idêntico (mesmo idioma+qualidade medida+formato, arquivo
+    // diferente — ex.: declarado 480p e 720p medem os dois 720p):
+    // fica um só, o de maior qualidade declarada (ordem do sort).
+    var seenFinal = {};
+    complete = complete.filter(function (st) {
+      var k = st.language + '|' + st.quality + '|' + st.format;
+      if (seenFinal[k]) return false;
+      seenFinal[k] = true;
+      return true;
+    });
+    complete.sort(function (a, b) {
+      if (a.cdnThrottled !== b.cdnThrottled) return a.cdnThrottled ? 1 : -1;
+      return b.qualityNum - a.qualityNum;
+    });
 
-    // Legendas por link (só os 4 primeiros links únicos).
-    var capByUrl = {};
+    // Legendas mescladas de todos os subjects (2026-12-20): antes só
+    // os 4 primeiros links tinham legenda própria e o resto saía sem
+    // nenhuma, mesmo com legenda PT provada no título. A legenda é
+    // do título/episódio, não do arquivo — anexa a todas as streams,
+    // idioma em ISO (subtitleLang). Teto de refs p/ não martelar a
+    // API; dedupe por URL.
     var seenRef = {};
     var refs = complete.filter(function (st) {
       if (!st.subjectId || !st.streamId) return false;
@@ -1021,39 +1151,27 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
       seenRef[k] = true;
       return true;
     });
-    await Promise.allSettled(refs.slice(0, 4).map(async function (st) {
+    await Promise.allSettled(refs.slice(0, 6).map(async function (st) {
       var caps = [];
       try { caps = await getSubtitles(st.subjectId, st.streamId); } catch (err) { caps = []; }
-      complete.forEach(function (x) {
-        if (x.subjectId === st.subjectId && x.streamId === st.streamId) {
-          capByUrl[x.url + '|' + x.streamId] = caps;
-        }
-      });
+      caps.forEach(function (c) { pushCaps([c], null); });
     }));
-
     var shared = captions.map(function (c) {
-      return { url: c.url, language: c.label, name: 'MovieBox' };
+      return { url: c.url, language: subtitleLang(c.label), name: 'MovieBox' };
     });
-    var seenKeys = {};
-    var out = [];
-    complete.forEach(function (st) {
-      var key = st.url + '|' + st.quality + '|' + st.language;
-      if (seenKeys[key]) return;
-      seenKeys[key] = true;
-      var own = (capByUrl[st.url + '|' + st.streamId] || []).map(function (c) {
-        return { url: c.url, language: c.label, name: 'MovieBox' };
-      });
-      out.push({
-        name: st.quality + ' · ' + st.format.toUpperCase(),
-        title: 'MovieBox · ' + st.quality + ' · ' + st.language,
+
+    var out = complete.map(function (st) {
+      return {
+        name: (st.quality ? st.quality + ' · ' : '') + st.format.toUpperCase(),
+        title: 'MovieBox · ' + (st.quality ? st.quality + ' · ' : '') + st.language,
         url: st.url,
-        quality: st.quality + ' · ' + st.language,
+        quality: st.quality,
         language: st.language,
         provider: 'MovieBox',
         type: st.format,
         headers: st.headers,
-        subtitles: own.length ? own : shared
-      });
+        subtitles: shared
+      };
     });
     if (out.length) resultCache[cacheKey] = { at: Date.now(), streams: out };
     return out;
@@ -1079,5 +1197,6 @@ module.exports._test = {
   stripTags: stripTags,
   parseMvhdDuration: parseMvhdDuration,
   qualityNum: qualityNum,
+  subtitleLang: subtitleLang,
   findBestSubject: findBestSubject
 };

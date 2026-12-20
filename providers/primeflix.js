@@ -1,3 +1,4 @@
+const { normalizeNumerals, titleVariants } = require('../lib/numerals');
 // PrimeFlix — provider do Nuvio (cópia do repo, com 1 adaptação p/ addon:
 // getStreams aceita um 5º argumento infoOverride {title, originalTitle,
 // year} vindo do Cinemeta/TMDB — ver lib/meta.js. Sem ele, o caminho
@@ -83,7 +84,8 @@ async function getTmdbInfo(tmdbId, mediaType) {
   };
 }
 
-function normalizeTitle(s) {
+function normalizeTitle(s) { return normalizeNumerals(normalizeTitleRaw(s)); }
+function normalizeTitleRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -181,11 +183,10 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
     // caminho original do plugin (TMDB via globalThis.TMDB_API_KEY).
     const info = infoOverride || await getTmdbInfo(tmdbId, mediaType);
 
-    let results = await searchPrime(info.title);
-    let ranked = rankResults(results, info.title, info.originalTitle);
-    if (!ranked.length && info.originalTitle && info.originalTitle !== info.title) {
-      results = await searchPrime(info.originalTitle);
-      ranked = rankResults(results, info.title, info.originalTitle);
+    let ranked = [];
+    for (const q of [...titleVariants(info.title), ...titleVariants(info.originalTitle)]) {
+      ranked = rankResults(await searchPrime(q), info.title, info.originalTitle);
+      if (ranked.length) break;
     }
     if (!ranked.length) return [];
 

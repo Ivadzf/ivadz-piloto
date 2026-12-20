@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/likeplay.js — provider LikePlay (v0.9.50, 2026-12-14)
 //
 // Fonte: catálogo "Outros" do app LikePlay (app.likeplay.android),
@@ -65,7 +66,8 @@ let indexInflight = null;
 const pageCache = new Map(); // "<seção>-<página>" -> { at, text }
 const itemCache = new Map(); // "<seção>/<id>" -> { at, item }
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .replace(/[\[(]\s*leg\s*[\])]/gi, ' ')
     .normalize('NFD').replace(/[̀-ͯ]/g, '')

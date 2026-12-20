@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/otakulogia.js — provider Otakulogia (v0.9.44, 2026-12-14)
 //
 // Fonte: api.otakulogia.com (GraphQL pública, sem auth). Cobertura
@@ -57,7 +58,8 @@ async function gql(query, variables) {
   }
 }
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

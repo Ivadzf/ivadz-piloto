@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/cinegratis.js — provider CineGratis (.co) (v0.9.8, 2026-12-09)
 //
 // Fonte: cinegratis.co, DataLife Engine (DLE), PT-BR, dublado e legendado,
@@ -78,7 +79,8 @@ async function fetchText(url, headers) {
 
 // --- normalização de título (mesmo padrão dos outros providers) -----------
 
-function normalizeTitle(s) {
+function normalizeTitle(s) { return normalizeNumerals(normalizeTitleRaw(s)); }
+function normalizeTitleRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()

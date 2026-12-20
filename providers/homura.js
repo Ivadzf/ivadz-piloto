@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/homura.js — provider Homura (2026-12-15)
 //
 // Fonte: API animes-api-v6.homura.online (apps Homura Animes /
@@ -112,7 +113,8 @@ let indexState = null; // { at, etag, exact: Map, base: Map, arc: Map }
 let indexInflight = null;
 const episodesCache = new Map(); // animeId -> { at, subbed: Map, dubbed: Map }
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[̀-ͯ]/g, '')
     .toLowerCase()

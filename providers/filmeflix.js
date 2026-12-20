@@ -1,3 +1,4 @@
+const { normalizeNumerals, titleVariants } = require('../lib/numerals');
 // FilmeFlix (filmeflix.boats) — filmes em PT-BR via Abyss, sem login,
 // sem WebView, sem credencial. Ver GUIREPO-PROVIDERS-ANALISE.md §5.5 e §8.
 //
@@ -68,7 +69,8 @@ async function fetchAjax(post, nume, type, referer) {
 
 // Normaliza título p/ comparar: minúsculas, sem acento, só [a-z0-9 ].
 // "Cidade de Deus" == "cidade de deus"; "A Luta Não Para" não bate.
-function normalizeTitle(s) {
+function normalizeTitle(s) { return normalizeNumerals(normalizeTitleRaw(s)); }
+function normalizeTitleRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -147,14 +149,17 @@ async function resolveAbyssPlayer(videoUrl, pageUrl) {
 }
 
 async function getMovieStreams(title, year) {
-  const search = await fetchText(BASE + '/?s=' + encodeURIComponent(title), { Referer: BASE + '/' });
-  if (search.status !== 200) throw new Error(`busca HTTP ${search.status}`);
-  const results = parseSearchResults(search.text);
-  if (!results.length) return [];
   const want = normalizeTitle(title);
-  // Título exato + ano primeiro; sem ano (ou sem bater), título exato.
-  const hit = results.find((r) => normalizeTitle(r.title) === want && year && r.year === Number(year)) ||
-    results.find((r) => normalizeTitle(r.title) === want);
+  let hit = null;
+  for (const q of titleVariants(title)) {
+    const search = await fetchText(BASE + '/?s=' + encodeURIComponent(q), { Referer: BASE + '/' });
+    if (search.status !== 200) throw new Error(`busca HTTP ${search.status}`);
+    const results = parseSearchResults(search.text);
+    // Título exato + ano primeiro; sem ano (ou sem bater), título exato.
+    hit = results.find((r) => normalizeTitle(r.title) === want && year && r.year === Number(year)) ||
+      results.find((r) => normalizeTitle(r.title) === want);
+    if (hit) break;
+  }
   if (!hit) return [];
   const page = await fetchText(hit.url, { Referer: BASE + '/' });
   if (page.status !== 200) throw new Error(`página do título HTTP ${page.status}`);

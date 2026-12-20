@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/superanimes.js — provider Super Animes (v0.9.74)
 //
 // Fonte: api.animestvs.org, anime dub+leg sem conta. Antes 403
@@ -53,14 +54,15 @@ let indexInflight = null;
 const episodesCache = new Map(); // kind/slug -> { at, map }
 let breakerUntil = 0;
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
 function slugify(title) {
-  return normalize(title).replace(/ /g, '-');
+  return normalizeRaw(title).replace(/ /g, '-'); // slug do catálogo: sem numeral
 }
 
 function cleanTitle(titulo) {

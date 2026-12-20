@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/animesonline.js — provider AnimesOnline (v0.9.43, 2026-12-14)
 //
 // Fonte: animesonline.cloud (WordPress/DooPlay PT-BR), usada no
@@ -60,7 +61,8 @@ async function fetchTimeout(url) {
   }
 }
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

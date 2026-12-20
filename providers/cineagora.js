@@ -15,6 +15,7 @@
 // Dependência: require("cheerio-without-node-native") — NÃO está no
 // package.json do piloto; precisa ser instalada antes do deploy.
 // Nenhuma credencial embutida.
+const { normalizeNumerals, titleVariants } = require('../lib/numerals'); // King Cine
 /** cineagora - gerado a partir de src/cineagora/ — não edite manualmente. */
 var __defProp = Object.defineProperty;
 var __defProps = Object.defineProperties;
@@ -59,7 +60,8 @@ var __async = (__this, __arguments, generator) => {
 // src/_blocks/slugify/index.mjs
 var COMBINING_MARKS = /[\u0300-\u036f]/g;
 var NON_ALPHANUMERIC = /[^a-z0-9]+/g;
-function normalizeText(text) {
+function normalizeText(text) { return normalizeNumerals(normalizeTextRaw(text)); } // King Cine: numeral extenso/romano
+function normalizeTextRaw(text) {
   if (typeof text !== "string") {
     throw new Error(`normalizeText espera uma string, recebeu ${typeof text}`);
   }
@@ -836,11 +838,13 @@ function findContent(media, request2) {
   return __async(this, null, function* () {
     const pages = /* @__PURE__ */ new Map();
     const candidates = /* @__PURE__ */ new Map();
-    const queries = [media.imdbId, media.title, media.originalTitle, ...media.alternativeTitles].filter(Boolean);
+    const queries = [media.imdbId, ...titleVariants(media.title), ...titleVariants(media.originalTitle), ...media.alternativeTitles].filter(Boolean); // King Cine: variantes de numeral na busca
     const searched = /* @__PURE__ */ new Set();
     for (const query of queries) {
-      if (searched.has(normalizeText(query))) continue;
-      searched.add(normalizeText(query));
+      // King Cine: dedupe pela forma crua — variantes de numeral
+      // normalizam igual, mas a busca do site distingue.
+      if (searched.has(query.toLowerCase())) continue;
+      searched.add(query.toLowerCase());
       request2.stage = "Busca";
       const url = `${SOURCE_URL}/?${new URLSearchParams({ do: "search", subaction: "search", story: query })}`;
       const search = yield fetchPage(url);

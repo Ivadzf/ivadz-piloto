@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/seekee.js — provider Seekee (buscador → espelhos Cuevana) (v0.9.22, 2026-12-12)
 //
 // O Seekee não é uma fonte, é um buscador: a busca dele já devolve o slug
@@ -71,7 +72,8 @@ function protocolHeaders(params) {
   return { lang: 'pt', versionCode: '182', clientType: 'android_buscari', deviceId: randHex(32), currentTime: time, aeskey, sign };
 }
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/&/g, ' e ')

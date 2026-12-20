@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/goodvideos.js — provider GoodVideos/GIFaço (v0.9.32, 2026-12-13)
 //
 // Fonte descoberta pelo Davi: a "Poseidon" do Kydra vem do app
@@ -138,7 +139,8 @@ async function call(path, params) {
   return data.result || {};
 }
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/&/g, ' e ')

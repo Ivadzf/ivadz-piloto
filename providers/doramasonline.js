@@ -1,3 +1,4 @@
+const { normalizeNumerals, titleVariants } = require('../lib/numerals');
 // DoramasOnline (doramasonline.net) — doramas/séries em PT-BR, sem login,
 // sem captcha, sem WebView, sem credencial. Ver VERIFICACAO-NAO-PORTAVEIS.md
 // §2 (prova ponta a ponta na VM, 2026-12-08, Pousando no Amor S1E1).
@@ -94,7 +95,8 @@ async function fetchTextRetry(url, options, attempts) {
 
 // Normaliza título p/ comparar: minúsculas, sem acento, só [a-z0-9 ].
 // "Pousando no Amor" == "pousando no amor".
-function normalizeTitle(s) {
+function normalizeTitle(s) { return normalizeNumerals(normalizeTitleRaw(s)); }
+function normalizeTitleRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -274,16 +276,19 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     const e = Number(episode) || 1;
     const t0 = Date.now();
     // 1. Busca por título PT-BR.
-    const sres = await fetchTimeout(BASE + '/?s=' + encodeURIComponent(title), {
-      headers: { 'User-Agent': UA, Referer: BASE + '/' },
-    });
-    const searchHtml = await sres.text();
-    if (!sres.ok) throw new Error(`busca HTTP ${sres.status}`);
-    const results = parseSearchResults(searchHtml);
-    if (!results.length) return [];
     const want = normalizeTitle(title);
-    const hit = results.find((r) => normalizeTitle(r.title) === want && year && r.year === Number(year)) ||
-      results.find((r) => normalizeTitle(r.title) === want);
+    let hit = null;
+    for (const q of titleVariants(title)) {
+      const sres = await fetchTimeout(BASE + '/?s=' + encodeURIComponent(q), {
+        headers: { 'User-Agent': UA, Referer: BASE + '/' },
+      });
+      const searchHtml = await sres.text();
+      if (!sres.ok) throw new Error(`busca HTTP ${sres.status}`);
+      const results = parseSearchResults(searchHtml);
+      hit = results.find((r) => normalizeTitle(r.title) === want && year && r.year === Number(year)) ||
+        results.find((r) => normalizeTitle(r.title) === want);
+      if (hit) break;
+    }
     if (!hit) return [];
     // 2. Ficha -> episódio S/E.
     const fres = await fetchTimeout(hit.url, { headers: { 'User-Agent': UA, Referer: BASE + '/' } });

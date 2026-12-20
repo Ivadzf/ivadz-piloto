@@ -1,3 +1,4 @@
+const { normalizeNumerals, titleVariants } = require('../lib/numerals');
 // RedeCanais Builders (redecanais.builders) — filmes e séries PT-BR,
 // MP4 direto do R2 (mesmo acervo do CineVeo/Vizer), sem login, sem
 // Turnstile, sem credencial.
@@ -55,7 +56,8 @@ async function fetchTimeout(url, options, timeoutMs) {
 
 // Normaliza título p/ comparar: minúsculas, sem acento, só [a-z0-9 ].
 // "Cidade de Deus" == "cidade de deus".
-function normalizeTitle(s) {
+function normalizeTitle(s) { return normalizeNumerals(normalizeTitleRaw(s)); }
+function normalizeTitleRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -216,18 +218,21 @@ function parseEpisodeLinks(html) {
 // Fallback por busca: devolve o vid ou null. Filmes: ficha direta.
 // Séries: lista de episódios -> página do episódio.
 async function searchVid(title, year, mediaType, season, episode) {
-  const sres = await fetchTimeout(BASE + '/search.php?keywords=' + encodeURIComponent(title), {
-    headers: { 'User-Agent': UA, Referer: BASE + '/' },
-  });
-  if (!sres.ok) return null;
-  const results = parseSearchResults(await sres.text());
-  if (!results.length) return null;
   const want = normalizeTitle(title);
   const isSeries = mediaType === 'tv';
-  const hit = results.find((r) => normalizeTitle(r.title) === want && year && r.year === Number(year) &&
-      (isSeries ? /lista-de-episodios/i.test(r.href) : !/lista-de-episodios/i.test(r.href))) ||
-    results.find((r) => normalizeTitle(r.title) === want &&
-      (isSeries ? /lista-de-episodios/i.test(r.href) : !/lista-de-episodios/i.test(r.href)));
+  let hit = null;
+  for (const q of titleVariants(title)) {
+    const sres = await fetchTimeout(BASE + '/search.php?keywords=' + encodeURIComponent(q), {
+      headers: { 'User-Agent': UA, Referer: BASE + '/' },
+    });
+    if (!sres.ok) continue;
+    const results = parseSearchResults(await sres.text());
+    hit = results.find((r) => normalizeTitle(r.title) === want && year && r.year === Number(year) &&
+        (isSeries ? /lista-de-episodios/i.test(r.href) : !/lista-de-episodios/i.test(r.href))) ||
+      results.find((r) => normalizeTitle(r.title) === want &&
+        (isSeries ? /lista-de-episodios/i.test(r.href) : !/lista-de-episodios/i.test(r.href)));
+    if (hit) break;
+  }
   if (!hit) return null;
   const pageUrl = BASE + hit.href;
   const pres = await fetchTimeout(pageUrl, {

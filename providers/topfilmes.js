@@ -1,3 +1,4 @@
+const { normalizeNumerals, titleVariants } = require('../lib/numerals');
 // TopFilmes (topfilmes.biz) — filmes em PT-BR (Dublado + Legendado),
 // MP4 direto, sem login, sem captcha, sem credencial.
 // Ver BRUNOSOARES-FORK-ANALISE.md §1 (prova ponta a ponta, CdD).
@@ -47,7 +48,8 @@ async function fetchTimeout(url, options, timeoutMs) {
 
 // Normaliza título p/ comparar: minúsculas, sem acento, só [a-z0-9 ].
 // "Cidade de Deus" == "cidade de deus".
-function normalizeTitle(s) {
+function normalizeTitle(s) { return normalizeNumerals(normalizeTitleRaw(s)); }
+function normalizeTitleRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -148,16 +150,19 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     if (!title) return [];
     const t0 = Date.now();
     // 1. Busca por título.
-    const sres = await fetchTimeout(BASE + '/busca?q=' + encodeURIComponent(title), {
-      headers: { 'User-Agent': UA, Referer: BASE + '/' },
-    });
-    const searchHtml = await sres.text();
-    if (!sres.ok) throw new Error(`busca HTTP ${sres.status}`);
-    const results = parseSearchResults(searchHtml);
-    if (!results.length) return [];
     const want = normalizeTitle(title);
-    const hit = results.find((r) => normalizeTitle(r.title) === want && year && r.year === Number(year)) ||
-      results.find((r) => normalizeTitle(r.title) === want);
+    let hit = null;
+    for (const q of titleVariants(title)) {
+      const sres = await fetchTimeout(BASE + '/busca?q=' + encodeURIComponent(q), {
+        headers: { 'User-Agent': UA, Referer: BASE + '/' },
+      });
+      const searchHtml = await sres.text();
+      if (!sres.ok) throw new Error(`busca HTTP ${sres.status}`);
+      const results = parseSearchResults(searchHtml);
+      hit = results.find((r) => normalizeTitle(r.title) === want && year && r.year === Number(year)) ||
+        results.find((r) => normalizeTitle(r.title) === want);
+      if (hit) break;
+    }
     if (!hit) return [];
     // 2. Ficha -> links de player das abas Dublado e Legendado.
     const pageUrl = BASE + '/assistir/' + hit.slug;

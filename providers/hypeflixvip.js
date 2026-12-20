@@ -1,3 +1,4 @@
+const { normalizeNumerals, titleVariants } = require('../lib/numerals');
 // HypeFlix VIP (hypeflixtube.com; era hypeflixvip.com, que hoje redireciona p/ ca — v0.9.74) — filmes em PT-BR, HLS com áudio PT
 // via FirePlayer/vaiquecol. Ver HYPEFLIX-REDEFLIX-LEVA.md §2 e TESTE.md
 // (probe rodada 4, 2026-12-08).
@@ -95,7 +96,8 @@ function cookieHeaderValue(cookies) {
 
 // Normaliza título p/ comparar: minúsculas, sem acento, só [a-z0-9 ].
 // "Cidade de Deus" == "cidade de deus".
-function normalizeTitle(s) {
+function normalizeTitle(s) { return normalizeNumerals(normalizeTitleRaw(s)); }
+function normalizeTitleRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -311,17 +313,18 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     // nunca foi visto ao vivo).
     let titleUrl = null;
     try {
-      const sres = await fetchTimeout(BASE + '/?s=' + encodeURIComponent(title), {
-        headers: { 'User-Agent': UA, Referer: BASE + '/' },
-      });
-      const searchHtml = await sres.text();
-      storeCookies(sres);
-      if (sres.ok) {
+      const want = normalizeTitle(title);
+      for (const q of titleVariants(title)) {
+        const sres = await fetchTimeout(BASE + '/?s=' + encodeURIComponent(q), {
+          headers: { 'User-Agent': UA, Referer: BASE + '/' },
+        });
+        const searchHtml = await sres.text();
+        storeCookies(sres);
+        if (!sres.ok) continue;
         const results = parseSearchResults(searchHtml);
-        const want = normalizeTitle(title);
         const hit = results.find((r) => normalizeTitle(r.title) === want && year && r.year === Number(year)) ||
           results.find((r) => normalizeTitle(r.title) === want);
-        if (hit) titleUrl = hit.url;
+        if (hit) { titleUrl = hit.url; break; }
       }
     } catch (err) {
       console.error('[HypeFlixVIP] busca falhou:', err && err.message ? err.message : err);

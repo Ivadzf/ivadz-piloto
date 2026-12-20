@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/animezey.js — provider AnimeZeY (v0.9.52, 2026-12-14)
 //
 // Fonte: índice Google Drive (template Bhadoo) atrás de Cloudflare
@@ -124,7 +125,8 @@ const UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Geck
 const VIDEO_RE = /\.(mkv|mp4)$/i;
 const STOPWORDS = new Set(['de', 'do', 'da', 'dos', 'das', 'e', 'o', 'a', 'os', 'as', 'um', 'uma', 'the', 'of', 'and', 'no', 'na', 'em', 'ao', 'à']);
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()

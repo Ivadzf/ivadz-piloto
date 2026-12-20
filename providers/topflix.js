@@ -1,3 +1,4 @@
+const { normalizeNumerals, titleVariants } = require('../lib/numerals');
 // TopFlix (topflix.actor) — filmes e séries em PT-BR (Dublado +
 // Legendado), API JSON direta, sem login, sem WebView, sem credencial.
 // Ver GUIREPO-PROVIDERS-ANALISE.md §5.2 (prova ponta a ponta).
@@ -84,7 +85,8 @@ async function fetchTextRetry(url, headers, attempts) {
 
 // Normaliza título p/ comparar: minúsculas, sem acento, só [a-z0-9 ].
 // "Cidade de Deus" == "cidade de deus"; "A Luta Não Para" não bate.
-function normalizeTitle(s) {
+function normalizeTitle(s) { return normalizeNumerals(normalizeTitleRaw(s)); }
+function normalizeTitleRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -220,22 +222,25 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     if (!title) return [];
     const t0 = Date.now();
     // 1. Busca por título.
-    const body = new URLSearchParams({
-      do: 'search', subaction: 'search', story: title,
-      search_start: '0', full_search: '0', result_from: '1',
-    }).toString();
-    const sres = await fetchTimeout(BASE + '/index.php?do=search', {
-      method: 'POST',
-      headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded', Referer: BASE + '/' },
-      body,
-    });
-    const searchHtml = await sres.text();
-    if (!sres.ok) throw new Error(`busca HTTP ${sres.status}`);
-    const results = parseSearchResults(searchHtml, mediaType);
-    if (!results.length) return [];
     const want = normalizeTitle(title);
-    const hit = results.find((r) => normalizeTitle(r.title) === want && year && r.year === Number(year)) ||
-      results.find((r) => normalizeTitle(r.title) === want);
+    let hit = null;
+    for (const q of titleVariants(title)) {
+      const body = new URLSearchParams({
+        do: 'search', subaction: 'search', story: q,
+        search_start: '0', full_search: '0', result_from: '1',
+      }).toString();
+      const sres = await fetchTimeout(BASE + '/index.php?do=search', {
+        method: 'POST',
+        headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded', Referer: BASE + '/' },
+        body,
+      });
+      const searchHtml = await sres.text();
+      if (!sres.ok) throw new Error(`busca HTTP ${sres.status}`);
+      const results = parseSearchResults(searchHtml, mediaType);
+      hit = results.find((r) => normalizeTitle(r.title) === want && year && r.year === Number(year)) ||
+        results.find((r) => normalizeTitle(r.title) === want);
+      if (hit) break;
+    }
     if (!hit) return [];
     // 2. Página do título -> itemId.
     const page = await fetchTimeout(hit.url, { headers: { 'User-Agent': UA, Referer: BASE + '/' } });

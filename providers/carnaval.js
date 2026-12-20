@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/carnaval.js — provider Carnaval (film-api do CarnavalFlicks)
 // (v0.9.24, 2026-12-12)
 //
@@ -117,7 +118,8 @@ async function call(path, query = {}, body = null) {
   throw new Error('falha na origem');
 }
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/&/g, ' e ')

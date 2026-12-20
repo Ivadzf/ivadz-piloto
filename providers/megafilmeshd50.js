@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/megafilmeshd50.js — provider MegaFilmesHD50 (v0.9.8, 2026-12-09)
 //
 // Fonte: megafilmeshd.city (v0.9.74; era .center, que virou 404
@@ -162,7 +163,8 @@ async function fetchSiteJson(url, opts) {
   return json;
 }
 
-function normalizeTitle(s) {
+function normalizeTitle(s) { return normalizeNumerals(normalizeTitleRaw(s)); }
+function normalizeTitleRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

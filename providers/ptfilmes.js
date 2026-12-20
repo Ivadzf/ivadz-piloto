@@ -1,3 +1,4 @@
+const { normalizeNumerals, titleVariants } = require('../lib/numerals');
 // providers/ptfilmes.js — provider PtFilmes (v0.9.30, 2026-12-13)
 //
 // Fonte: ptfilmes.site (DLE "SeriesFlix", PT-BR), achada pelo Davi
@@ -58,7 +59,8 @@ async function fetchTimeout(url, headers) {
   }
 }
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/&/g, ' e ')
@@ -153,7 +155,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   let card = null;
   for (const t of titles) {
     const queries = [...new Set([
-      t.replace(/&/g, ' ').replace(/\s+/g, ' ').trim(),
+      ...titleVariants(t).map((v) => v.replace(/&/g, ' ').replace(/\s+/g, ' ').trim()),
       t.split(/[&:]/)[0].trim(),
     ].filter(Boolean))];
     for (const q of queries) {

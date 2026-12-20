@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/overflix.js — provider Overflix (v0.9.76, go Davi 2026-12-19)
 //
 // Fonte: overflix.codes (ex-.cafe), IPS/videobox PT-BR sem conta
@@ -63,7 +64,8 @@ function releaseJob() {
   }
 }
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

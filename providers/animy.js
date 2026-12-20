@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/animy.js — provider Animy (v0.9.44, 2026-12-14)
 //
 // Fonte: animy.net (API JSON pública /api/v1, sem auth). Cobertura
@@ -45,7 +46,8 @@ async function fetchJson(url, retry) {
   }
 }
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()

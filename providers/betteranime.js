@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/betteranime.js — provider BetterAnime (2026-12-15)
 //
 // Fonte: betteranime.lol (WordPress tema animesdigital), sem login.
@@ -91,7 +92,8 @@ async function fetchTimeout(url, referer, deadline) {
   }
 }
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

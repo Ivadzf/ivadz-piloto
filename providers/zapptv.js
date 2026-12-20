@@ -1,3 +1,4 @@
+const { normalizeNumerals } = require('../lib/numerals');
 // providers/zapptv.js — provider ZappTV (v0.9.33, 2026-12-14)
 //
 // Davi autorizou o porte em 2026-12-14 (reversão do estacionamento
@@ -178,7 +179,8 @@ async function api(path) {
   return env.plain ? parseWire(env.plain) : new Map();
 }
 
-function normalize(s) {
+function normalize(s) { return normalizeNumerals(normalizeRaw(s)); }
+function normalizeRaw(s) {
   return String(s || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/&/g, ' e ')

@@ -565,7 +565,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.81',
+  version: '0.9.82',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -632,14 +632,15 @@ const PROVIDER_TIMEOUT_OVERRIDES_MS = {
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
 // Providers desativados NESTE host: v0.9.74 reativou no IP BR da
 // VPS Pomfy, RedeCanaisBuilders, MegaFilmesHD50, Streamberry e
-// HypeFlixVIP (probe 2026-12-19). Seguem fora: MovieBox
-// (Referer+cross-IP 426, celular decide), CNVS (env Firebase
-// vazias), BRFlix/FilmeFlix/MegaEmbed/RedeFlix/
+// HypeFlixVIP (probe 2026-12-19). v0.9.82: CNVS reativado
+// (env Firebase preenchidas na VPS, 4/4 filmes MP4+legenda PT).
+// Seguem fora: MovieBox (Referer+cross-IP 426, celular decide),
+// BRFlix/FilmeFlix/MegaEmbed/RedeFlix/
 // PobreFlixDirect (proxy de video) e Cinegratis (banda/
 // redundancia). Codigo intacto: reativa tirando o nome daqui.
 const DISABLED_PROVIDERS = new Set([
   'MovieBox', 'BRFlix', 'RedeFlix', 'PobreFlixDirect',
-  'FilmeFlix', 'MegaEmbed', 'CNVS',
+  'FilmeFlix', 'MegaEmbed',
   // v0.9.58 (banda, go do Davi): Cinegratis redundante na familia
   // brstream (VisionCine + CineAgora cobrem; ver cabecalho).
   // Codigo intacto — reativa tirando daqui.

@@ -418,7 +418,7 @@ const express = require('express');
 const crypto = require('node:crypto');
 const { addonBuilder, getRouter } = require('stremio-addon-sdk');
 const { resolveInfo } = require('./lib/meta');
-const { toStremioStream, sortStreamsByAudio, BROWSER_UA } = require('./lib/streams');
+const { toStremioStream, sortStreamsByAudio, BROWSER_UA, displayName } = require('./lib/streams');
 const moviebox = require('./providers/moviebox');
 const primeflix = require('./providers/primeflix');
 const brflix = require('./providers/brflix');
@@ -565,7 +565,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.82',
+  version: '0.9.83',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -2037,8 +2037,8 @@ function buildAddon() {
       // decidir o tipo. Qualidade sem rotulo (varia por canal;
       // SporTV 720p medido nao generaliza).
       usable.push({
-        url: mcUrl + '#video.m3u8', quality: '', label: 'Multicanais',
-        validated: true, servidor: 'Multicanais',
+        url: mcUrl + '#video.m3u8', quality: '', label: displayName('Multicanais'),
+        validated: true, servidor: displayName('Multicanais'),
       });
     }
     // https validado primeiro, depois qualidade declarada maior.
@@ -2053,7 +2053,7 @@ function buildAddon() {
         '🔴 Ao vivo' + (play.now ? ' · ' + play.now.title : ''),
         // Qualidade é a declarada pela fonte (Linha2 "1080p" pode
         // ser 720p real — medido em 2026-12-14).
-        '⚡ Servidor: ' + (line.servidor || 'ZappTV') + ' · ' + label +
+        '⚡ Servidor: ' + (line.servidor || displayName('ZappTV')) + ' · ' + label +
           (line.quality ? ' · ' + line.quality + ' declarado' : ''),
       ].join('\n');
       const headers = { 'User-Agent': BROWSER_UA };

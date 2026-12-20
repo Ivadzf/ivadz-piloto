@@ -4,7 +4,7 @@
     "crypto-js": "^4.2.0",
     "stremio-addon-sdk": "^1.6.10"
   },
-  "description": "King Cine \u2014 addon Stremio/Nuvio (stream-only) com MovieBox, PrimeFlix, BRFlix, Kairou, CineAgora, EmbedMovies e RedeFlix \u2014 deploy no BeamUp.",
+  "description": "King Cine — addon Stremio/Nuvio (stream-only).",
   "engines": {
     "node": ">=20"
   },
@@ -14,5 +14,5 @@
   "scripts": {
     "start": "node --max-old-space-size=384 --max-semi-space-size=8 index.js"
   },
-  "version": "0.9.82"
+  "version": "0.9.83"
 }

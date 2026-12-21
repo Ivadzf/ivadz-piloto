@@ -472,6 +472,7 @@ const powersinema = require('./providers/powersinema');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
+const usuarios = require('./lib/usuarios');
 
 // v0.9.29: deadline real + teto de corpo nos fetches dos providers
 // (ver lib/fetchguard.js). Fora do contexto de job o fetch é o original.
@@ -575,7 +576,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.94',
+  version: '0.9.95',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -2281,7 +2282,10 @@ if (require.main === module) {
     // Fairness por IP (v0.9.66): bucket hasheado do
     // X-Forwarded-For (Render) atravessa o router do SDK via
     // AsyncLocalStorage ate a fila de listas.
-    clientIpContext.run({ ipBucket: clientIpBucket(req) }, () => next());
+    const ipBucket = clientIpBucket(req);
+    // v0.9.95: usuarios unicos/dia (so contagem, hash rotativo).
+    if ((req.path || '').startsWith('/stream/')) usuarios.contar(ipBucket);
+    clientIpContext.run({ ipBucket }, () => next());
   });
   // Anti-bot (v0.9.67, lib/antibot.js): token bucket por IP
   // hasheado por rota + rajada de ids + episodios sequenciais.

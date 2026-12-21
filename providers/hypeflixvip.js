@@ -33,10 +33,15 @@ const { normalizeNumerals, titleVariants } = require('../lib/numerals');
 // que expira em ~2 h. A URL assinada NUNCA vai p/ log nem p/ cache —
 // só o host e o expires aparecem no log, como na probe.
 //
-// Filmes SÓ nesta versão: o padrão do embed de série não foi provado
-// (a busca do site acha séries, mas a cadeia vaiquecol de episódio
-// nunca foi medida — nem no celular nem no BeamUp); séries ficam
-// como follow-up documentado.
+// SÉRIES (v0.9.88, go do Davi 2026-12-21): embed direto por TMDB
+// vaiquecol.com/embed2/<tmdb>-<temporada>-<episódio> com Referer
+// plenoflu.com/tvshow/<tmdb>/<t>/<e> (cadeia provada da VPS BR no
+// recheck pobreflix.vin; da VM o embed dá 403 WAF mesmo com
+// Referer). Sem busca no site. Cobertura parcial: BB S1E1, Round 6
+// S1E1 e Ruptura S1E1 OK (dual por+eng, 480p); Dexter: Ressurreição
+// T2E1, GoT, Stranger Things e The Boys S1E1 = "Vídeo indisponível
+// neste canal" no getVideo -> []. Master/variante/segmento plain
+// 200/206 sem Referer (segmento .html disfarçado, magic TS 0x47).
 //
 // RESOLUÇÃO DO TÍTULO — O QUE É PROVADO E O QUE NÃO É:
 //   - PROVADO: a página do título existe em /filmes/<slug>/ e traz o
@@ -274,12 +279,11 @@ function subtitleEntries(parsed, masterUrl) {
 
 async function getStreams(tmdbId, mediaType, season, episode, info) {
   try {
-    // Filmes só nesta versão — o padrão do embed de série não foi
-    // provado (ver cabeçalho).
-    if (mediaType === 'tv') return [];
+    const isSeries = mediaType === 'tv';
+    if (isSeries && (!tmdbId || !season || !episode)) return [];
     const title = info && typeof info.title === 'string' ? info.title.trim() : '';
     const year = info && info.year ? Number(info.year) : null;
-    if (!title) return [];
+    if (!isSeries && !title) return [];
     const t0 = Date.now();
     // Cookie jar POR HOST (v0.9.74): o cookie starstruck_* do
     // hypeflixtube NAO pode vazar p/ o vaiquecol (cross-domain),
@@ -308,11 +312,18 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
       return h;
     };
 
+    // Série: embed direto por TMDB, sem busca/página do título.
+    let seriesEmbedUrl = null;
+    let seriesReferer = null;
+    if (isSeries) {
+      seriesEmbedUrl = 'https://vaiquecol.com/embed2/' + tmdbId + '-' + season + '-' + episode;
+      seriesReferer = 'https://plenoflu.com/tvshow/' + tmdbId + '/' + season + '/' + episode;
+    }
     // 1. Busca por título PT-BR (/?s= do WordPress — padrão provado
     // na instalação irmã hypeflix.club; o HTML da busca do vip
     // nunca foi visto ao vivo).
-    let titleUrl = null;
-    try {
+    let titleUrl = seriesReferer;
+    if (!isSeries) try {
       const want = normalizeTitle(title);
       for (const q of titleVariants(title)) {
         const sres = await fetchTimeout(BASE + '/?s=' + encodeURIComponent(q), {
@@ -333,19 +344,23 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     // 1b. Fallback de slug: /filmes/<slug-do-título>/ direto. A
     // validação é o iframe (passo 2) — página 404 do WordPress
     // sem iframe -> [].
-    if (!titleUrl) {
+    if (!isSeries && !titleUrl) {
       const slug = slugifyTitle(title);
       if (!slug) return [];
       titleUrl = BASE + '/filmes/' + slug + '/';
     }
 
-    // 2. Página do título -> iframe do vaiquecol.
-    const page = await fetchTimeout(titleUrl, { headers: headers(titleUrl, { Referer: BASE + '/' }) });
-    const pageHtml = await page.text();
-    storeCookies(page);
-    if (!page.ok) return [];
-    const embedUrl = extractEmbedIframe(pageHtml);
-    if (!embedUrl) return [];
+    // 2. Página do título -> iframe do vaiquecol (filme); série usa
+    // o embed direto.
+    let embedUrl = seriesEmbedUrl;
+    if (!isSeries) {
+      const page = await fetchTimeout(titleUrl, { headers: headers(titleUrl, { Referer: BASE + '/' }) });
+      const pageHtml = await page.text();
+      storeCookies(page);
+      if (!page.ok) return [];
+      embedUrl = extractEmbedIframe(pageHtml);
+      if (!embedUrl) return [];
+    }
 
     // 3. Embed -> ID do FirePlayer (primeiro 32-hex no HTML cru).
     const em = await fetchTimeout(embedUrl, { headers: headers(embedUrl, { Referer: titleUrl }) });
@@ -402,7 +417,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
       const exp = new URL(securedLink).searchParams.get('expires');
       if (exp && /^\d+$/.test(exp)) expires = exp;
     } catch (_) { /* sem expires */ }
-    console.log(`[HypeFlixVIP] filme tmdb=${tmdbId} ${quality} ${audio}${subtitles.length ? ' + legenda PT' : ''} hls=${gvHls} expires=${expires || '?'} em ${Date.now() - t0}ms`);
+    console.log(`[HypeFlixVIP] ${isSeries ? 'serie' : 'filme'} tmdb=${tmdbId} ${quality} ${audio}${subtitles.length ? ' + legenda PT' : ''} hls=${gvHls} expires=${expires || '?'} em ${Date.now() - t0}ms`);
     return [{
       name: 'HypeFlixVIP',
       title: audio,

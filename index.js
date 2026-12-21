@@ -574,7 +574,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.87',
+  version: '0.9.88',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -789,13 +789,15 @@ const ALWAYS_PROVIDER_NAMES = [
   // v0.9.76: filme+serie, qualquer idioma (gate PT interno no
   // Lemovie/VidRift; Vizer/Overflix catalogo PT).
   'Vizer', 'Overflix', 'Lemovie', 'VidRift',
+  // v0.9.88: Cobre estendido p/ series (embed2 TMDB direto).
+  'HypeFlixVIP',
 ];
 function applicableProviderNames(type, originalLanguage) {
   const lang = originalLanguage || null;
   const names = ALWAYS_PROVIDER_NAMES.slice();
   if (type === 'movie') {
     // Catalogos de filmes, sem series.
-    names.push('TopFilmes', 'FilmeFlix', 'HypeFlixVIP', 'MegaEmbed', 'CNVS');
+    names.push('TopFilmes', 'FilmeFlix', 'MegaEmbed', 'CNVS');
   } else if (type === 'series') {
     const asian = ['ko', 'zh', 'ja', 'th'];
     if (!lang || asian.includes(lang)) names.push('Seudorama', 'DoramaOnline', 'Homura');

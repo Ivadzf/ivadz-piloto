@@ -178,9 +178,15 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     const serverHtml = (serverList && serverList.result) || '';
 
     const out = [];
-    for (const type of ['sub', 'dub']) {
+    const settled = await Promise.allSettled(
+      ['sub', 'dub'].map(async (type) => ({ type, resolved: await resolveType(serverHtml, type) })));
+    for (const item of settled) {
+      if (item.status === 'rejected') {
+        console.log('[Anikoto] resolve falhou: ' + (item.reason && item.reason.message ? item.reason.message : item.reason));
+        continue;
+      }
+      const { type, resolved } = item.value;
       try {
-        const resolved = await resolveType(serverHtml, type);
         if (!resolved) continue;
         const quality = await masterQuality(resolved.file, EMBED_ORIGIN + '/');
         const label = type === 'sub' && resolved.ptTrack ? 'Legendado' : 'Original';

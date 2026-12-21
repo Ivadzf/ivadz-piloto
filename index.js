@@ -577,7 +577,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.96',
+  version: '0.9.97',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -643,6 +643,8 @@ const PROVIDER_TIMEOUT_OVERRIDES_MS = {
   // MovieBox: token+busca 2 titulos+detalhe+todos os subjects em
   // paralelo+sonda de qualidade; frio 2-6 s na VPS (2026-12-20).
   MovieBox: 12000,
+  // Anikoto: cadeia ajax longa (busca+ficha+eps+servers+embed).
+  Anikoto: 16000,
 };
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
 // Providers desativados NESTE host: v0.9.74 reativou no IP BR da
@@ -794,7 +796,7 @@ const ACTIVE_PROVIDER_NAMES = [
   'MovieBox',
   // v0.9.94: PowerSinema (filmes, direto por IMDb, sem gate PT)
   'PowerSinema',
-  // v0.9.96: Anikoto (anime sub legenda PT-BR parcial, Referer)
+  // v0.9.97: Anikoto (anime sub legenda PT-BR parcial, Referer)
   'Anikoto',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
@@ -1630,7 +1632,7 @@ function buildAddon() {
       // MP4 direto url_hd (IP BR destravou; gate ja, breaker
       // 403 CF 2 h, qualidade medida — providers/anibunker.js).
       { name: 'AniBunker', fresh: true, run: gate(['ja'], () => anibunker.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
-      // Anikoto (v0.9.96): anime sub/dub, legenda PT-BR parcial,
+      // Anikoto (v0.9.97): anime sub/dub, legenda PT-BR parcial,
       // midia Referer-gated (padrao NovelasFlix, go Davi).
       { name: 'Anikoto', fresh: true, run: gate(['ja'], () => anikoto.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
       // Vizer (v0.9.76): TMDB direto dub 720p cross-IP; leg so
@@ -2291,7 +2293,7 @@ if (require.main === module) {
     // X-Forwarded-For (Render) atravessa o router do SDK via
     // AsyncLocalStorage ate a fila de listas.
     const ipBucket = clientIpBucket(req);
-    // v0.9.96: usuarios unicos/dia (so contagem, hash rotativo).
+    // v0.9.97: usuarios unicos/dia (so contagem, hash rotativo).
     if ((req.path || '').startsWith('/stream/')) usuarios.contar(ipBucket);
     clientIpContext.run({ ipBucket }, () => next());
   });

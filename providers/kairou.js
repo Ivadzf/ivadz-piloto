@@ -365,15 +365,17 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
     let streams = [];
     let fallback = [];
     const startedAt = Date.now();
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt) {
-        // Retry so se ainda cabe no job (30 s): extract 8 s +
-        // validacao paralela curta. Sem isso, retry = timeout certo.
-        if (Date.now() - startedAt > 13000) break;
+        // Retry so se ainda cabe no job (30 s). Extract aquecido
+        // responde em <1 s (medido 2026-12-21); a 3a tentativa
+        // pega o cache deles quente sem estourar o teto.
+        if (Date.now() - startedAt > 16000) break;
         await new Promise((r) => setTimeout(r, 1500));
       }
       try {
-        data = await fetchExtractJson(url, attempt ? 8000 : 11000);
+        const remain = 24000 - (Date.now() - startedAt);
+        data = await fetchExtractJson(url, attempt ? Math.max(4000, Math.min(8000, remain)) : 11000);
       } catch (_) { data = null; }
       if (!data || !data.ok || !Array.isArray(data.sources)) continue;
       const direct = data.sources.filter((src) =>

@@ -22,6 +22,7 @@
 // celular decide. 403/challenge = breaker 30 min.
 
 const https = require('node:https');
+const http2 = require('node:http2');
 const { parseMaster, audioLabel, isPtLang, isPtName } = require('../lib/hlsmaster');
 
 const BASE = 'https://embed.vidrift.net';
@@ -157,6 +158,107 @@ async function fetchMaster(url) {
   return text.startsWith('#EXTM3U') ? text : null;
 }
 
+// v0.9.87 (2026-12-20): o bigbang SSR morreu p/ maioria dos
+// títulos não-anime (master 404 nos dois CDN, embed segue 200 com
+// bigbangUrl vazio ou morto; anime segue vivo). A fonte real
+// migrou p/ GET /api/source/<movie|tv>/<tmdb>[/s/e]?token=<
+// playbackToken do embedMeta>&provider=<orion|vela|titan|atlas|
+// lyra> — o player novo chama isso. Cloudflare barra /api/* p/
+// https puro e fetch (403), mas HTTP/2 passa (provado na VPS:
+// titan/vela 200, stream hscow 720p m3u8 vivo). Cascata curta
+// titan -> vela (vela cai p/ atlas sozinho); orion/lyra com
+// master morto ou 502 nos controles, fora. Rate-sensitive:
+// 403 no source = breaker 10 min, sem martelar.
+let sourceBreakerUntil = 0;
+const SOURCE_BREAKER_MS = 10 * 60 * 1000;
+
+function http2GetText(path, referer) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+    let client;
+    try {
+      client = http2.connect(BASE);
+    } catch (_) {
+      return done(null);
+    }
+    const timer = setTimeout(() => { try { client.destroy(); } catch (_) {} done(null); }, FETCH_TIMEOUT_MS);
+    client.on('error', () => { clearTimeout(timer); done(null); });
+    const req = client.request({
+      ':path': path,
+      'user-agent': UA,
+      referer,
+      accept: '*/*',
+      'sec-fetch-dest': 'empty',
+      'sec-fetch-mode': 'cors',
+      'sec-fetch-site': 'same-origin',
+    });
+    let status = 0;
+    const chunks = [];
+    let total = 0;
+    req.on('response', (h) => { status = h[':status'] || 0; });
+    req.on('data', (c) => {
+      total += c.length;
+      if (total <= 256 * 1024) chunks.push(c);
+    });
+    req.on('end', () => {
+      clearTimeout(timer);
+      try { client.close(); } catch (_) {}
+      done({ status, text: Buffer.concat(chunks).toString('utf8') });
+    });
+    req.on('error', () => { clearTimeout(timer); done(null); });
+    req.end();
+  });
+}
+
+// Stream do /api/source utilizável: URL https, nome PT/English/
+// Multi/sem nome (idioma único estranho tipo Hindi fora), master
+// ou variante vivo (#EXTM3U). Qualidade: RESOLUTION do master ou
+// maxRes declarado pela API; sem prova, sem rótulo.
+async function sourceFallback(html, embedUrl, isTv, tmdbId, s, e) {
+  if (Date.now() < sourceBreakerUntil) return null;
+  const token = jsonField(html, 'playbackToken');
+  if (!token) return null;
+  const srcPath = isTv
+    ? '/api/source/tv/' + tmdbId + '/' + s + '/' + e
+    : '/api/source/movie/' + tmdbId;
+  for (const provider of ['titan', 'vela']) {
+    const path = srcPath + '?token=' + encodeURIComponent(token) +
+      '&provider=' + provider + '&parent=';
+    const res = await http2GetText(path, embedUrl);
+    if (!res) continue;
+    if (res.status === 403) {
+      sourceBreakerUntil = Date.now() + SOURCE_BREAKER_MS;
+      console.error('[VidRift] 403 no /api/source: breaker 10 min');
+      return null;
+    }
+    if (res.status !== 200) continue;
+    let data;
+    try { data = JSON.parse(res.text); } catch (_) { continue; }
+    if (!data || !data.success || !Array.isArray(data.streams)) continue;
+    const candidates = data.streams.filter((st) => {
+      if (!st || !st.url || !String(st.url).startsWith('https://')) return false;
+      const name = String(st.name || '');
+      return !name || /multi|english|portuguese|portugu[eê]s/i.test(name);
+    });
+    for (const st of candidates.slice(0, 3)) {
+      const masterText = await fetchMaster(st.url);
+      if (!masterText) continue;
+      const parsed = parseMaster(masterText);
+      const quality = parsed.quality ||
+        (Number(data.maxRes) >= 144 ? Number(data.maxRes) + 'p' : '');
+      return {
+        url: st.url,
+        parsed,
+        quality,
+        ptAudio: isPtName(st.name),
+        via: provider + '/' + (data.provider || provider),
+      };
+    }
+  }
+  return null;
+}
+
 async function getStreams(tmdbId, mediaType, season, episode, info) {
   if (!/^\d+$/.test(String(tmdbId || ''))) return [];
   if (Date.now() < breakerUntil) return [];
@@ -176,18 +278,34 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   if (res.status !== 200) throw new Error('VidRift embed HTTP ' + res.status);
   const html = res.text;
   const masterUrl = jsonField(html, 'bigbangUrl');
-  if (!masterUrl || !masterUrl.startsWith('https://')) return [];
-  let masterText = await fetchMaster(masterUrl);
-  let usedUrl = masterUrl;
-  if (!masterText) {
-    const fallback = jsonField(html, 'bigbangFallback');
-    if (fallback && fallback !== masterUrl) {
-      masterText = await fetchMaster(fallback);
-      usedUrl = fallback;
+  let masterText = null;
+  let usedUrl = '';
+  let parsed = null;
+  let qualityOverride = '';
+  let ptAudioName = false;
+  if (masterUrl && masterUrl.startsWith('https://')) {
+    masterText = await fetchMaster(masterUrl);
+    usedUrl = masterUrl;
+    if (!masterText) {
+      const fallback = jsonField(html, 'bigbangFallback');
+      if (fallback && fallback !== masterUrl) {
+        masterText = await fetchMaster(fallback);
+        usedUrl = fallback;
+      }
     }
   }
-  if (!masterText) return [];
-  const parsed = parseMaster(masterText);
+  if (masterText) {
+    parsed = parseMaster(masterText);
+  } else {
+    // bigbang vazio/morto (v0.9.87): fonte real via /api/source.
+    const fb = await sourceFallback(html, embedUrl, isTv, tmdbId, s, e);
+    if (!fb) return [];
+    usedUrl = fb.url;
+    parsed = fb.parsed;
+    qualityOverride = fb.quality;
+    ptAudioName = fb.ptAudio;
+    console.log('[VidRift] tmdb=' + tmdbId + ' via /api/source ' + fb.via);
+  }
 
   // Legenda externa PT: valida candidatas em paralelo (BR
   // primeiro na ordem), anexa até 2 válidas.
@@ -196,14 +314,18 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     candidates.map(async (c) => (await validateSubtitle(c.url)) ? c : null));
   const validSubs = validated.filter(Boolean)
     .slice(0, 2).map((c) => ({ url: c.url, lang: 'pt' }));
-  const label = audioLabel(parsed, validSubs.length > 0, info && info.originalLanguage);
+  let label = audioLabel(parsed, validSubs.length > 0, info && info.originalLanguage);
+  if (ptAudioName && label !== 'dual') {
+    label = (info && info.originalLanguage) === 'pt' ? 'Original' : 'Dublado';
+  }
+  const quality = parsed.quality || qualityOverride || '';
   console.log('[VidRift] tmdb=' + tmdbId + ' ' + label + ' ' +
-    (parsed.quality || '?') + (validSubs.length ? ' + legenda PT' : ''));
+    (quality || '?') + (validSubs.length ? ' + legenda PT' : ''));
   return [{
     name: 'VidRift',
     title: label,
     url: usedUrl,
-    quality: parsed.quality || '',
+    quality,
     headers: {},
     ...(validSubs.length ? { subtitles: validSubs } : {}),
   }];

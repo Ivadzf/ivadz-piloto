@@ -148,6 +148,12 @@ async function fetchExtractJson(url) {
       });
     }
   }
+  if (res.status === 429) {
+    await new Promise((r) => setTimeout(r, 3000));
+    res = await fetch(url, {
+      headers: sessionCookie ? { ...baseHeaders, Cookie: sessionCookie } : baseHeaders,
+    });
+  }
   if (!res.ok) throw new Error('HTTP ' + res.status + ' em ' + url);
   return res.json();
 }
@@ -341,41 +347,49 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
       '&type=' + (isTv ? 'tv' : 'movie') +
       '&season=' + s + '&episode=' + e +
       '&title=' + encodeURIComponent(title);
-    let data = await fetchExtractJson(url);
-    if (!data || !data.ok) {
-      // 1a chamada pode vir cached_miss em todos (aquece o cache
-      // deles); o site repete e a 2a devolve sources (provado
-      // Homem-Aranha: Um Novo Dia 2026-12-19).
-      await new Promise((r) => setTimeout(r, 2500));
-      data = await fetchExtractJson(url);
-    }
-    if (!data || !data.ok) return [];
-
-    // Novo schema: sources[]; fallback para o antigo streams[].
-    if (Array.isArray(data.sources)) {
+    // 2026-12-20 (relato Davi: Bronze sem streams): a 1a chamada pode
+    // vir ok mas PARCIAL — errors cached_miss enquanto o cache deles
+    // aquece — e a validacao pode descartar tudo num transiente
+    // (gaviao 402, arara 429 medidos na VPS; minutos depois os mesmos
+    // upstreams respondem 200/206). Sem retry, lista zerava. Agora:
+    // ate 2 tentativas; repete se zerou com cached_miss ou descarte.
+    let data = null;
+    let streams = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 2500));
+      try { data = await fetchExtractJson(url); } catch (_) { data = null; }
+      if (!data || !data.ok || !Array.isArray(data.sources)) continue;
       const direct = data.sources.filter((src) =>
         src && typeof src.url === 'string' && src.url && src.kind !== 'dash' &&
         !unwrapProxy(src.url).startsWith(MAIN_URL));
-      const streams = [];
-      for (const src of direct) {
+      const validated = await Promise.all(direct.map(async (src) => {
         const st = mapSource({ ...src, url: unwrapProxy(src.url) });
         st.headers = { 'User-Agent': UA };
         if (/\.m3u8(\?|$)/i.test(st.url) || src.kind === 'hls') {
           const v = await validateHls(st.url);
-          if (!v) continue;
+          if (!v) return null;
           st.quality = v.quality;
         } else {
-          // Qualidade só medida no moov; label/resolution não prova.
           const probe = await probeMp4(st.url, {
             headers: { 'User-Agent': UA },
             cacheKey: 'kairou:' + tmdbId + ':' + (src.height || ''),
             timeoutMs: 6000,
           });
-          if (!probe.ok) continue;
+          if (!probe.ok) return null;
           st.quality = probe.quality || '';
         }
-        streams.push(st);
-      }
+        return st;
+      }));
+      streams = validated.filter(Boolean);
+      const warming = (data.errors || []).some((e) => e && e.reason === 'cached_miss');
+      if (streams.length && !warming) break;
+      if (streams.length && attempt) break;
+      if (!direct.length && !warming) break;
+    }
+    if (!data || !data.ok) return [];
+
+    // Novo schema: sources[]; fallback para o antigo streams[].
+    if (Array.isArray(data.sources)) {
       // Ordena por latencyMs (menor primeiro); sem latência, mantém a
       // ordem do backend (sort estável).
       streams.sort((a, b) => {

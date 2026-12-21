@@ -355,6 +355,7 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
     // ate 2 tentativas; repete se zerou com cached_miss ou descarte.
     let data = null;
     let streams = [];
+    let fallback = [];
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt) await new Promise((r) => setTimeout(r, 2500));
       try { data = await fetchExtractJson(url); } catch (_) { data = null; }
@@ -367,7 +368,7 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
         st.headers = { 'User-Agent': UA };
         if (/\.m3u8(\?|$)/i.test(st.url) || src.kind === 'hls') {
           const v = await validateHls(st.url);
-          if (!v) return null;
+          if (!v) { st.quality = ''; st._fallback = true; return st; }
           st.quality = v.quality;
         } else {
           const probe = await probeMp4(st.url, {
@@ -375,12 +376,19 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
             cacheKey: 'kairou:' + tmdbId + ':' + (src.height || ''),
             timeoutMs: 6000,
           });
-          if (!probe.ok) return null;
+          if (!probe.ok) {
+            if (probe.status === 429 || probe.status === 402) {
+              st.quality = ''; st._fallback = true; return st;
+            }
+            return null;
+          }
           st.quality = probe.quality || '';
         }
         return st;
       }));
-      const got = validated.filter(Boolean);
+      const got = validated.filter((x) => x && !x._fallback);
+      const fb = validated.filter((x) => x && x._fallback);
+      if (fb.length > fallback.length) fallback = fb;
       if (got.length > streams.length) streams = got;
       const warming = (data.errors || []).some((e) => e && e.reason === 'cached_miss');
       if (streams.length) break;
@@ -390,6 +398,7 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
 
     // Novo schema: sources[]; fallback para o antigo streams[].
     if (Array.isArray(data.sources)) {
+      if (!streams.length) streams = fallback;
       // Ordena por latencyMs (menor primeiro); sem latência, mantém a
       // ordem do backend (sort estável).
       streams.sort((a, b) => {
@@ -397,7 +406,7 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
         const lb = Number.isFinite(b._latencyMs) ? b._latencyMs : Infinity;
         return la - lb;
       });
-      return streams.map(({ _latencyMs, ...rest }) => rest);
+      return streams.map(({ _latencyMs, _fallback, ...rest }) => rest);
     }
 
     if (Array.isArray(data.streams)) {

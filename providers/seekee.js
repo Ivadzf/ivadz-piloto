@@ -186,7 +186,8 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
 
     const ep0 = (pp.episodeVo || [])[0] || {};
     const ptSub = (ep0.subtitlingList || []).find((s) => (s.languageAbbr || s.language) === 'pt' && s.subtitlingUrl);
-    if (audio === 'Legendado' && !ptSub) continue;
+    // v0.9.92 (go Davi): sem legenda PT nao descarta — entra Original.
+    const titleAudio = audio === 'Legendado' && !ptSub ? 'Original' : audio;
 
     // Só a maior qualidade da variante.
     let best = null;
@@ -199,7 +200,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
 
     streams.push({
       name: 'Seekee',
-      title: audio,
+      title: titleAudio,
       url: best.url,
       quality: best.q ? `${best.q}p` : '',
       headers: { Referer: `https://${got.host}/`, 'User-Agent': UA },

@@ -187,13 +187,14 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     if (seenUrls.has(url)) continue;
 
     const subUrl = data.video_subs ? new URL(data.video_subs, BASE).href : null;
-    if (audio === 'Legendado' && !subUrl) continue;
+    // v0.9.92 (go Davi): sem .vtt PT nao descarta — entra Original.
+    const titleAudio = audio === 'Legendado' && !subUrl ? 'Original' : audio;
 
     if (!(await playlistAlive(url))) continue;
     seenUrls.add(url);
     streams.push({
       name: 'PtFilmes',
-      title: audio,
+      title: titleAudio,
       url,
       quality: '720p',
       headers: { Referer: BASE + '/', 'User-Agent': UA },

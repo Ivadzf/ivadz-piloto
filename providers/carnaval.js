@@ -217,8 +217,12 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     if (!ep) return [];
 
     const tracks = Array.isArray(ep.tracks) ? ep.tracks : [];
-    const lang = tracks.find((t) => /portugu/i.test(String(t.languageName || '')));
-    if (!lang) return []; // só trilha Português (dublado)
+    // v0.9.92 (go Davi): sem trilha PT nao descarta — usa a 1a trilha
+    // como Original (cartao honesto, Dublado so com Portugues provado).
+    const ptTrack = tracks.find((t) => /portugu/i.test(String(t.languageName || '')));
+    const lang = ptTrack || tracks[0];
+    if (!lang) return [];
+    const titleAudio = ptTrack ? 'Dublado' : 'Original';
 
     const videos = Array.isArray(ep.videos) && ep.videos.length
       ? ep.videos
@@ -241,7 +245,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
       seenUrls.add(url);
       streams.push({
         name: 'Carnaval',
-        title: 'Dublado',
+        title: titleAudio,
         url,
         quality: QUALITY[resolution] || '',
         headers: {

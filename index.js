@@ -468,6 +468,7 @@ const vizer = require('./providers/vizer');
 const overflix = require('./providers/overflix');
 const lemovie = require('./providers/lemovie');
 const vidrift = require('./providers/vidrift');
+const powersinema = require('./providers/powersinema');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
@@ -574,7 +575,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.93',
+  version: '0.9.94',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -724,6 +725,8 @@ const PROVIDER_TTL_MS = {
   // cada resolve) e a validade nao e provada — TTL curto igual ao
   // cache interno do provider (10 min).
   MovieBox: 10 * MIN,
+  // PowerSinema: master sem expiry conhecido.
+  PowerSinema: 60 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
@@ -785,6 +788,8 @@ const ACTIVE_PROVIDER_NAMES = [
   'Vizer', 'Overflix', 'Lemovie', 'VidRift',
   // 2026-12-20 reativado sem gate de idioma
   'MovieBox',
+  // v0.9.94: PowerSinema (filmes, direto por IMDb, sem gate PT)
+  'PowerSinema',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
 // DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria
@@ -807,7 +812,7 @@ function applicableProviderNames(type, originalLanguage) {
   const names = ALWAYS_PROVIDER_NAMES.slice();
   if (type === 'movie') {
     // Catalogos de filmes, sem series.
-    names.push('TopFilmes', 'FilmeFlix', 'MegaEmbed', 'CNVS');
+    names.push('TopFilmes', 'FilmeFlix', 'MegaEmbed', 'CNVS', 'PowerSinema');
   } else if (type === 'series') {
     const asian = ['ko', 'zh', 'ja', 'th'];
     if (!lang || asian.includes(lang)) names.push('Seudorama', 'DoramaOnline', 'Homura');
@@ -1631,6 +1636,9 @@ function buildAddon() {
       // VidRift (v0.9.76): EN PT-parcial, gate idem; dublado so
       // com faixa PT no master.
       { name: 'VidRift', fresh: true, run: () => vidrift.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // PowerSinema (v0.9.94): filmes direto por IMDb, dual
+      // tr/en (+pt em alguns), sem gate de idioma.
+      { name: 'PowerSinema', fresh: true, run: () => powersinema.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name) && applicable.has(job.name));
     const jobs = cacheJobs.filter((job) => applicable.has(job.name))
       .concat(makeFreshJobs());

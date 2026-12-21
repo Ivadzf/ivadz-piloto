@@ -380,10 +380,10 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
         }
         return st;
       }));
-      streams = validated.filter(Boolean);
+      const got = validated.filter(Boolean);
+      if (got.length > streams.length) streams = got;
       const warming = (data.errors || []).some((e) => e && e.reason === 'cached_miss');
-      if (streams.length && !warming) break;
-      if (streams.length && attempt) break;
+      if (streams.length) break;
       if (!direct.length && !warming) break;
     }
     if (!data || !data.ok) return [];

@@ -574,7 +574,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.92',
+  version: '0.9.93',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -651,7 +651,7 @@ const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só p
 // redundancia). Codigo intacto: reativa tirando o nome daqui.
 // MovieBox reativado 2026-12-20 (go Davi, sem gate de idioma;
 // cross-IP VM 426, play no celular decide — ver providers/moviebox.js).
-// v0.9.92 (2026-12-21, go Davi): MovieBox DESATIVADO de novo — o
+// v0.9.91 (2026-12-21, go Davi): MovieBox DESATIVADO de novo — o
 // play H5 passou a devolver 403 PLAY_V2_REQUIRED (ultimo positivo
 // 2026-12-20 22:34 BRT) e o play-info so devolve a URL macdn/other
 // quebrada; sem timeout proprio, ele custava ~12 s (timeout do job)

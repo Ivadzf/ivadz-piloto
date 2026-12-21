@@ -167,9 +167,10 @@ async function getSeriesStreams(tmdbId, season, episode) {
   if (!contentId) return [];
   const opt = await fetchJson('options', BASE + '/api/options',
     { content_id: contentId, content_type: '2' }, pageUrl);
-  // Só type 1 (áudio PT). Sem opção PT = vazio legítimo.
+  // v0.9.93 (go Davi): type 1 = áudio PT (Dublado); type 2 entra
+  // como Original (sem legenda PT provada, nunca Legendado).
   const options = (Array.isArray(opt.options) ? opt.options : [])
-    .filter((o) => Number(o.type) === 1);
+    .filter((o) => [1, 2].includes(Number(o.type)));
   if (!options.length) return [];
   const streams = [];
   const failures = [];
@@ -190,7 +191,7 @@ async function getSeriesStreams(tmdbId, season, episode) {
       }
       streams.push({
         name: 'NovelasFlix',
-        title: 'Dublado',
+        title: Number(option.type) === 1 ? 'Dublado' : 'Original',
         url: masterUrl + '#video.m3u8',
         quality,
         headers: { 'User-Agent': UA, Referer: playerUrl },

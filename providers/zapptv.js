@@ -384,9 +384,11 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     originalAudio = play.audios.find((a) => baseLang(a) === 'en') ||
       play.audios.find((a) => !['pt', 'es'].includes(baseLang(a))) || null;
   }
-  if (ptSub && originalAudio) {
-    const subbed = await streamsFor(detail, epId, originalAudio, 'Legendado',
-      [{ url: encodePath(ptSub.url), lang: 'pt' }]);
+  // v0.9.93 (go Davi): trilha original sem .vtt PT entra Original.
+  if (originalAudio) {
+    const subbed = await streamsFor(detail, epId, originalAudio,
+      ptSub ? 'Legendado' : 'Original',
+      ptSub ? [{ url: encodePath(ptSub.url), lang: 'pt' }] : []);
     const seen = new Set(streams.map((s) => s.url));
     for (const stream of subbed.streams) {
       if (seen.has(stream.url)) continue;

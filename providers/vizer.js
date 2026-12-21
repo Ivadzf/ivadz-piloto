@@ -160,10 +160,10 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     if (audio === 'dub') {
       label = (info && info.originalLanguage === 'pt') ? 'Original' : 'Dublado';
     } else {
+      // v0.9.93 (go Davi): leg sem legenda PT provada entra Original.
       const sub = ptSubtitle(src.subtitle);
-      if (!sub) continue; // leg sem legenda PT provada não serve
-      label = 'Legendado';
-      subtitles = [{
+      label = sub ? 'Legendado' : 'Original';
+      if (sub) subtitles = [{
         url: sub.startsWith('http') ? sub : BASE + (sub.startsWith('/') ? sub : '/' + sub),
         lang: 'pt',
       }];

@@ -85,6 +85,7 @@ function powOk(buf, bits) {
 async function createPlaybackSession() {
   // PoW do frontend: challenge -> nonce SHA-256 com N bits zero.
   const chRes = await fetch(MAIN_URL + '/api/playback/challenge', {
+    signal: AbortSignal.timeout(5000),
     headers: {
       'X-Kairou-Playback': '1',
       Origin: MAIN_URL,
@@ -101,6 +102,7 @@ async function createPlaybackSession() {
     if (nonce > 2000000) throw new Error('PoW Kairou esgotado');
   }
   const res = await fetch(MAIN_URL + '/api/playback/session', {
+    signal: AbortSignal.timeout(5000),
     method: 'POST',
     headers: {
       'X-Kairou-Playback': '1',
@@ -127,12 +129,16 @@ async function createPlaybackSession() {
 // playback_session_required — aí cria a sessão e repete o request 1x
 // com o Cookie manual. O Origin só é exigido no POST da sessão, não
 // no extract.
-async function fetchExtractJson(url) {
+async function fetchExtractJson(url, timeoutMs) {
+  // 2026-12-21: extract sozinho leva 5-13 s sob carga; sem teto por
+  // tentativa, 1 chamada lenta + retry estourava o job de 30 s e o
+  // Bronze sumia dos controles. Teto por tentativa deixa o retry caber.
+  const budget = timeoutMs || 13000;
   const baseHeaders = { 'User-Agent': UA, Referer: MAIN_URL + '/' };
   const headers = sessionCookie
     ? { ...baseHeaders, Cookie: sessionCookie }
     : baseHeaders;
-  let res = await fetch(url, { headers });
+  let res = await fetch(url, { headers, signal: AbortSignal.timeout(budget) });
   if (res.status === 403) {
     let code = '';
     try {
@@ -145,13 +151,15 @@ async function fetchExtractJson(url) {
       await createPlaybackSession();
       res = await fetch(url, {
         headers: { ...baseHeaders, Cookie: sessionCookie },
+        signal: AbortSignal.timeout(budget),
       });
     }
   }
   if (res.status === 429) {
-    await new Promise((r) => setTimeout(r, 3000));
+    await new Promise((r) => setTimeout(r, 1500));
     res = await fetch(url, {
       headers: sessionCookie ? { ...baseHeaders, Cookie: sessionCookie } : baseHeaders,
+      signal: AbortSignal.timeout(budget),
     });
   }
   if (!res.ok) throw new Error('HTTP ' + res.status + ' em ' + url);
@@ -281,7 +289,7 @@ function unwrapProxy(u) {
 
 async function fetchTextTimeout(url, timeoutMs) {
   const c = new AbortController();
-  const t = setTimeout(() => c.abort(), timeoutMs || 6000);
+  const t = setTimeout(() => c.abort(), timeoutMs || 1800);
   try {
     const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: c.signal });
     if (!res.ok) return null;
@@ -317,7 +325,7 @@ async function validateHls(url) {
   const segUrl = new URL(seg, playlistUrl).href;
   try {
     const c = new AbortController();
-    const t = setTimeout(() => c.abort(), 6000);
+    const t = setTimeout(() => c.abort(), 2500);
     const res = await fetch(segUrl, { headers: { 'User-Agent': UA, Range: 'bytes=0-262143' }, signal: c.signal });
     clearTimeout(t);
     if (!res.ok && res.status !== 206) return null;
@@ -356,9 +364,17 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
     let data = null;
     let streams = [];
     let fallback = [];
+    const startedAt = Date.now();
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (attempt) await new Promise((r) => setTimeout(r, 2500));
-      try { data = await fetchExtractJson(url); } catch (_) { data = null; }
+      if (attempt) {
+        // Retry so se ainda cabe no job (30 s): extract 8 s +
+        // validacao paralela curta. Sem isso, retry = timeout certo.
+        if (Date.now() - startedAt > 13000) break;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      try {
+        data = await fetchExtractJson(url, attempt ? 8000 : 11000);
+      } catch (_) { data = null; }
       if (!data || !data.ok || !Array.isArray(data.sources)) continue;
       const direct = data.sources.filter((src) =>
         src && typeof src.url === 'string' && src.url && src.kind !== 'dash' &&
@@ -374,7 +390,7 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
           const probe = await probeMp4(st.url, {
             headers: { 'User-Agent': UA },
             cacheKey: 'kairou:' + tmdbId + ':' + (src.height || ''),
-            timeoutMs: 6000,
+            timeoutMs: 1800,
           });
           if (!probe.ok) {
             if (probe.status === 429 || probe.status === 402) {
@@ -393,6 +409,9 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
       const warming = (data.errors || []).some((e) => e && e.reason === 'cached_miss');
       if (streams.length) break;
       if (!direct.length && !warming) break;
+      // Fallback sem qualidade ja existe e nao e aquecimento:
+      // devolver ele em vez de gastar outro extract lento.
+      if (fallback.length && !warming) break;
     }
     if (!data || !data.ok) return [];
 

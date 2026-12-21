@@ -574,7 +574,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.88',
+  version: '0.9.89',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -722,6 +722,10 @@ const PROVIDER_TTL_MS = {
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
 const EMPTY_TTL_MS = 15 * MIN; // v0.9.57: era 5 (banda)
+// Kairou vazio e quase sempre transiente (extract lento/timeout/
+// cached_miss, logs 2026-12-21): cachear 15 min escondia o Bronze
+// dos controles mesmo com a fonte viva. Vazio dele = 2 min.
+const PROVIDER_EMPTY_TTL_MS = { Kairou: 2 * MIN };
 // Erro/timeout cacheia vazio por 2 min (v0.9.57): fonte quebrada
 // (502/429/timeout) nao repete busca+paginas a cada lista de
 // outro usuario; transitorio se recupera em 2 min.
@@ -1414,7 +1418,7 @@ function buildAddon() {
         if (!normalized.length && staleHit) {
           // Refresh voltou vazio: preserva stale ate o fim da
           // graca e nao repete a busca a cada lista.
-          staleHit.retryAfter = Date.now() + EMPTY_TTL_MS;
+          staleHit.retryAfter = Date.now() + (PROVIDER_EMPTY_TTL_MS[job.name] || EMPTY_TTL_MS);
           logAmostrado('provider-stale',
             '[stream] ' + cacheKey + ' ' + job.name +
             ': refresh vazio, stale preservado (' + staleHit.streams.length + ' streams)');
@@ -1424,13 +1428,13 @@ function buildAddon() {
         cacheSet(providerCache, pKey, {
           at,
           streams: normalized,
-          ttl: normalized.length ? ttl : EMPTY_TTL_MS,
+          ttl: normalized.length ? ttl : (PROVIDER_EMPTY_TTL_MS[job.name] || EMPTY_TTL_MS),
           // Vazio conhecido: cobertura SWR por +45 min apos o
           // TTL (refresh revalida em background).
           empty: normalized.length === 0,
           staleUntil: normalized.length
             ? at + ttl + providerStaleGraceMs(job.name)
-            : at + EMPTY_TTL_MS + 45 * MIN,
+            : at + (PROVIDER_EMPTY_TTL_MS[job.name] || EMPTY_TTL_MS) + 45 * MIN,
         }, PROVIDER_CACHE_MAX);
         return { streams: normalized.slice(),
           provenEmpty: normalized.length === 0 };

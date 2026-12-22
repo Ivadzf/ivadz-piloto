@@ -11,9 +11,14 @@
 // 404 (vazio legitimo). Expiracao declarada 4 h.
 //
 // Sem PT provado nos controles (audio en/hi/und, legenda en):
-// cartao Original, Dublado/Dual so com faixa PT declarada na
+// cartao Original, Dublado/Dual PT so com faixa PT declarada na
 // API, Legendado so com legenda PT declarada (excecao de idioma
-// tipo Cornalina/Obsidiana, go Davi). Qualidade pela resolucao
+// tipo Cornalina/Obsidiana, go Davi). v0.9.100 (play do Davi):
+// Duna 2 toca inteiro e e dual ingles+hindi — a API declara os
+// idiomas em audio[] (hin/eng; CdD/BB und faixa unica, Round 6
+// kor), entao dual SEM PT rotula "Dual Audio (Ingles/Hindi)" com
+// os idiomas declarados e NAO ordena junto dos dublados PT
+// (lib/streams.js); faixa unica/und continua Original. Qualidade pela resolucao
 // declarada na API (altura -> classe). Midia Referer-gated:
 // master 403 sem Referer, 206 cross-IP com — Referer/Origin/UA
 // vao nos headers da stream (proxyHeaders); risco padrao
@@ -56,6 +61,20 @@ function qualityLabel(resolution) {
 
 function isPt(lang) {
   return /^(pt|por|pob)/i.test(String(lang || ''));
+}
+
+// Nome PT do idioma declarado (codigo ISO 639-2/1 da API).
+const LANG_NAMES = {
+  eng: 'Inglês', en: 'Inglês', hin: 'Hindi', hi: 'Hindi',
+  kor: 'Coreano', ko: 'Coreano', spa: 'Espanhol', es: 'Espanhol',
+  fra: 'Francês', fr: 'Francês', deu: 'Alemão', ger: 'Alemão', de: 'Alemão',
+  ita: 'Italiano', it: 'Italiano', jpn: 'Japonês', ja: 'Japonês',
+  zho: 'Chinês', chi: 'Chinês', zh: 'Chinês', rus: 'Russo', ru: 'Russo',
+  tur: 'Turco', tr: 'Turco', ara: 'Árabe', ar: 'Árabe',
+  por: 'Português', pt: 'Português', pob: 'Português',
+};
+function langName(code) {
+  return LANG_NAMES[String(code || '').toLowerCase()] || null;
 }
 
 async function getStreams(tmdbId, mediaType, season, episode, info) {
@@ -112,9 +131,17 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   const subs = Array.isArray(data.subtitles) ? data.subtitles : [];
   const hasPtAudio = audio.some((a) => isPt(a && a.language));
   const hasPtSub = subs.some((s) => isPt(s && s.language));
+  // Idiomas distintos declarados (und nao conta), faixa default
+  // primeiro: Duna 2 = eng(default)+hin -> (Ingles/Hindi).
+  const langs = [];
+  for (const a of [...audio].sort((x, y) => (y && y.default ? 1 : 0) - (x && x.default ? 1 : 0))) {
+    const name = langName(a && a.language);
+    if (name && !langs.includes(name)) langs.push(name);
+  }
   let label = 'Original';
-  if (hasPtAudio) label = audio.length > 1 ? 'Dual Áudio' : 'Dublado';
+  if (hasPtAudio) label = langs.length > 1 ? 'Dual Áudio' : 'Dublado';
   else if (hasPtSub) label = 'Legendado';
+  else if (langs.length > 1) label = `Dual Áudio (${langs.join('/')})`;
   const quality = qualityLabel(data.quality && data.quality.resolution);
   console.log(`[Punkflix] ${path} ${label} ${quality || '?'} audio=${audio.map((a) => a.language).join(',')}`);
   return [{

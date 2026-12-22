@@ -371,8 +371,12 @@ async function getMovieStreams(imdbId) {
 // --- Circuit breaker (v0.9.27) -------------------------------------------
 // Estado global do provider (não por título): abertoAté = timestamp em
 // que a pausa termina; provando = já há uma chamada de prova em voo.
-const BREAKER_PAUSE_MS = 10 * 60 * 1000; // 10 min sem chamar a fonte
-const breaker = { openUntil: 0, probing: false, lastSkipLogAt: 0 };
+// v0.9.98 (go do Davi, 2026-12-22): pausa progressiva 10 -> 30 ->
+// 60 min em 429 repetido (volume de usuarios bate no limite por IP
+// da fonte; bater a cada 10 min mantem o limite quente). Sucesso
+// zera a escada.
+const BREAKER_PAUSES_MS = [10, 30, 60].map((m) => m * 60 * 1000);
+const breaker = { openUntil: 0, probing: false, lastSkipLogAt: 0, trips: 0 };
 
 function is429(err) {
   return !!err && (err.status === 429 || /\b429\b/.test(String(err.message || '')));
@@ -403,11 +407,13 @@ function breakerGate() {
 
 function breakerTrip() {
   const wasOpen = Date.now() < breaker.openUntil;
-  breaker.openUntil = Date.now() + BREAKER_PAUSE_MS;
+  const pause = BREAKER_PAUSES_MS[Math.min(breaker.trips, BREAKER_PAUSES_MS.length - 1)];
+  breaker.trips += 1;
+  breaker.openUntil = Date.now() + pause;
   breaker.probing = false;
   if (!wasOpen) {
     console.log('[FSHD] breaker ABERTO: 429 da fonte, pausa de ' +
-      (BREAKER_PAUSE_MS / 60000) + ' min sem chamar o fshd.link');
+      (pause / 60000) + ' min sem chamar o fshd.link');
   }
 }
 
@@ -415,6 +421,7 @@ function breakerSuccess(wasProbe) {
   if (wasProbe) console.log('[FSHD] breaker FECHADO: prova passou sem 429');
   breaker.openUntil = 0;
   breaker.probing = false;
+  breaker.trips = 0;
 }
 
 // Prova falhou por outro motivo (rede/5xx): não fecha nem reabre —

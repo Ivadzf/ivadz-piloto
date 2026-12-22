@@ -577,7 +577,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.97',
+  version: '0.9.98',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -711,7 +711,7 @@ const PROVIDER_TTL_MS = {
   // CineAgora/NovelasFlix) 5->15; frameXTV/TopFlix 90 (assinatura
   // ~3 h); ZAYRO 45 (URL expira 1 h); AnimeZeY 30; TopFilmes 30.
   // Curtos mantidos: WatchPlay 4 (assinatura 10 min), FSHD 5.
-  WatchPlay: 4 * MIN, FSHD: 5 * MIN, Cinegratis: 15 * MIN,
+  WatchPlay: 4 * MIN, FSHD: 15 * MIN, Cinegratis: 15 * MIN,
   TopFilmes: 30 * MIN, Seudorama: 180 * MIN, OnePlayer: 180 * MIN,
   Seekee: 180 * MIN, Carnaval: 180 * MIN, VisionCine: 15 * MIN, frameXTV: 90 * MIN, PtFilmes: 180 * MIN, GoodVideos: 180 * MIN, ZappTV: 180 * MIN, AnimesOnline: 180 * MIN, Otakulogia: 180 * MIN, Animy: 180 * MIN, NovelasFlix: 15 * MIN, ZAYRO: 45 * MIN, LikePlay: 180 * MIN, AnimeZeY: 60 * MIN, TopFlix: 90 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 180 * MIN, PrimeFlix: 360 * MIN, EmbedMovies: 60 * MIN,
@@ -754,7 +754,7 @@ const ERROR_TTL_MS = 2 * MIN;
 // Homura assinatura ~3 h; WatchPlay assinatura 10 min c/ TTL 4
 // -> graca 4; AnimeZeY/BetterAnime expiry nao provado -> 15).
 const PROVIDER_STALE_GRACE_MS = {
-  WatchPlay: 4 * MIN, FSHD: 5 * MIN, VisionCine: 15 * MIN,
+  WatchPlay: 4 * MIN, FSHD: 15 * MIN, VisionCine: 15 * MIN,
   CineAgora: 15 * MIN, Cinegratis: 15 * MIN, NovelasFlix: 15 * MIN,
   TopFilmes: 15 * MIN, frameXTV: 60 * MIN, TopFlix: 60 * MIN,
   ZAYRO: 10 * MIN, AnimeZeY: 15 * MIN, Homura: 60 * MIN,

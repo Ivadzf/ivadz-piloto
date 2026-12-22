@@ -31,14 +31,31 @@ const REFERER = 'https://player.vidqueen.st/';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 
 let breakerUntil = 0;
-// Rate-limit agressivo sob carga real (403 apos ~6 pedidos em
-// rajada, 2026-12-22): serializa as chamadas a API com espacamento
-// minimo; cache de 60 min do index absorve repeticao por titulo.
+let breakerLevel = 0;
+// Tuning anti-rate-limit (v0.9.101, go Davi 2026-12-22): logs
+// mostraram ~3 sucessos em rajada -> 403 -> breaker 10 min ->
+// repete; fila de 1,5 s nao segurava e o retry piorava. Agora:
+// espacamento 5 s entre chamadas, SEM retry em 403/429, cache
+// por titulo no provider (positivo 150 min, dentro da expiracao
+// declarada de 4 h; 404 negativo 30 min), coalescing de pedidos
+// simultaneos do mesmo titulo, stale servido durante breaker, e
+// fila com teto de espera (titulo frio atras de fila longa volta
+// vazio/stale em vez de empilhar chamada). Respeita o limite da
+// API, sem rotacao de IP/identidade.
+const SPACING_MS = 5000;
+const POS_TTL = 150 * 60 * 1000;
+const NEG_TTL = 30 * 60 * 1000;
+const MAX_QUEUE_WAIT = 15000;
+const cache = new Map(); // path -> {streams, until, staleUntil}
+const inflight = new Map(); // path -> Promise
 let queue = Promise.resolve();
 let lastCallAt = 0;
+let queueDepth = 0;
 function throttled(fn) {
+  queueDepth++;
   const run = queue.then(async () => {
-    const wait = Math.max(0, lastCallAt + 1500 - Date.now());
+    queueDepth--;
+    const wait = Math.max(0, lastCallAt + SPACING_MS - Date.now());
     if (wait) await new Promise((r) => setTimeout(r, wait));
     lastCallAt = Date.now();
     return fn();
@@ -77,12 +94,8 @@ function langName(code) {
   return LANG_NAMES[String(code || '').toLowerCase()] || null;
 }
 
-async function getStreams(tmdbId, mediaType, season, episode, info) {
-  if (!tmdbId) return [];
-  if (Date.now() < breakerUntil) return [];
-  const path = mediaType === 'movie'
-    ? `movie/${tmdbId}.json`
-    : `tv/${tmdbId}/${season}/${episode}.json`;
+async function fetchStreams(path) {
+  if (Date.now() < breakerUntil) return null;
   let res;
   try {
     res = await throttled(() => fetch(`${BASE}/${path}`, {
@@ -95,37 +108,22 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
       signal: AbortSignal.timeout(8000),
     }));
   } catch {
-    return [];
+    return null;
   }
-  if (res.status === 404) return [];
+  if (res.status === 404) return { neg: true };
   if (res.status === 403 || res.status === 429) {
-    // Rate-limit sob carga real (403 apos rajada, 2026-12-22):
-    // uma retentativa curta resolve transiente; persistindo,
-    // breaker curto p/ nao esconder a fonte por meia hora.
-    await new Promise((r) => setTimeout(r, 1500));
-    try {
-      res = await throttled(() => fetch(`${BASE}/${path}`, {
-        headers: {
-          'User-Agent': UA,
-          Accept: 'application/json',
-          Referer: REFERER,
-          Origin: 'https://player.vidqueen.st',
-        },
-        signal: AbortSignal.timeout(8000),
-      }));
-    } catch { return []; }
-    if (res.status === 404) return [];
-    if (!res.ok) {
-      breakerUntil = Date.now() + 10 * 60 * 1000;
-      console.log(`[Punkflix] HTTP ${res.status} apos retry, breaker 10 min`);
-      return [];
-    }
+    breakerLevel = Math.min(breakerLevel + 1, 3);
+    const mins = [5, 10, 20][breakerLevel - 1];
+    breakerUntil = Date.now() + mins * 60 * 1000;
+    console.log(`[Punkflix] HTTP ${res.status} sem retry, breaker ${mins} min (nivel ${breakerLevel})`);
+    return null;
   }
-  if (!res.ok) return [];
+  if (!res.ok) return null;
+  breakerLevel = 0;
   let data;
-  try { data = await res.json(); } catch { return []; }
+  try { data = await res.json(); } catch { return null; }
   const url = data && data.stream && (data.stream.hls || data.stream.original);
-  if (!url || !/^https:\/\//.test(url)) return [];
+  if (!url || !/^https:\/\//.test(url)) return { neg: true };
 
   const audio = Array.isArray(data.audio) ? data.audio : [];
   const subs = Array.isArray(data.subtitles) ? data.subtitles : [];
@@ -144,13 +142,46 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   else if (langs.length > 1) label = `Dual Áudio (${langs.join('/')})`;
   const quality = qualityLabel(data.quality && data.quality.resolution);
   console.log(`[Punkflix] ${path} ${label} ${quality || '?'} audio=${audio.map((a) => a.language).join(',')}`);
-  return [{
+  return { streams: [{
     name: 'Punkflix',
     title: label,
     url,
     quality,
     headers: { 'User-Agent': UA, Referer: REFERER, Origin: 'https://player.vidqueen.st' },
-  }];
+  }] };
+}
+
+async function getStreams(tmdbId, mediaType, season, episode, info) {
+  if (!tmdbId) return [];
+  const path = mediaType === 'movie'
+    ? `movie/${tmdbId}.json`
+    : `tv/${tmdbId}/${season}/${episode}.json`;
+  const now = Date.now();
+  const hit = cache.get(path);
+  if (hit && now < hit.until) return hit.streams;
+  if (inflight.has(path)) return inflight.get(path);
+  // Fila longa demais p/ titulo frio: serve stale ou vazio, sem
+  // empilhar chamada na API (prioriza quem ja esta na fila).
+  if (queueDepth * SPACING_MS > MAX_QUEUE_WAIT) {
+    return hit && now < hit.staleUntil ? hit.streams : [];
+  }
+  const job = (async () => {
+    const out = await fetchStreams(path);
+    const t = Date.now();
+    if (out && out.streams) {
+      cache.set(path, { streams: out.streams, until: t + POS_TTL, staleUntil: t + 4 * 60 * 60 * 1000 });
+      return out.streams;
+    }
+    if (out && out.neg) {
+      cache.set(path, { streams: [], until: t + NEG_TTL, staleUntil: t + NEG_TTL });
+      return [];
+    }
+    // Erro/breaker: stale se houver, senao vazio (sem cachear erro).
+    const stale = cache.get(path);
+    return stale && t < stale.staleUntil ? stale.streams : [];
+  })();
+  inflight.set(path, job);
+  try { return await job; } finally { inflight.delete(path); }
 }
 
 module.exports = { getStreams };

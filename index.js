@@ -578,7 +578,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.100',
+  version: '0.9.101',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -735,7 +735,7 @@ const PROVIDER_TTL_MS = {
   // Anikoto: master megaplay sem expiry provado, TTL medio.
   Anikoto: 60 * MIN,
   // Punkflix: URL assinada expira em 4 h (declarado na API).
-  Punkflix: 60 * MIN,
+  Punkflix: 150 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.

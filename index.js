@@ -470,6 +470,7 @@ const lemovie = require('./providers/lemovie');
 const vidrift = require('./providers/vidrift');
 const powersinema = require('./providers/powersinema');
 const anikoto = require('./providers/anikoto');
+const punkflix = require('./providers/punkflix');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
@@ -577,7 +578,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.98',
+  version: '0.9.99',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -733,6 +734,8 @@ const PROVIDER_TTL_MS = {
   PowerSinema: 60 * MIN,
   // Anikoto: master megaplay sem expiry provado, TTL medio.
   Anikoto: 60 * MIN,
+  // Punkflix: URL assinada expira em 4 h (declarado na API).
+  Punkflix: 60 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
@@ -798,6 +801,8 @@ const ACTIVE_PROVIDER_NAMES = [
   'PowerSinema',
   // v0.9.97: Anikoto (anime sub legenda PT-BR parcial, Referer)
   'Anikoto',
+  // v0.9.99: Punkflix (filme/serie TMDB direto, Original ate 2160p)
+  'Punkflix',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
 // DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria
@@ -814,6 +819,8 @@ const ALWAYS_PROVIDER_NAMES = [
   'Vizer', 'Overflix', 'Lemovie', 'VidRift',
   // v0.9.88: Cobre estendido p/ series (embed2 TMDB direto).
   'HypeFlixVIP',
+  // v0.9.99: Punkflix filme+serie, qualquer idioma (Original).
+  'Punkflix',
 ];
 function applicableProviderNames(type, originalLanguage) {
   const lang = originalLanguage || null;
@@ -1650,6 +1657,9 @@ function buildAddon() {
       // PowerSinema (v0.9.94): filmes direto por IMDb, dual
       // tr/en (+pt em alguns), sem gate de idioma.
       { name: 'PowerSinema', fresh: true, run: () => powersinema.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // Punkflix (v0.9.99): filme/serie direto por TMDB, Original
+      // ate 2160p, midia Referer-gated (padrao Apatita/NovelasFlix).
+      { name: 'Punkflix', fresh: true, run: () => punkflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name) && applicable.has(job.name));
     const jobs = cacheJobs.filter((job) => applicable.has(job.name))
       .concat(makeFreshJobs());

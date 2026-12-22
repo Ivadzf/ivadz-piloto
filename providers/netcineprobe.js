@@ -20,10 +20,12 @@ const APP_UA = 'Mozilla/5.0 (Android Mobile) NetCineApp/2.5';
 const TIMEOUT_MS = 9000;
 
 // So os controles do probe: imdb -> caminho da ficha/episodio.
+// Codigos estaveis da ficha (probe: pula a ficha, cadeia de
+// 3 fetches estourava o timeout do job na VPS p/ serie).
 const CONTROLS = {
-  tt0317248: '/cidade-de-deus/',
-  tt15239678: '/duna-parte-dois/',
-  'tt0903747:1:1': '/episode/bb-1x01/',
+  tt0317248: { page: '/cidade-de-deus/', codes: ['COGOD2002DUB'] },
+  tt15239678: { page: '/duna-parte-dois/', codes: ['DUNAP2REPACK2024DUB', 'DUNAP2REPACK2024LEG'] },
+  'tt0903747:1:1': { page: '/episode/bb-1x01/', codes: ['BBADS01E01DUB'] },
 };
 
 async function fetchText(url, referer) {
@@ -38,15 +40,10 @@ async function fetchText(url, referer) {
 async function getStreams(tmdbId, mediaType, season, episode, info = {}) {
   const key = mediaType === 'series'
     ? `${info.imdbId}:${season}:${episode}` : info.imdbId;
-  const path = CONTROLS[key];
-  if (!path) return [];
-  const pageUrl = BASE + path;
-  const page = await fetchText(pageUrl);
-  if (!page) return [];
-  const codes = [...new Set(
-    [...page.matchAll(/hlsarchive\.php\?n=([A-Za-z0-9]+)&(?:amp;)?p=zorel/g)]
-      .map((m) => m[1]),
-  )];
+  const control = CONTROLS[key];
+  if (!control) return [];
+  const pageUrl = BASE + control.page;
+  const codes = control.codes;
   const streams = [];
   for (const code of codes.slice(0, 2)) {
     const player = await fetchText(

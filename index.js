@@ -654,6 +654,7 @@ const PROVIDER_TIMEOUT_OVERRIDES_MS = {
   MovieBox: 12000,
   // Anikoto: cadeia ajax longa (busca+ficha+eps+servers+embed).
   Anikoto: 16000,
+  NetcineProbe: 20000, // PROBE: cadeia 3 fetches lenta
 };
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
 // Providers desativados NESTE host: v0.9.74 reativou no IP BR da

@@ -473,6 +473,7 @@ const anikoto = require('./providers/anikoto');
 const punkflix = require('./providers/punkflix');
 const vidbolt = require('./providers/vidbolt');
 const netcine = require('./providers/netcine');
+const animefire = require('./providers/animefire');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
@@ -582,7 +583,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.108',
+  version: '0.9.109',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -655,6 +656,7 @@ const PROVIDER_TIMEOUT_OVERRIDES_MS = {
   // Anikoto: cadeia ajax longa (busca+ficha+eps+servers+embed).
   Anikoto: 16000,
   Netcine: 20000, // busca+ficha+player em cadeia, paginas grandes
+  AnimeFire: 14000, // busca+detalhe+episodio+master em cadeia (cache 1h/6h)
 };
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
 // Providers desativados NESTE host: v0.9.74 reativou no IP BR da
@@ -749,6 +751,8 @@ const PROVIDER_TTL_MS = {
   VidBolt: 8 * MIN,
   // Netcine: token expiry desconhecida, TTL curto.
   Netcine: 5 * MIN,
+  // AnimeFire: URL identica entre resolves (sem token), geo BR.
+  AnimeFire: 180 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
@@ -823,6 +827,8 @@ const ACTIVE_PROVIDER_NAMES = [
   'VidBolt',
   // v0.9.108: Netcine app (filme/serie, PT DUB/LEG, UA app)
   'Netcine',
+  // v0.9.109: AnimeFire (anime dub/leg PT, HLS direto geo BR)
+  'AnimeFire',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
 // DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria
@@ -856,7 +862,7 @@ function applicableProviderNames(type, originalLanguage) {
     if (!lang || asian.includes(lang)) names.push('Seudorama', 'DoramaOnline', 'Homura');
     if (lang === 'ja') names.push('AnimesOnline', 'Otakulogia', 'Animy');
     if (!lang || lang === 'pt' || lang === 'es') names.push('NovelasFlix');
-    if (!lang || lang === 'ja') names.push('BetterAnime', 'AnimesFHD', 'SuperAnimes', 'AniBunker', 'Anikoto');
+    if (!lang || lang === 'ja') names.push('BetterAnime', 'AnimesFHD', 'SuperAnimes', 'AniBunker', 'Anikoto', 'AnimeFire');
   }
   return names.filter((name) => !DISABLED_PROVIDERS.has(name));
 }
@@ -1700,6 +1706,9 @@ function buildAddon() {
       // Netcine (v0.9.108): app guest UA forcado, ficha confere
       // IMDb, DUB/LEG PT, proxyHeaders UA (play Davi provou).
       { name: 'Netcine', fresh: true, run: () => netcine.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // AnimeFire (v0.9.109): anime dub/leg PT, HLS direto sem
+      // Referer, geo BR (VPS resolve, fora do BR 403 no play).
+      { name: 'AnimeFire', fresh: true, run: gate(['ja'], () => animefire.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name) && applicable.has(job.name));
     const jobs = cacheJobs.filter((job) => applicable.has(job.name))
       .concat(makeFreshJobs());

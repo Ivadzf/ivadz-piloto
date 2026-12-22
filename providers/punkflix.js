@@ -26,6 +26,21 @@ const REFERER = 'https://player.vidqueen.st/';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 
 let breakerUntil = 0;
+// Rate-limit agressivo sob carga real (403 apos ~6 pedidos em
+// rajada, 2026-12-22): serializa as chamadas a API com espacamento
+// minimo; cache de 60 min do index absorve repeticao por titulo.
+let queue = Promise.resolve();
+let lastCallAt = 0;
+function throttled(fn) {
+  const run = queue.then(async () => {
+    const wait = Math.max(0, lastCallAt + 1500 - Date.now());
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    lastCallAt = Date.now();
+    return fn();
+  });
+  queue = run.catch(() => {});
+  return run;
+}
 
 function qualityLabel(resolution) {
   const m = String(resolution || '').match(/(\d+)x(\d+)/);
@@ -51,7 +66,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     : `tv/${tmdbId}/${season}/${episode}.json`;
   let res;
   try {
-    res = await fetch(`${BASE}/${path}`, {
+    res = await throttled(() => fetch(`${BASE}/${path}`, {
       headers: {
         'User-Agent': UA,
         Accept: 'application/json',
@@ -59,7 +74,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
         Origin: 'https://player.vidqueen.st',
       },
       signal: AbortSignal.timeout(8000),
-    });
+    }));
   } catch {
     return [];
   }
@@ -70,7 +85,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     // breaker curto p/ nao esconder a fonte por meia hora.
     await new Promise((r) => setTimeout(r, 1500));
     try {
-      res = await fetch(`${BASE}/${path}`, {
+      res = await throttled(() => fetch(`${BASE}/${path}`, {
         headers: {
           'User-Agent': UA,
           Accept: 'application/json',
@@ -78,7 +93,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
           Origin: 'https://player.vidqueen.st',
         },
         signal: AbortSignal.timeout(8000),
-      });
+      }));
     } catch { return []; }
     if (res.status === 404) return [];
     if (!res.ok) {

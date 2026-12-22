@@ -472,6 +472,7 @@ const powersinema = require('./providers/powersinema');
 const anikoto = require('./providers/anikoto');
 const punkflix = require('./providers/punkflix');
 const vidbolt = require('./providers/vidbolt');
+const netcineprobe = require('./providers/netcineprobe'); // PROBE temporario 2026-12-22
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
@@ -581,7 +582,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.106',
+  version: '0.9.107',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -745,6 +746,8 @@ const PROVIDER_TTL_MS = {
   Punkflix: 150 * MIN,
   // VidBolt: freshUntil declarado resolvedAt+10 min.
   VidBolt: 8 * MIN,
+  // NetcineProbe: token expiry desconhecida, TTL curto.
+  NetcineProbe: 5 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
@@ -780,6 +783,7 @@ const PROVIDER_STALE_GRACE_MS = {
   MovieBox: 0,
   // VidBolt: sem graca — freshUntil de 10 min nao serve stale.
   VidBolt: 0,
+  NetcineProbe: 0,
 };
 function providerStaleGraceMs(name) {
   if (Object.prototype.hasOwnProperty.call(PROVIDER_STALE_GRACE_MS, name)) {
@@ -816,6 +820,8 @@ const ACTIVE_PROVIDER_NAMES = [
   'Punkflix',
   // v0.9.102: VidBolt (filme/serie TMDB, PT ocasional + 4K)
   'VidBolt',
+  // PROBE Netcine temporario (so controles, remover apos relato)
+  'NetcineProbe',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
 // DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria
@@ -836,6 +842,7 @@ const ALWAYS_PROVIDER_NAMES = [
   'Punkflix',
   // v0.9.102: VidBolt filme+serie, qualquer idioma.
   'VidBolt',
+  'NetcineProbe', // PROBE temporario
 ];
 function applicableProviderNames(type, originalLanguage) {
   const lang = originalLanguage || null;
@@ -1689,6 +1696,9 @@ function buildAddon() {
       // VidBolt (v0.9.102): embed->token runtime->resolve,
       // midia Referer-gated, PT ocasional + 4K Legendado.
       { name: 'VidBolt', fresh: true, run: () => vidbolt.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // PROBE Netcine (2026-12-22): so controles, cartao p/ play
+      // no celular do Davi; remover apos relato.
+      { name: 'NetcineProbe', fresh: true, run: () => netcineprobe.getStreams(tmdbId, mediaType, season, episode, { imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name) && applicable.has(job.name));
     const jobs = cacheJobs.filter((job) => applicable.has(job.name))
       .concat(makeFreshJobs());

@@ -38,7 +38,7 @@ async function fetchText(url, referer) {
 }
 
 async function getStreams(tmdbId, mediaType, season, episode, info = {}) {
-  const key = mediaType === 'series'
+  const key = mediaType === 'tv'
     ? `${info.imdbId}:${season}:${episode}` : info.imdbId;
   const control = CONTROLS[key];
   if (!control) return [];

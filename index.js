@@ -581,7 +581,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.105',
+  version: '0.9.106',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -601,6 +601,10 @@ const MANIFEST = {
   ],
   types: ['movie', 'series', 'tv'],
   idPrefixes: ['tt', 'kc-tv:'],
+  // v0.9.106: engrenagem de configurar no Nuvio/Stremio
+  // (pedido Davi); configurationRequired false = instalar
+  // segue direto, quem ja instalou nao quebra.
+  behaviorHints: { configurable: true, configurationRequired: false },
   catalogs: [{
     type: 'tv',
     id: 'kingcine-tv',
@@ -2348,7 +2352,7 @@ if (require.main === module) {
     // Rewrite antes do anti-bot: limites iguais aos da rota
     // normal, sem rota nova p/ abusar.
     let config = kcConfig.DEFAULT_CONFIG;
-    const cm = /^\/([^/]+)\/(manifest\.json|(?:stream|catalog|meta|subtitles)\/.*)$/
+    const cm = /^\/([^/]+)\/(manifest\.json|configure|(?:stream|catalog|meta|subtitles)\/.*)$/
       .exec(req.path || '');
     if (cm && cm[1] !== 'configure') {
       config = kcConfig.parseConfig(cm[1],
@@ -2408,12 +2412,16 @@ if (require.main === module) {
   // /<config>/manifest.json em tempo real, sem conta.
   app.get('/configure', (req, res) => {
     const { host, proto } = hostProto(req);
-    return serveStatic(req, res, 'configure|' + proto + '|' + host,
+    // /<config>/configure (v0.9.106): mesma pagina ja com as
+    // escolhas da URL marcadas; invalido = padrao.
+    const cfg = currentConfig();
+    return serveStatic(req, res,
+      'configure|' + proto + '|' + host + '|' + cfg.key,
       'text/html; charset=utf-8',
       () => configureHTML(proto + '://' + host,
         Object.entries(TV_CATALOGOS).map(([id, { rotulo }]) => ({
           slug: id.replace(/^kingcine-tv-/, ''), rotulo,
-        })), MANIFEST.version));
+        })), MANIFEST.version, cfg));
   });
   // Logo do próprio addon (v0.9.37): antes o manifest apontava pro
   // raw do GitHub, expondo o repositório. Arquivo local, cache longo.

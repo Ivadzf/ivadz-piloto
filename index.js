@@ -581,7 +581,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.104',
+  version: '0.9.105',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -2285,6 +2285,10 @@ function landingHTML(manifestUrl) {
     '  .copied { display: none; margin-top: 8px; font-size: 13px; color: #7ee081; }\n' +
     '  .install { display: block; margin-top: 20px; background: #f5a623; color: #111; ' +
     'text-decoration: none; font-weight: 800; font-size: 18px; padding: 16px; border-radius: 999px; }\n' +
+    '  .configure { display: block; margin-top: 12px; background: #262626; color: #f5c518; ' +
+    'border: 1px solid #f5c518; text-decoration: none; font-weight: 800; font-size: 16px; ' +
+    'padding: 14px; border-radius: 999px; }\n' +
+    '  .configure-note { margin: 10px 0 0; color: #aaa; font-size: 13px; line-height: 1.45; }\n' +
     '  .badges { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; ' +
     'color: #ccc; font-size: 14px; }\n' +
     '  .badges span::before { content: "✓ "; color: #f5c518; font-weight: 700; }\n' +
@@ -2304,6 +2308,8 @@ function landingHTML(manifestUrl) {
     '      <div class="copied" id="copied">Link copiado!</div>\n' +
     '    </div>\n' +
     '    <a class="install" href="stremio://' + manifestUrl.replace(/^https?:\/\//, '') + '">👑 Instalar no Stremio</a>\n' +
+    '    <a class="configure" href="/configure">⚙️ Personalizar instalação</a>\n' +
+    '    <p class="configure-note">Escolha qualidade, idioma, TV ao vivo e catálogos antes de instalar.</p>\n' +
     '    <div class="badges"><span>Filmes Dublados</span><span>Séries Dubladas</span><span>Alta Qualidade</span></div>\n' +
     '  </div>\n' +
     '  <script>\n' +

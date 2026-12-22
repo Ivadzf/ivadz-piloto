@@ -65,9 +65,27 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   }
   if (res.status === 404) return [];
   if (res.status === 403 || res.status === 429) {
-    breakerUntil = Date.now() + 30 * 60 * 1000;
-    console.log(`[Punkflix] HTTP ${res.status}, breaker 30 min`);
-    return [];
+    // Rate-limit sob carga real (403 apos rajada, 2026-12-22):
+    // uma retentativa curta resolve transiente; persistindo,
+    // breaker curto p/ nao esconder a fonte por meia hora.
+    await new Promise((r) => setTimeout(r, 1500));
+    try {
+      res = await fetch(`${BASE}/${path}`, {
+        headers: {
+          'User-Agent': UA,
+          Accept: 'application/json',
+          Referer: REFERER,
+          Origin: 'https://player.vidqueen.st',
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch { return []; }
+    if (res.status === 404) return [];
+    if (!res.ok) {
+      breakerUntil = Date.now() + 10 * 60 * 1000;
+      console.log(`[Punkflix] HTTP ${res.status} apos retry, breaker 10 min`);
+      return [];
+    }
   }
   if (!res.ok) return [];
   let data;

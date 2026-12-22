@@ -121,7 +121,7 @@ async function fetchStreams(path) {
   if (res.status === 404) return { neg: true };
   if (res.status === 403 || res.status === 429) {
     breakerLevel = Math.min(breakerLevel + 1, 3);
-    const mins = [5, 10, 20][breakerLevel - 1];
+    const mins = [10, 30, 60][breakerLevel - 1]; // penalidade de IP longa: deixar expirar
     breakerUntil = Date.now() + mins * 60 * 1000;
     console.log(`[Punkflix] HTTP ${res.status} sem retry, breaker ${mins} min (nivel ${breakerLevel})`);
     return null;

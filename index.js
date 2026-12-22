@@ -471,6 +471,7 @@ const vidrift = require('./providers/vidrift');
 const powersinema = require('./providers/powersinema');
 const anikoto = require('./providers/anikoto');
 const punkflix = require('./providers/punkflix');
+const vidbolt = require('./providers/vidbolt');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
@@ -578,7 +579,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.101',
+  version: '0.9.102',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -736,6 +737,8 @@ const PROVIDER_TTL_MS = {
   Anikoto: 60 * MIN,
   // Punkflix: URL assinada expira em 4 h (declarado na API).
   Punkflix: 150 * MIN,
+  // VidBolt: freshUntil declarado resolvedAt+10 min.
+  VidBolt: 8 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
@@ -769,6 +772,8 @@ const PROVIDER_STALE_GRACE_MS = {
   Vizer: 60 * MIN, Overflix: 5 * MIN, Lemovie: 30 * MIN, VidRift: 30 * MIN,
   // MovieBox: sem graca — sign vencido nao serve stale.
   MovieBox: 0,
+  // VidBolt: sem graca — freshUntil de 10 min nao serve stale.
+  VidBolt: 0,
 };
 function providerStaleGraceMs(name) {
   if (Object.prototype.hasOwnProperty.call(PROVIDER_STALE_GRACE_MS, name)) {
@@ -803,6 +808,8 @@ const ACTIVE_PROVIDER_NAMES = [
   'Anikoto',
   // v0.9.99: Punkflix (filme/serie TMDB direto, Original ate 2160p)
   'Punkflix',
+  // v0.9.102: VidBolt (filme/serie TMDB, PT ocasional + 4K)
+  'VidBolt',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
 // DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria
@@ -821,6 +828,8 @@ const ALWAYS_PROVIDER_NAMES = [
   'HypeFlixVIP',
   // v0.9.99: Punkflix filme+serie, qualquer idioma (Original).
   'Punkflix',
+  // v0.9.102: VidBolt filme+serie, qualquer idioma.
+  'VidBolt',
 ];
 function applicableProviderNames(type, originalLanguage) {
   const lang = originalLanguage || null;
@@ -1660,6 +1669,9 @@ function buildAddon() {
       // Punkflix (v0.9.99): filme/serie direto por TMDB, Original
       // ate 2160p, midia Referer-gated (padrao Apatita/NovelasFlix).
       { name: 'Punkflix', fresh: true, run: () => punkflix.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
+      // VidBolt (v0.9.102): embed->token runtime->resolve,
+      // midia Referer-gated, PT ocasional + 4K Legendado.
+      { name: 'VidBolt', fresh: true, run: () => vidbolt.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId }) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name) && applicable.has(job.name));
     const jobs = cacheJobs.filter((job) => applicable.has(job.name))
       .concat(makeFreshJobs());

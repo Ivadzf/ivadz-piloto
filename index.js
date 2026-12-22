@@ -476,6 +476,8 @@ const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
 const usuarios = require('./lib/usuarios');
+const kcConfig = require('./lib/config');
+const { configureHTML } = require('./lib/configure');
 
 // v0.9.29: deadline real + teto de corpo nos fetches dos providers
 // (ver lib/fetchguard.js). Fora do contexto de job o fetch é o original.
@@ -579,7 +581,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.103',
+  version: '0.9.104',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -892,6 +894,13 @@ function currentClientIpBucket(opts) {
   if (opts && opts.ipBucket) return opts.ipBucket;
   const store = clientIpContext.getStore();
   return (store && store.ipBucket) || null;
+}
+// Config da URL (v0.9.104, lib/config.js): viaja no mesmo
+// AsyncLocalStorage do bucket de IP, do middleware Express
+// ate os handlers do SDK. Sem config = padrao.
+function currentConfig() {
+  const store = clientIpContext.getStore();
+  return (store && store.config) || kcConfig.DEFAULT_CONFIG;
 }
 
 // Log amostrado/agregado: primeira ocorrencia da categoria na
@@ -1222,8 +1231,10 @@ function buildAddon() {
     subs.sort((a, b) =>
       (b.url.includes('/subtitle/pt.vtt') - a.url.includes('/subtitle/pt.vtt')) ||
       (b.lang === 'pob') - (a.lang === 'pob'));
-    cacheSet(subtitleCache, cacheKey, { at: Date.now(), subtitles: subs }, 1000);
-    const streams = sortStreamsByAudio(allStreams, display)
+    cacheSet(subtitleCache, cacheKey + '|' + currentConfig().key,
+      { at: Date.now(), subtitles: subs }, 1000);
+    const streams = kcConfig.filterStreamsByConfig(
+      sortStreamsByAudio(allStreams, display), currentConfig())
       .map(({ _sortQuality, ...rest }) => rest);
     streams.unshift({
       name: '👑 King Cine | Servidor Discord',
@@ -1331,7 +1342,9 @@ function buildAddon() {
     if (inflight.has(key)) return false;
     if ((backgroundRefreshCooldown.get(key) || 0) > now) return false;
     backgroundRefreshCooldown.set(key, now + BACKGROUND_REFRESH_COOLDOWN_MS);
-    const promise = (async () => {
+    const promise = clientIpContext.run(
+      { ipBucket: currentClientIpBucket(), config: kcConfig.DEFAULT_CONFIG },
+      async () => {
       const vaga = await adquirirVagaLista(key, { background: true });
       if (!vaga.ok) {
         console.log('[stream] ' + key + ': refresh background sem vaga (fila=' +
@@ -1354,7 +1367,7 @@ function buildAddon() {
       } finally {
         liberarVagaLista({ background: true });
       }
-    })();
+      });
     inflight.set(key, promise);
     promise.finally(() => {
       if (inflight.get(key) === promise) inflight.delete(key);
@@ -1764,7 +1777,8 @@ function buildAddon() {
         cacheMaxAge: cached.cacheMaxAge, label,
       });
     }
-    const pending = inflight.get(key);
+    const inflightKey = key + '|' + currentConfig().key;
+    const pending = inflight.get(inflightKey);
     if (pending) {
       console.log('[stream] ' + key + ': dedupe (aguardando requisição em andamento)');
       return pending;
@@ -1799,11 +1813,11 @@ function buildAddon() {
         liberarVagaLista({ ipBucket: vaga.ipBucket });
       }
     })();
-    inflight.set(key, promise);
+    inflight.set(inflightKey, promise);
     try {
       return await promise;
     } finally {
-      if (inflight.get(key) === promise) inflight.delete(key);
+      if (inflight.get(inflightKey) === promise) inflight.delete(inflightKey);
     }
   }
 
@@ -1944,6 +1958,12 @@ function buildAddon() {
 
   builder.defineCatalogHandler(async ({ type, id, extra }) => {
     if (type !== 'tv' || (id !== 'kingcine-tv' && !TV_CATALOGOS[id])) return { metas: [] };
+    const cfgTv = currentConfig().tv;
+    if (Array.isArray(cfgTv) && (!cfgTv.length ||
+        (id !== 'kingcine-tv' &&
+         !cfgTv.includes(id.replace(/^kingcine-tv-/, ''))))) {
+      return { metas: [] };
+    }
     try {
       const { channels } = await getTvChannels();
       let list = channels;
@@ -2174,7 +2194,7 @@ function buildAddon() {
   // [] — a resolução segue em segundo plano e popula o cache p/ a
   // próxima requisição.
   builder.defineSubtitlesHandler(async ({ type, id }) => {
-    const key = type + ':' + id;
+    const key = type + ':' + id + '|' + currentConfig().key;
     const hit = subtitleCache.get(key);
     if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
       console.log('[subtitles] ' + key + ': ' + hit.subtitles.length + ' legenda(s) do cache');
@@ -2315,9 +2335,24 @@ if (require.main === module) {
     // X-Forwarded-For (Render) atravessa o router do SDK via
     // AsyncLocalStorage ate a fila de listas.
     const ipBucket = clientIpBucket(req);
+    // Config na URL (v0.9.104): /<config>/(manifest.json|
+    // stream|catalog|meta|subtitles/...) — segmento validado
+    // pela allowlist de lib/config.js; invalido = padrao, mas
+    // o prefixo so e removido se o resto for rota do addon.
+    // Rewrite antes do anti-bot: limites iguais aos da rota
+    // normal, sem rota nova p/ abusar.
+    let config = kcConfig.DEFAULT_CONFIG;
+    const cm = /^\/([^/]+)\/(manifest\.json|(?:stream|catalog|meta|subtitles)\/.*)$/
+      .exec(req.path || '');
+    if (cm && cm[1] !== 'configure') {
+      config = kcConfig.parseConfig(cm[1],
+        Object.keys(TV_CATALOGOS).map((id) => id.replace(/^kingcine-tv-/, '')));
+      req.url = '/' + cm[2] + (req.url.includes('?')
+        ? req.url.slice(req.url.indexOf('?')) : '');
+    }
     // v0.9.97: usuarios unicos/dia (so contagem, hash rotativo).
     if ((req.path || '').startsWith('/stream/')) usuarios.contar(ipBucket);
-    clientIpContext.run({ ipBucket }, () => next());
+    clientIpContext.run({ ipBucket, config }, () => next());
   });
   // Anti-bot (v0.9.67, lib/antibot.js): token bucket por IP
   // hasheado por rota + rajada de ids + episodios sequenciais.
@@ -2363,7 +2398,17 @@ if (require.main === module) {
   };
 
   app.get('/', serveLanding);
-  app.get('/configure', serveLanding);
+  // Pagina de configuracao (v0.9.104): escolhas geram o link
+  // /<config>/manifest.json em tempo real, sem conta.
+  app.get('/configure', (req, res) => {
+    const { host, proto } = hostProto(req);
+    return serveStatic(req, res, 'configure|' + proto + '|' + host,
+      'text/html; charset=utf-8',
+      () => configureHTML(proto + '://' + host,
+        Object.entries(TV_CATALOGOS).map(([id, { rotulo }]) => ({
+          slug: id.replace(/^kingcine-tv-/, ''), rotulo,
+        })), MANIFEST.version));
+  });
   // Logo do próprio addon (v0.9.37): antes o manifest apontava pro
   // raw do GitHub, expondo o repositório. Arquivo local, cache longo.
   // v0.9.48: logo JPEG 256px ~7 KB (lib/logo.js) no lugar do PNG
@@ -2383,9 +2428,18 @@ if (require.main === module) {
   // nem quebra o logo). Resto idêntico ao MANIFEST do SDK.
   app.get('/manifest.json', (req, res) => {
     const { host, proto } = hostProto(req);
-    return serveStatic(req, res, 'manifest|' + proto + '|' + host,
+    const cfg = currentConfig();
+    // Manifest configurado = manifest normal (logo do host,
+    // catalogos TV filtrados); nada de fonte/segredo a mais.
+    // Sem config, byte a byte o de sempre.
+    return serveStatic(req, res,
+      'manifest|' + proto + '|' + host + '|' + cfg.key,
       'application/json; charset=utf-8',
-      () => JSON.stringify({ ...MANIFEST, logo: proto + '://' + host + '/logo.jpg' }));
+      () => JSON.stringify({
+        ...MANIFEST,
+        logo: proto + '://' + host + '/logo.jpg',
+        catalogs: kcConfig.filterCatalogs(MANIFEST.catalogs, cfg),
+      }));
   });
   // Legenda .vtt do ZappTV com content-type certo (lib/subtitle.js).
   // Texto pequeno, não é vídeo — /proxy continua desmontado.

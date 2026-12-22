@@ -45,7 +45,10 @@ let breakerLevel = 0;
 const SPACING_MS = 5000;
 const POS_TTL = 150 * 60 * 1000;
 const NEG_TTL = 30 * 60 * 1000;
-const MAX_QUEUE_WAIT = 15000;
+const MAX_QUEUE_WAIT = 8000;
+const BUDGET_CALLS = 3; // ~3 sucessos/janela -> 403 (logs 14:09-14:10)
+const BUDGET_WINDOW = 60000;
+const callTimes = [];
 const cache = new Map(); // path -> {streams, until, staleUntil}
 const inflight = new Map(); // path -> Promise
 let queue = Promise.resolve();
@@ -57,7 +60,11 @@ function throttled(fn) {
     queueDepth--;
     const wait = Math.max(0, lastCallAt + SPACING_MS - Date.now());
     if (wait) await new Promise((r) => setTimeout(r, wait));
-    lastCallAt = Date.now();
+    const now = Date.now();
+    while (callTimes.length && now - callTimes[0] > BUDGET_WINDOW) callTimes.shift();
+    if (callTimes.length >= BUDGET_CALLS) return null; // orcamento da janela esgotado: stale/vazio, sem chamar
+    callTimes.push(now);
+    lastCallAt = now;
     return fn();
   });
   queue = run.catch(() => {});
@@ -110,6 +117,7 @@ async function fetchStreams(path) {
   } catch {
     return null;
   }
+  if (!res) return null;
   if (res.status === 404) return { neg: true };
   if (res.status === 403 || res.status === 429) {
     breakerLevel = Math.min(breakerLevel + 1, 3);

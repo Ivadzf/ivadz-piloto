@@ -583,7 +583,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.112',
+  version: '0.9.113',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -674,9 +674,18 @@ const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só p
 // quebrada; sem timeout proprio, ele custava ~12 s (timeout do job)
 // em toda lista p/ devolver zero. Codigo intacto: reativa tirando
 // daqui quando o fluxo PLAY_V2 for portado ou o upstream reverter.
+// v0.9.113 (2026-12-23, go Davi): NovelasFlix (Espinela) e FSHD
+// (Ametista) DESATIVADOS — a sessao da familia e presa ao IP que
+// resolveu: master resolvido na VPS buscado de outro IP com os
+// headers certos responde 200 "security error" (provado cross-IP
+// em 2026-12-23); o celular nunca e esse IP e nenhuma correcao no
+// player resolve. Proxy de video descartado. Codigo intacto:
+// reativa tirando daqui se a familia soltar o IP-lock ou se o
+// resolve passar pro aparelho (plugin).
 const DISABLED_PROVIDERS = new Set([
   'BRFlix', 'RedeFlix', 'PobreFlixDirect',
   'FilmeFlix', 'MegaEmbed', 'MovieBox',
+  'NovelasFlix', 'FSHD',
   // v0.9.58 (banda, go do Davi): Cinegratis redundante na familia
   // brstream (VisionCine + CineAgora cobrem; ver cabecalho).
   // Codigo intacto — reativa tirando daqui.

@@ -36,8 +36,9 @@
 //
 // Breaker: mesmo dono do Supercine; gate por reputação de IP já
 // fechou na Render após a 1ª rodada. region/locked/403 ->
-// cooldown progressivo 30 min -> 1 h -> 2 h devolvendo [].
-// Mídia direta, zero proxy.
+// cooldown fixo de 30 min devolvendo [] (v0.9.110: capado —
+// janela positiva de ~1 h em 22/12/2026, breaker progressivo
+// até 2 h pulava a janela). Mídia direta, zero proxy.
 
 const { fetchJsonIndex } = require('../lib/jsonindex');
 
@@ -59,8 +60,7 @@ const breaker = { until: 0, strikes: 0 };
 
 function tripBreaker(reason) {
   breaker.strikes++;
-  const wait = Math.min(30 * 60 * 1000 * Math.pow(2, breaker.strikes - 1),
-    2 * 60 * 60 * 1000);
+  const wait = 30 * 60 * 1000;
   breaker.until = Date.now() + wait;
   console.error('[SeeYou] breaker ' + reason + ': cooldown ' +
     Math.round(wait / 60000) + ' min (strike ' + breaker.strikes + ')');

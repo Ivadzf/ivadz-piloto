@@ -35,18 +35,20 @@ let breakerLevel = 0;
 // Tuning anti-rate-limit (v0.9.101, go Davi 2026-12-22): logs
 // mostraram ~3 sucessos em rajada -> 403 -> breaker 10 min ->
 // repete; fila de 1,5 s nao segurava e o retry piorava. Agora:
-// espacamento 5 s entre chamadas, SEM retry em 403/429, cache
+// espacamento 7,5 s entre chamadas (v0.9.111: orcamento baixou
+// de 3 p/ 2/min apos 403 mesmo a 3/min na vigia 2026-12-23),
+// SEM retry em 403/429, cache
 // por titulo no provider (positivo 150 min, dentro da expiracao
 // declarada de 4 h; 404 negativo 30 min), coalescing de pedidos
 // simultaneos do mesmo titulo, stale servido durante breaker, e
 // fila com teto de espera (titulo frio atras de fila longa volta
 // vazio/stale em vez de empilhar chamada). Respeita o limite da
 // API, sem rotacao de IP/identidade.
-const SPACING_MS = 5000;
+const SPACING_MS = 7500;
 const POS_TTL = 150 * 60 * 1000;
 const NEG_TTL = 30 * 60 * 1000;
 const MAX_QUEUE_WAIT = 8000;
-const BUDGET_CALLS = 3; // ~3 sucessos/janela -> 403 (logs 14:09-14:10)
+const BUDGET_CALLS = 2; // v0.9.111: 3/min ainda tomou 403 (vigia 2026-12-23)
 const BUDGET_WINDOW = 60000;
 const callTimes = [];
 const cache = new Map(); // path -> {streams, until, staleUntil}

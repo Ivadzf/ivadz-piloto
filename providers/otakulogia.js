@@ -1,4 +1,7 @@
+const crypto = require('crypto');
 const { normalizeNumerals } = require('../lib/numerals');
+const { probeMp4 } = require('../lib/mp4probe');
+const probeCache = require('../lib/probecache');
 // providers/otakulogia.js — provider Otakulogia (v0.9.44, 2026-12-14)
 //
 // Fonte: api.otakulogia.com (GraphQL pública, sem auth). Cobertura
@@ -15,9 +18,15 @@ const { normalizeNumerals } = require('../lib/numerals');
 //      real sai do título do episódio, fallback slug/arquivo.
 //
 // Mídia: MP4 direto nsrv.classotaku.app, Range 206 sem headers.
-// Qualidade varia (720p e 1080p amostrados) — cartão 720p como
-// piso honesto. LEG = hardsub queimado, sem legenda externa.
-// Só série idioma original japonês. TTL 30 min (index.js).
+// Qualidade (v0.9.112, achado Playnex 2026-12-23): nos controles só
+// videoUrl vem preenchido (videoUrlFhd/videoUrlSd vazios) e o arquivo
+// varia — Demon Slayer/Frieren LEG 1920x1080, DUB 1280x720. O cartão
+// antigo rotulava o campo como 720p fixo e sub-rotulava. Agora a
+// qualidade é MEDIDA no stsd do MP4 (lib/mp4probe, cache 24 h por
+// URL); nome de campo não é prova. Probe falhou/sem dimensão =
+// quality '' (sem rótulo), mas a stream fica — probe é só medição,
+// não validação. LEG = hardsub queimado, sem legenda externa.
+// Só série idioma original japonês. TTL 180 min (index.js).
 // Transitório (rede/timeout/5xx/GraphQL errors) lança; sem match
 // é vazio legítimo [].
 
@@ -89,6 +98,39 @@ function episodeNumber(ep) {
   return m ? Number(m[1]) : null;
 }
 
+const QUALITY_RANK = {
+  '2160p': 6, '1440p': 5, '1080p': 4, '720p': 3,
+  '480p': 2, '360p': 1, '240p': 0,
+};
+
+// Mede a qualidade real de uma URL MP4 (stsd). Cache 24 h por hash da
+// URL: a dimensão do arquivo não muda, e repetir o Range a cada lista
+// é banda à toa. Qualquer falha devolve '' — quem chama mantém a
+// stream sem rótulo em vez de derrubá-la por um probe transitório.
+async function measuredQuality(url) {
+  const key = 'otakulogia:' +
+    crypto.createHash('sha1').update(url).digest('hex').slice(0, 16);
+  const cached = probeCache.get(key);
+  if (cached) return cached;
+  const probe = await probeMp4(url, { timeoutMs: 4000, cacheKey: key });
+  return (probe && probe.quality) || '';
+}
+
+// Entre os tiers do episódio (Fhd/Url/Sd), escolhe pela qualidade
+// MEDIDA, não pelo nome do campo. Nenhum medido -> primeiro tier,
+// quality '' (comportamento de entrega anterior, só sem o rótulo fixo).
+async function pickTier(urls) {
+  const measured = await Promise.all(urls.map(async (url) => ({
+    url, quality: await measuredQuality(url).catch(() => ''),
+  })));
+  let best = null;
+  for (const m of measured) {
+    if (!m.quality) continue;
+    if (!best || QUALITY_RANK[m.quality] > QUALITY_RANK[best.quality]) best = m;
+  }
+  return best || { url: urls[0], quality: '' };
+}
+
 async function getStreams(tmdbId, mediaType, season, episode, info) {
   if (mediaType !== 'tv' || !season || !episode) return [];
   if (!info || info.originalLanguage !== 'ja') return [];
@@ -119,7 +161,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     gql(DETAIL_Q, { upstreamCid: c.upstreamCid })
       .then((d) => d.animeCatalogDetail)
       .catch(() => null)));
-  const streams = [];
+  const candidates = [];
   const seen = new Set();
   const perAudio = {};
   for (const detail of details) {
@@ -136,21 +178,22 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
       const audio = audioType === 'DUB' ? 'Dublado'
         : audioType === 'LEG' ? 'Legendado' : null;
       if (!audio) continue;
-      const tiers = [
-        { url: ep.videoUrlFhd, quality: '1080p' },
-        { url: ep.videoUrl, quality: '720p' },
-        { url: ep.videoUrlSd, quality: '480p' },
-      ];
-      for (const t of tiers) {
-        if (!t.url || !/^https?:\/\//.test(t.url) || seen.has(t.url)) continue;
-        if ((perAudio[audio] = (perAudio[audio] || 0) + 1) > 2) break;
-        seen.add(t.url);
-        streams.push({ title: audio, url: t.url, quality: t.quality });
-        break; // melhor tier por episódio/áudio
-      }
+      // Tiers são só candidatos: o nome do campo não rotula nada
+      // (v0.9.112). URL repetida entre cids/áudios entra uma vez.
+      const urls = [ep.videoUrlFhd, ep.videoUrl, ep.videoUrlSd]
+        .filter((u) => u && /^https?:\/\//.test(u) && !seen.has(u));
+      if (!urls.length) continue;
+      if ((perAudio[audio] = (perAudio[audio] || 0) + 1) > 2) continue;
+      for (const u of urls) seen.add(u);
+      candidates.push({ title: audio, urls });
     }
   }
-  return streams;
+  // Probes em paralelo (teto 2 por áudio): o job do provider é 10 s
+  // e o host de mídia pode ser lento no primeiro Range.
+  return Promise.all(candidates.map(async (c) => {
+    const picked = await pickTier(c.urls);
+    return { title: c.title, url: picked.url, quality: picked.quality };
+  }));
 }
 
 module.exports = { getStreams };

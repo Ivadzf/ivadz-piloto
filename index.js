@@ -583,7 +583,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.113',
+  version: '0.9.114',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -2161,7 +2161,12 @@ function buildAddon() {
       name: (channel && channel.name) || mcSlug, lines: [], now: null,
     };
     const validated = await Promise.all(play.lines.map(validateTvLine));
-    const usable = validated.filter(Boolean);
+    const seenLineUrls = new Set();
+    const usable = validated.filter((line) => {
+      if (!line || seenLineUrls.has(line.url)) return false;
+      seenLineUrls.add(line.url);
+      return true;
+    });
     if (mcUrl) {
       // Alternativa premium (v0.9.71): playlist validada na
       // resolucao; .txt ganha sufixo #video.m3u8 p/ o player

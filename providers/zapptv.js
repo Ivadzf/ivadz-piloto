@@ -47,11 +47,17 @@ const AES_KEY = Buffer.from('Vk7_GSV5qrMlB^dC');
 const APP_ID = 'f5a8c0603d1f4441a24f81bd1e62c0fa';
 
 // Identidade guest do processo (não persiste, não é de usuário).
-const DEVICE_ID = crypto.randomBytes(8).toString('hex');
-const UUID = crypto.createHash('md5').update(crypto.randomUUID() + Date.now()).digest('hex');
+// v0.9.114: identidade/token renováveis — sessão guest velha no
+// servidor degradou sem erro de auth (2026-12-24): VOD voltou
+// preview>0 (descartado) e todo canal ao vivo voltou a MESMA
+// URL de loop demo. Renovação por idade + detecção abaixo.
+let DEVICE_ID = crypto.randomBytes(8).toString('hex');
+let UUID = crypto.createHash('md5').update(crypto.randomUUID() + Date.now()).digest('hex');
 let token = '';
 let guestId = '';
+let tokenAt = 0;
 let loginPromise = null;
+const TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
 
 // ---- protobuf genérico (wire-format) ----
 function readVarint(buf, i) {
@@ -149,10 +155,16 @@ async function apiRaw(path) {
   throw lastError || new Error('ZappTV sem host');
 }
 
-async function ensureLogin() {
-  if (token) return;
+async function ensureLogin(force = false) {
+  if (token && !force && Date.now() - tokenAt < TOKEN_TTL_MS) return;
   if (!loginPromise) {
     loginPromise = (async () => {
+      if (force || (token && Date.now() - tokenAt >= TOKEN_TTL_MS)) {
+        // Sessão nova de verdade: identidade nova, não só token.
+        DEVICE_ID = crypto.randomBytes(8).toString('hex');
+        UUID = crypto.createHash('md5').update(crypto.randomUUID() + Date.now()).digest('hex');
+        token = ''; guestId = '';
+      }
       const env = await apiRaw('guest/login');
       if (env.code !== 200 || !env.plain) throw new Error('ZappTV guest/login code ' + env.code);
       const data = parseWire(env.plain);
@@ -160,6 +172,7 @@ async function ensureLogin() {
       const user = subs(data, 5)[0];
       guestId = user ? str(user, 10) : '';
       if (!token) throw new Error('ZappTV guest/login sem token');
+      tokenAt = Date.now();
     })().finally(() => { loginPromise = null; });
   }
   await loginPromise;
@@ -171,8 +184,7 @@ async function api(path) {
   await ensureLogin();
   let env = await apiRaw(path);
   if (env.code !== 200 && /token|login|auth|guest/i.test(env.message || '')) {
-    token = ''; guestId = '';
-    await ensureLogin();
+    await ensureLogin(true);
     env = await apiRaw(path);
   }
   if (env.code !== 200) throw new Error('ZappTV ' + path.split('?')[0] + ' code ' + env.code);
@@ -251,11 +263,17 @@ async function episodeResId(resid, episode) {
   return '';
 }
 
-async function playback(resid, epId, audioLang) {
+async function playback(resid, epId, audioLang, retried = false) {
   const path = 'video/playback/v5?id=' + encodeURIComponent(resid) +
     '&epId=' + encodeURIComponent(epId || '') +
     '&resume=false&audioLang=' + encodeURIComponent(audioLang || '');
   const data = await api(path);
+  // v0.9.114: preview>0 pode ser sessão guest degradada, não
+  // título pago — renova a sessão e tenta 1x antes de descartar.
+  if (num(data, 9) > 0 && !retried) {
+    await ensureLogin(true);
+    return playback(resid, epId, audioLang, true);
+  }
   return {
     preview: num(data, 9),
     streams: subs(data, 6).map((s) => ({
@@ -453,16 +471,40 @@ function programOf(fields) {
 
 // Erro de código/rede LANÇA (api()); canal sem linhas volta com
 // lines: [] — quem chama decide (lista vazia limpa, sem 500).
-async function getLivePlayback(channelId) {
+// v0.9.114: sessão guest degradada devolve a MESMA URL de loop
+// demo p/ todo canal (provado 2026-12-24: Band/Globo/afiliadas
+// com URL idêntica no addon; upstream direto, sessão nova,
+// devolve URL distinta por canal). Mesma URL p/ canal diferente
+// = suspeita: renova a sessão e tenta 1x; persistindo, a URL é
+// marcada demo e descartada (multicanais cobre; loop rotulado
+// como canal é cartão mentiroso).
+const liveUrlOwner = new Map(); // url -> channelId
+const demoLiveUrls = new Set();
+async function getLivePlayback(channelId, retried = false) {
   const data = await api('live/playback?id=' + encodeURIComponent('live:' + channelId));
+  const lines = subs(data, 4).map((l) => ({
+    url: str(l, 1), quality: str(l, 3), label: str(l, 4),
+  })).filter((l) => l.url);
+  const collision = lines.find((l) => {
+    const owner = liveUrlOwner.get(l.url);
+    return owner && owner !== String(channelId);
+  });
+  if (collision && !retried) {
+    await ensureLogin(true);
+    return getLivePlayback(channelId, true);
+  }
+  if (collision) demoLiveUrls.add(collision.url);
+  const usable = lines.filter((l) => !demoLiveUrls.has(l.url));
+  for (const l of usable) {
+    if (liveUrlOwner.size > 2000) liveUrlOwner.clear();
+    liveUrlOwner.set(l.url, String(channelId));
+  }
   return {
     id: String(channelId),
     name: str(data, 2),
     logo: str(data, 3),
     number: num(data, 8),
-    lines: subs(data, 4).map((l) => ({
-      url: str(l, 1), quality: str(l, 3), label: str(l, 4),
-    })).filter((l) => l.url),
+    lines: usable,
     now: programOf(subs(data, 6)[0]),
   };
 }

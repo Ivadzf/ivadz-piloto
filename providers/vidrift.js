@@ -211,54 +211,90 @@ function http2GetText(path, referer) {
   });
 }
 
-// Stream do /api/source utilizável: URL https, nome PT/English/
-// Multi/sem nome (idioma único estranho tipo Hindi fora), master
-// ou variante vivo (#EXTM3U). Qualidade: RESOLUTION do master ou
-// maxRes declarado pela API; sem prova, sem rótulo.
-async function sourceFallback(html, embedUrl, isTv, tmdbId, s, e) {
-  if (Date.now() < sourceBreakerUntil) return null;
+// v0.9.118 (2026-12-26, ideia Davi): um cartão por resultado/
+// servidor retornado, sem cascata escondida escolher um só — o
+// VidRift erra resultado mesmo com TMDB id e o fallback pode vir
+// errado; com todos os cartões o usuário pula pro próximo.
+// Servidores da cascata do player (orion vai pelo embed, abaixo):
+// titan/atlas/lyra/iarch em paralelo via /api/source. Stream
+// utilizável: URL https, nome PT/English/Multi/sem nome (idioma
+// único estranho tipo Hindi fora), master/variante vivo
+// (#EXTM3U). Qualidade: maior RESOLUTION do master ou maxRes
+// declarado; sem prova, sem rótulo. Teto 2 streams/servidor.
+const SOURCE_PROVIDERS = ['titan', 'atlas', 'lyra', 'iarch'];
+async function sourceCards(html, embedUrl, isTv, tmdbId, s, e) {
+  if (Date.now() < sourceBreakerUntil) return [];
   const token = jsonField(html, 'playbackToken');
-  if (!token) return null;
+  if (!token) return [];
   const srcPath = isTv
     ? '/api/source/tv/' + tmdbId + '/' + s + '/' + e
     : '/api/source/movie/' + tmdbId;
-  for (const provider of ['titan', 'atlas']) {
+  const perProvider = await Promise.all(SOURCE_PROVIDERS.map(async (provider) => {
     const path = srcPath + '?token=' + encodeURIComponent(token) +
       '&provider=' + provider + '&parent=';
     const res = await http2GetText(path, embedUrl);
-    if (!res) continue;
+    if (!res) return [];
     if (res.status === 403) {
       sourceBreakerUntil = Date.now() + SOURCE_BREAKER_MS;
       console.error('[VidRift] 403 no /api/source: breaker 10 min');
-      return null;
+      return [];
     }
-    if (res.status !== 200) continue;
+    if (res.status !== 200) return [];
     let data;
-    try { data = JSON.parse(res.text); } catch (_) { continue; }
-    if (!data || !data.success || !Array.isArray(data.streams)) continue;
+    try { data = JSON.parse(res.text); } catch (_) { return []; }
+    if (!data || !data.success || !Array.isArray(data.streams)) return [];
     const candidates = data.streams.filter((st) => {
       if (!st || !st.url || !String(st.url).startsWith('https://')) return false;
       const name = String(st.name || '');
       return !name || /multi|english|portuguese|portugu[eê]s/i.test(name);
-    });
-    for (const st of candidates.slice(0, 3)) {
+    }).slice(0, 2);
+    const cards = await Promise.all(candidates.map(async (st) => {
       const masterText = await fetchMaster(st.url);
-      if (!masterText) continue;
+      if (!masterText) return null;
       const parsed = parseMaster(masterText);
-      const quality = parsed.quality ||
-        (Number(data.maxRes) >= 144 ? Number(data.maxRes) + 'p' : '');
       return {
         url: st.url,
         parsed,
-        quality,
+        quality: parsed.quality ||
+          (Number(data.maxRes) >= 144 ? Number(data.maxRes) + 'p' : ''),
         ptAudio: isPtName(st.name),
-        via: provider + '/' + (data.provider || provider),
+        via: provider,
       };
-    }
-  }
-  return null;
+    }));
+    return cards.filter(Boolean);
+  }));
+  return perProvider.flat();
 }
 
+// bigbang do embed: master principal e fallback, cada um vira
+// cartão se vivo e URL distinta (v0.9.118).
+async function bigbangCards(html) {
+  const urls = [jsonField(html, 'bigbangUrl'), jsonField(html, 'bigbangFallback')]
+    .filter((u) => u && u.startsWith('https://'));
+  const cards = await Promise.all([...new Set(urls)].map(async (url) => {
+    const masterText = await fetchMaster(url);
+    if (!masterText) return null;
+    const parsed = parseMaster(masterText);
+    return { url, parsed, quality: parsed.quality || '', ptAudio: false, via: 'bigbang' };
+  }));
+  return cards.filter(Boolean);
+}
+
+// URLs extras do embedMeta (evion/vexon/selfhost): vazias nos
+// controles de 2026-12-26, mas se vierem preenchidas e vivas
+// viram cartão também (v0.9.118).
+async function embedExtraCards(html) {
+  const urls = ['evionUrl', 'vexonUrl', 'selfhostUrl']
+    .map((f) => jsonField(html, f))
+    .filter((u) => u && u.startsWith('https://'));
+  const cards = await Promise.all([...new Set(urls)].map(async (url) => {
+    const masterText = await fetchMaster(url);
+    if (!masterText) return null;
+    const parsed = parseMaster(masterText);
+    return { url, parsed, quality: parsed.quality || '', ptAudio: false, via: 'embed' };
+  }));
+  return cards.filter(Boolean);
+}
 
 // v0.9.117 (2026-12-26, go Davi): Orion voltou — orionStreams[]
 // no embedMeta, master /api/orion/<hash>/master.m3u8 no proprio
@@ -371,60 +407,50 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   }
   if (res.status !== 200) throw new Error('VidRift embed HTTP ' + res.status);
   const html = res.text;
-  const masterUrl = jsonField(html, 'bigbangUrl');
-  let masterText = null;
-  let usedUrl = '';
-  let parsed = null;
-  let qualityOverride = '';
-  let ptAudioName = false;
-  if (masterUrl && masterUrl.startsWith('https://')) {
-    masterText = await fetchMaster(masterUrl);
-    usedUrl = masterUrl;
-    if (!masterText) {
-      const fallback = jsonField(html, 'bigbangFallback');
-      if (fallback && fallback !== masterUrl) {
-        masterText = await fetchMaster(fallback);
-        usedUrl = fallback;
-      }
-    }
-  }
-  if (masterText) {
-    parsed = parseMaster(masterText);
-  } else {
-    // bigbang vazio/morto (v0.9.87): fonte real via /api/source.
-    const fb = await sourceFallback(html, embedUrl, isTv, tmdbId, s, e);
-    if (!fb) return orionCards(html, info);
-    usedUrl = fb.url;
-    parsed = fb.parsed;
-    qualityOverride = fb.quality;
-    ptAudioName = fb.ptAudio;
-    console.log('[VidRift] tmdb=' + tmdbId + ' via /api/source ' + fb.via);
-  }
 
-  // Legenda externa PT: valida candidatas em paralelo (BR
-  // primeiro na ordem), anexa até 2 válidas.
+  // v0.9.118: todos os resultados em paralelo — bigbang (+
+  // fallback), servidores /api/source, Orion e URLs extras do
+  // embed. Legenda externa PT valida junto (BR primeiro).
   const candidates = ptExternalSubs(html).slice(0, 3);
-  const validated = await Promise.all(
-    candidates.map(async (c) => (await validateSubtitle(c.url)) ? c : null));
+  const [bigbang, source, orion, extras, validated] = await Promise.all([
+    bigbangCards(html),
+    sourceCards(html, embedUrl, isTv, tmdbId, s, e),
+    orionCards(html, info),
+    embedExtraCards(html),
+    Promise.all(candidates.map(async (c) =>
+      (await validateSubtitle(c.url)) ? c : null)),
+  ]);
   const validSubs = validated.filter(Boolean)
     .slice(0, 2).map((c) => ({ url: c.url, lang: 'pt' }));
-  let label = audioLabel(parsed, validSubs.length > 0, info && info.originalLanguage);
-  if (ptAudioName && label !== 'dual') {
-    label = (info && info.originalLanguage) === 'pt' ? 'Original' : 'Dublado';
-  }
-  const quality = parsed.quality || qualityOverride || '';
-  console.log('[VidRift] tmdb=' + tmdbId + ' ' + label + ' ' +
-    (quality || '?') + (validSubs.length ? ' + legenda PT' : ''));
-  const orion = await orionCards(html, info);
-  return [{
-    name: 'VidRift',
-    title: label,
-    url: usedUrl,
-    quality,
-    headers: {},
-    ...(validSubs.length ? { subtitles: validSubs } : {}),
-  }, ...orion];
-}
 
+  const cards = [];
+  for (const r of [...bigbang, ...source, ...extras]) {
+    let label = audioLabel(r.parsed, validSubs.length > 0,
+      info && info.originalLanguage);
+    if (r.ptAudio && label !== 'dual') {
+      label = (info && info.originalLanguage) === 'pt' ? 'Original' : 'Dublado';
+    }
+    cards.push({
+      name: 'VidRift',
+      title: label,
+      url: r.url,
+      quality: r.quality || '',
+      headers: {},
+      ...(validSubs.length ? { subtitles: validSubs } : {}),
+      _via: r.via,
+    });
+  }
+  cards.push(...orion.map((c) => ({ ...c, _via: 'orion' })));
+
+  // Dedup URL idêntica + teto de cartões (ordenação global
+  // áudio/qualidade decide a posição; todos são Aventurina).
+  const seen = new Set();
+  const out = cards
+    .filter((c) => !seen.has(c.url) && seen.add(c.url))
+    .slice(0, 10);
+  console.log('[VidRift] tmdb=' + tmdbId + ' ' + out.length + ' cartões: ' +
+    out.map((c) => c._via + ' ' + c.title + ' ' + (c.quality || '?')).join(' | '));
+  return out.map(({ _via, ...c }) => c);
+}
 module.exports = { getStreams };
 module.exports._test = { jsonField, subtitleTracks, ptExternalSubs, jsonArrayBalanced, orionQuality };

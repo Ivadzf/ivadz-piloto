@@ -479,7 +479,7 @@ const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
 const usuarios = require('./lib/usuarios');
 const kcConfig = require('./lib/config');
-const { configureHTML } = require('./lib/configure');
+const { configureHTML, landingHTML } = require('./lib/configure');
 
 // v0.9.29: deadline real + teto de corpo nos fetches dos providers
 // (ver lib/fetchguard.js). Fora do contexto de job o fetch é o original.
@@ -583,7 +583,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.115',
+  version: '0.9.116',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -691,6 +691,26 @@ const DISABLED_PROVIDERS = new Set([
   // Codigo intacto — reativa tirando daqui.
   'Cinegratis',
 ]);
+// Estatisticas honestas do site (v0.9.116): sucesso recente por
+// provider (stream >0 nas ultimas 6 h) e canais da lista TV em
+// cache. So contadores agregados, sem nome de fonte no HTML.
+const siteStats = { providerOkAt: new Map(), canaisTv: 0 };
+function fontesStats() {
+  const ativos = new Set(ACTIVE_PROVIDER_NAMES.filter(
+    (n) => !DISABLED_PROVIDERS.has(n)));
+  ativos.add('CNVS'); ativos.add('Multicanais');
+  const corte = Date.now() - 6 * 60 * 60 * 1000;
+  let noAr = 0;
+  for (const n of ativos) {
+    if ((siteStats.providerOkAt.get(n) || 0) >= corte) noAr++;
+  }
+  return {
+    fontesNoAr: noAr, fontesTotal: ativos.size,
+    fontesMedidas: siteStats.providerOkAt.size > 0,
+    canaisTv: siteStats.canaisTv,
+    catalogos: MANIFEST.catalogs.length,
+  };
+}
 // v0.9.23: cache POR PROVIDER (substitui o cache compartilhado da base):
 // "<Provider>:<type>:<id>" -> { at, streams } (streams já normalizadas).
 // TTL por provider, conservador frente à vida do token/URL de cada um
@@ -1489,6 +1509,7 @@ function buildAddon() {
             '[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') +
             ': 0 streams em ' + (Date.now() - t0) + 'ms');
         }
+        if (arr.length) siteStats.providerOkAt.set(job.name, Date.now());
         const normalized = arr.map((st) => toStremioStream(st, job.name, imdbId, display)).filter(Boolean);
         if (!normalized.length && staleHit) {
           // Refresh voltou vazio: preserva stale ate o fim da
@@ -1950,6 +1971,7 @@ function buildAddon() {
           at: Date.now(), categories, channels,
           byId: new Map(channels.map((c) => [String(c.id), c])),
         };
+        siteStats.canaisTv = channels.length;
         console.log('[tv] lista atualizada: ' + channels.length + ' canais, ' +
           categories.length + ' categorias (multicanais: +' + mcNovos +
           ' novos, ' + mcFundidos + ' fundidos)');
@@ -1990,7 +2012,8 @@ function buildAddon() {
   });
 
   builder.defineCatalogHandler(async ({ type, id, extra }) => {
-    if (type !== 'tv' || (id !== 'kingcine-tv' && !TV_CATALOGOS[id])) return { metas: [] };
+    if (type !== 'tv' || (id !== 'kingcine-tv' &&
+        id !== 'kingcine-tv-estado' && !TV_CATALOGOS[id])) return { metas: [] };
     const cfgTv = currentConfig().tv;
     if (Array.isArray(cfgTv) && (!cfgTv.length ||
         (id !== 'kingcine-tv' &&
@@ -2006,6 +2029,15 @@ function buildAddon() {
         : (genre ? (TV_GENERO_INTERNO[genre] || [genre]) : null);
       if (internas) list = list.filter((c) =>
         c.categories.some((cat) => internas.includes(cat)));
+      if (id === 'kingcine-tv-estado') {
+        const uf = currentConfig().uf;
+        const nomeEstado = uf ? kcConfig.ESTADOS[uf] : null;
+        if (!nomeEstado) return { metas: [] };
+        const alvoNome = normalizeText(nomeEstado);
+        const alvoUf = new RegExp('\\b' + uf + '\\b', 'i');
+        list = list.filter((c) => normalizeText(c.name).includes(alvoNome) ||
+          alvoUf.test(c.name));
+      }
       if (search) {
         const q = normalizeText(search).trim();
         if (q) list = list.filter((c) => normalizeText(c.name).includes(q));
@@ -2293,76 +2325,6 @@ module.exports._test = {
 // por isso o servidor é montado aqui com Express + getRouter do SDK,
 // e a landing é servida antes do router (o manifest e as streams
 // continuam no router, sem mudança).
-function landingHTML(manifestUrl) {
-  const m = MANIFEST;
-  return '<!DOCTYPE html>\n' +
-    '<html lang="pt-BR">\n' +
-    '<head>\n' +
-    '<meta charset="utf-8">\n' +
-    '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
-    '<title>King Cine — Filmes e Séries Dublados para Stremio</title>\n' +
-    '<style>\n' +
-    '  * { box-sizing: border-box; }\n' +
-    '  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; ' +
-    'background: #141414; color: #f5f5f5; ' +
-    'font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; padding: 24px; }\n' +
-    '  .card { width: 100%; max-width: 520px; background: #1f1f1f; border: 1px solid #333; ' +
-    'border-radius: 24px; padding: 36px 28px; text-align: center; ' +
-    'box-shadow: 0 12px 48px rgba(0,0,0,.6); }\n' +
-    '  .logo { width: 120px; height: 120px; border-radius: 24px; }\n' +
-    '  h1 { margin: 18px 0 8px; font-size: 34px; letter-spacing: .5px; color: #f5c518; }\n' +
-    '  p.desc { margin: 0 0 24px; color: #ccc; font-size: 16px; line-height: 1.5; }\n' +
-    '  .box { background: #141414; border: 1px solid #333; border-radius: 14px; padding: 16px; text-align: left; }\n' +
-    '  .box label { display: block; font-size: 12px; font-weight: 700; letter-spacing: 1px; ' +
-    'color: #f5c518; margin-bottom: 8px; }\n' +
-    '  .row { display: flex; gap: 8px; }\n' +
-    '  .row input { flex: 1; min-width: 0; background: #262626; color: #eee; border: 1px solid #444; ' +
-    'border-radius: 8px; padding: 10px; font-size: 13px; }\n' +
-    '  .row button { background: #f5c518; color: #111; border: 0; border-radius: 8px; ' +
-    'padding: 10px 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }\n' +
-    '  .copied { display: none; margin-top: 8px; font-size: 13px; color: #7ee081; }\n' +
-    '  .install { display: block; margin-top: 20px; background: #f5a623; color: #111; ' +
-    'text-decoration: none; font-weight: 800; font-size: 18px; padding: 16px; border-radius: 999px; }\n' +
-    '  .configure { display: block; margin-top: 12px; background: #262626; color: #f5c518; ' +
-    'border: 1px solid #f5c518; text-decoration: none; font-weight: 800; font-size: 16px; ' +
-    'padding: 14px; border-radius: 999px; }\n' +
-    '  .configure-note { margin: 10px 0 0; color: #aaa; font-size: 13px; line-height: 1.45; }\n' +
-    '  .badges { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; ' +
-    'color: #ccc; font-size: 14px; }\n' +
-    '  .badges span::before { content: "✓ "; color: #f5c518; font-weight: 700; }\n' +
-    '</style>\n' +
-    '</head>\n' +
-    '<body>\n' +
-    '  <div class="card">\n' +
-    '    <img class="logo" src="/logo.png" alt="King Cine">\n' +
-    '    <h1>' + m.name + '</h1>\n' +
-    '    <p class="desc">' + m.description + '</p>\n' +
-    '    <div class="box">\n' +
-    '      <label>📦 LINK DO MANIFEST</label>\n' +
-    '      <div class="row">\n' +
-    '        <input id="manifestUrl" type="text" readonly value="' + manifestUrl + '">\n' +
-    '        <button type="button" onclick="copyManifest()">Copiar</button>\n' +
-    '      </div>\n' +
-    '      <div class="copied" id="copied">Link copiado!</div>\n' +
-    '    </div>\n' +
-    '    <a class="install" href="stremio://' + manifestUrl.replace(/^https?:\/\//, '') + '">👑 Instalar no Stremio</a>\n' +
-    '    <a class="configure" href="/configure">⚙️ Personalizar instalação</a>\n' +
-    '    <p class="configure-note">Escolha qualidade, idioma, TV ao vivo e catálogos antes de instalar.</p>\n' +
-    '    <div class="badges"><span>Filmes Dublados</span><span>Séries Dubladas</span><span>Alta Qualidade</span></div>\n' +
-    '  </div>\n' +
-    '  <script>\n' +
-    '    function copyManifest() {\n' +
-    '      var input = document.getElementById("manifestUrl");\n' +
-    '      var done = function () { document.getElementById("copied").style.display = "block"; };\n' +
-    '      if (navigator.clipboard && navigator.clipboard.writeText) {\n' +
-    '        navigator.clipboard.writeText(input.value).then(done, function () { input.select(); document.execCommand("copy"); done(); });\n' +
-    '      } else { input.select(); document.execCommand("copy"); done(); }\n' +
-    '    }\n' +
-    '  </script>\n' +
-    '</body>\n' +
-    '</html>\n';
-}
-
 if (require.main === module) {
   const port = Number(process.env.PORT) || 7000;
   const builder = buildAddon();
@@ -2433,12 +2395,11 @@ if (require.main === module) {
   // Landing antes do router do SDK: "/" e "/configure" servem a página;
   // o manifest e as streams continuam no router, sem mudança.
   const serveLanding = (req, res) => {
-    // Manifest do host atual: https no deploy público (Render/BeamUp
-    // terminam o TLS), http só no localhost de desenvolvimento.
     const { host, proto } = hostProto(req);
-    return serveStatic(req, res, 'landing|' + proto + '|' + host,
-      'text/html; charset=utf-8',
-      () => landingHTML(proto + '://' + host + '/manifest.json'));
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    return res.end(landingHTML(proto + '://' + host + '/manifest.json',
+      MANIFEST.version, fontesStats()));
   };
 
   app.get('/', serveLanding);
@@ -2449,13 +2410,12 @@ if (require.main === module) {
     // /<config>/configure (v0.9.106): mesma pagina ja com as
     // escolhas da URL marcadas; invalido = padrao.
     const cfg = currentConfig();
-    return serveStatic(req, res,
-      'configure|' + proto + '|' + host + '|' + cfg.key,
-      'text/html; charset=utf-8',
-      () => configureHTML(proto + '://' + host,
-        Object.entries(TV_CATALOGOS).map(([id, { rotulo }]) => ({
-          slug: id.replace(/^kingcine-tv-/, ''), rotulo,
-        })), MANIFEST.version, cfg));
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    return res.end(configureHTML(proto + '://' + host,
+      Object.entries(TV_CATALOGOS).map(([id, { rotulo }]) => ({
+        slug: id.replace(/^kingcine-tv-/, ''), rotulo,
+      })), MANIFEST.version, cfg, kcConfig.ESTADOS, fontesStats()));
   });
   // Logo do próprio addon (v0.9.37): antes o manifest apontava pro
   // raw do GitHub, expondo o repositório. Arquivo local, cache longo.

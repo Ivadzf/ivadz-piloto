@@ -165,8 +165,8 @@ async function fetchMaster(url) {
 // playbackToken do embedMeta>&provider=<orion|vela|titan|atlas|
 // lyra> — o player novo chama isso. Cloudflare barra /api/* p/
 // https puro e fetch (403), mas HTTP/2 passa (provado na VPS:
-// titan/vela 200, stream hscow 720p m3u8 vivo). Cascata curta
-// titan -> vela (vela cai p/ atlas sozinho); orion/lyra com
+// titan/vela 200, stream hscow 720p m3u8 vivo). Cascata curta titan -> atlas (v0.9.117: vela 502 em tudo,
+// atlas vivo 720p — VIDRIFT-ORION-2026-12-26.md); lyra com
 // master morto ou 502 nos controles, fora. Rate-sensitive:
 // 403 no source = breaker 10 min, sem martelar.
 let sourceBreakerUntil = 0;
@@ -222,7 +222,7 @@ async function sourceFallback(html, embedUrl, isTv, tmdbId, s, e) {
   const srcPath = isTv
     ? '/api/source/tv/' + tmdbId + '/' + s + '/' + e
     : '/api/source/movie/' + tmdbId;
-  for (const provider of ['titan', 'vela']) {
+  for (const provider of ['titan', 'atlas']) {
     const path = srcPath + '?token=' + encodeURIComponent(token) +
       '&provider=' + provider + '&parent=';
     const res = await http2GetText(path, embedUrl);
@@ -257,6 +257,100 @@ async function sourceFallback(html, embedUrl, isTv, tmdbId, s, e) {
     }
   }
   return null;
+}
+
+
+// v0.9.117 (2026-12-26, go Davi): Orion voltou — orionStreams[]
+// no embedMeta, master /api/orion/<hash>/master.m3u8 no proprio
+// embed, rungs ate 3840 (4K HEVC), master/variante exigem
+// Referer raiz, segmentos abertos. Cobertura parcial (1/12 da
+// amostra recente). Cartao extra honesto: qualidade pelos
+// rungs, Original salvo PT provado em orionDubs (Dublado/Dual)
+// ou legenda PT no subtitleListUrl (Legendado); legenda EN
+// anexada como English. Play celular decide o Referer-gate.
+function jsonArrayBalanced(html, field) {
+  const key = '"' + field + '":';
+  const i = html.indexOf(key);
+  if (i < 0) return [];
+  let j = i + key.length;
+  while (j < html.length && html[j] !== '[') {
+    if (!/\s/.test(html[j])) return [];
+    j++;
+  }
+  let depth = 0, inStr = false, esc = false;
+  for (let k = j; k < html.length; k++) {
+    const c = html[k];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === '\\') esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === '[') depth++;
+    else if (c === ']' && --depth === 0) {
+      try {
+        const arr = JSON.parse(html.slice(j, k + 1));
+        return Array.isArray(arr) ? arr : [];
+      } catch (_) { return []; }
+    }
+  }
+  return [];
+}
+
+function orionQuality(rungs) {
+  let w = 0;
+  for (const r of rungs || []) w = Math.max(w, Number(r && r.width) || 0);
+  if (w >= 3000) return '2160p';
+  if (w >= 2300) return '1440p';
+  if (w >= 1700) return '1080p';
+  if (w >= 1100) return '720p';
+  if (w >= 700) return '480p';
+  return w >= 400 ? '360p' : '';
+}
+
+async function orionCards(html, info) {
+  const streams = jsonArrayBalanced(html, 'orionStreams')
+    .filter((st) => st && st.url && String(st.url).startsWith('/api/orion/'))
+    .slice(0, 2);
+  if (!streams.length) return [];
+  const dubs = jsonArrayBalanced(html, 'orionDubs').map(String);
+  const ptDub = dubs.some((d) => isPtName(d) || /^pt/i.test(d));
+  const cards = [];
+  for (const st of streams) {
+    let subs = [];
+    if (st.subtitleListUrl) {
+      try {
+        const res = await httpsGetText(BASE + st.subtitleListUrl,
+          { Referer: BASE + '/' }, 64 * 1024, 5000);
+        const data = res.status === 200 ? JSON.parse(res.text) : null;
+        subs = ((data && data.tracks) || [])
+          .filter((t) => t && t.url &&
+            (isPtLang(t.lang) || isPtLang(t.code) || isPtName(t.label) ||
+             /^en/i.test(String(t.lang || t.code || ''))))
+          .slice(0, 2)
+          .map((t) => ({
+            url: String(t.url).startsWith('http') ? String(t.url) : BASE + t.url,
+            lang: (isPtLang(t.lang) || isPtLang(t.code) || isPtName(t.label)) ? 'pt' : 'en',
+          }));
+      } catch (_) { subs = []; }
+    }
+    const ptSub = subs.some((x) => x.lang === 'pt');
+    const origLang = info && info.originalLanguage;
+    const label = ptDub
+      ? (dubs.length > 1 || origLang !== 'pt' ? 'dual' : 'Original')
+      : ptSub ? 'Legendado' : 'Original';
+    cards.push({
+      name: 'VidRift',
+      title: label,
+      url: BASE + st.url,
+      quality: orionQuality(st.rungs),
+      headers: { Referer: BASE + '/', 'User-Agent': UA },
+      ...(subs.length ? { subtitles: subs } : {}),
+    });
+  }
+  console.log('[VidRift] Orion ' + cards.map((c) => c.title + ' ' + (c.quality || '?')).join(' | '));
+  return cards;
 }
 
 async function getStreams(tmdbId, mediaType, season, episode, info) {
@@ -299,7 +393,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   } else {
     // bigbang vazio/morto (v0.9.87): fonte real via /api/source.
     const fb = await sourceFallback(html, embedUrl, isTv, tmdbId, s, e);
-    if (!fb) return [];
+    if (!fb) return orionCards(html, info);
     usedUrl = fb.url;
     parsed = fb.parsed;
     qualityOverride = fb.quality;
@@ -321,6 +415,7 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   const quality = parsed.quality || qualityOverride || '';
   console.log('[VidRift] tmdb=' + tmdbId + ' ' + label + ' ' +
     (quality || '?') + (validSubs.length ? ' + legenda PT' : ''));
+  const orion = await orionCards(html, info);
   return [{
     name: 'VidRift',
     title: label,
@@ -328,8 +423,8 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     quality,
     headers: {},
     ...(validSubs.length ? { subtitles: validSubs } : {}),
-  }];
+  }, ...orion];
 }
 
 module.exports = { getStreams };
-module.exports._test = { jsonField, subtitleTracks, ptExternalSubs };
+module.exports._test = { jsonField, subtitleTracks, ptExternalSubs, jsonArrayBalanced, orionQuality };

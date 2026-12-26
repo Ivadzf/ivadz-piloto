@@ -284,14 +284,17 @@ async function bigbangCards(html) {
 // controles de 2026-12-26, mas se vierem preenchidas e vivas
 // viram cartão também (v0.9.118).
 async function embedExtraCards(html) {
-  const urls = ['evionUrl', 'vexonUrl', 'selfhostUrl']
-    .map((f) => jsonField(html, f))
-    .filter((u) => u && u.startsWith('https://'));
-  const cards = await Promise.all([...new Set(urls)].map(async (url) => {
+  const fields = ['evionUrl', 'vexonUrl', 'selfhostUrl']
+    .map((f) => ({ f, url: jsonField(html, f) }))
+    .filter((x) => x.url && x.url.startsWith('https://'));
+  const seenU = new Set();
+  const cards = await Promise.all(fields
+    .filter((x) => !seenU.has(x.url) && seenU.add(x.url))
+    .map(async ({ f, url }) => {
     const masterText = await fetchMaster(url);
     if (!masterText) return null;
     const parsed = parseMaster(masterText);
-    return { url, parsed, quality: parsed.quality || '', ptAudio: false, via: 'embed' };
+    return { url, parsed, quality: parsed.quality || '', ptAudio: false, via: f.replace(/Url$/,'') };
   }));
   return cards.filter(Boolean);
 }
@@ -378,6 +381,7 @@ async function orionCards(html, info) {
       : ptSub ? 'Legendado' : 'Original';
     cards.push({
       name: 'VidRift',
+      serverName: 'Orion',
       title: label,
       url: BASE + st.url,
       quality: orionQuality(st.rungs),
@@ -432,6 +436,8 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
     }
     cards.push({
       name: 'VidRift',
+      serverName: r.via === 'bigbang' ? 'BigBang'
+        : r.via.charAt(0).toUpperCase() + r.via.slice(1),
       title: label,
       url: r.url,
       quality: r.quality || '',
@@ -443,7 +449,8 @@ async function getStreams(tmdbId, mediaType, season, episode, info) {
   cards.push(...orion.map((c) => ({ ...c, _via: 'orion' })));
 
   // Dedup URL idêntica + teto de cartões (ordenação global
-  // áudio/qualidade decide a posição; todos são Aventurina).
+  // áudio/qualidade decide a posição; cartao mostra
+  // "Aventurina · <Servidor>" v0.9.119 go Davi).
   const seen = new Set();
   const out = cards
     .filter((c) => !seen.has(c.url) && seen.add(c.url))

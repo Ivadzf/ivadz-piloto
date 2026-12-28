@@ -364,33 +364,37 @@ async function getStreamsInner(tmdbId, mediaType, season, episode, info) {
   // (romaji completo antes de "Demon Slayer").
   const queries = variants.slice().sort((a, b) => b.length - a.length).slice(0, 6);
 
-  let picked = null;
+  // Nao para na primeira busca casavel: alt longo pode casar
+  // entrada de arco cuja midia falha; tenta as proximas queries
+  // ate render stream (busca/pagina em cache, repeticao barata).
+  let out = [];
   for (const q of queries) {
     const cards = await search(q);
     if (cards == null) return [];
-    const p = pickCandidates(cards, variants, season);
-    if (p.chosen.length || p.arcs.length) { picked = p; break; }
+    const picked = pickCandidates(cards, variants, season);
+    if (!picked.chosen.length && !picked.arcs.length) {
+      if (Date.now() < breakerUntil) return [];
+      continue;
+    }
+    const byAudio = new Map();
+    for (const c of picked.chosen) {
+      if (!byAudio.has(c.audio)) byAudio.set(c.audio, c);
+    }
+    if (!picked.chosen.length && picked.arcs.length) {
+      for (const audio of ['Legendado', 'Dublado']) {
+        const card = await pickArc(picked.arcs, season, audio);
+        if (card) byAudio.set(audio, card);
+      }
+    }
+    if (!byAudio.size) continue;
+    const settled = await Promise.allSettled(
+      [...byAudio.values()].map((card) => streamFor(card, episode)));
+    out = settled
+      .filter((x) => x.status === 'fulfilled' && x.value)
+      .map((x) => x.value);
+    if (out.length) break;
     if (Date.now() < breakerUntil) return [];
   }
-  if (!picked) return [];
-
-  const byAudio = new Map();
-  for (const c of picked.chosen) {
-    if (!byAudio.has(c.audio)) byAudio.set(c.audio, c);
-  }
-  if (!picked.chosen.length && picked.arcs.length) {
-    for (const audio of ['Legendado', 'Dublado']) {
-      const card = await pickArc(picked.arcs, season, audio);
-      if (card) byAudio.set(audio, card);
-    }
-  }
-  if (!byAudio.size) return [];
-
-  const settled = await Promise.allSettled(
-    [...byAudio.values()].map((card) => streamFor(card, episode)));
-  const out = settled
-    .filter((s) => s.status === 'fulfilled' && s.value)
-    .map((s) => s.value);
   if (out.length) {
     console.log('[AnimesDigital] S' + season + 'E' + episode + ' tmdb=' + tmdbId +
       ' ' + out.map((s) => s.title + ' ' + (s.quality || '?')).join(', '));

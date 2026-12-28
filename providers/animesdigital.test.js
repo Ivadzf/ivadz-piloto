@@ -27,6 +27,11 @@ const arcVariants = titleVariants(
   { title: 'Demon Slayer: Kimetsu no Yaiba' },
   ['Kimetsu no Yaiba', 'Kimetsu no Yaiba: Yuukaku-hen']);
 assert.ok(!arcVariants.includes('kimetsu no yaiba yuukaku hen'));
+const frierenVariants = titleVariants(
+  { title: 'Frieren e a Jornada para o Além' },
+  ['Sousou no Frieren', "Frieren: Beyond Journey's End"]);
+assert.ok(frierenVariants.includes('sousou no frieren'));
+assert.ok(!frierenVariants.includes('beyond journey s end'));
 
 // S1: exata legendada + dublada, filme fora.
 let p = pickCandidates(cards, variants, 1);

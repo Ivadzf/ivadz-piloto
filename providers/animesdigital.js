@@ -123,7 +123,10 @@ async function altTitles(tmdbId) {
 
 function titleVariants(info, alts) {
   const out = new Set();
-  for (const t of [info && info.originalTitle, info && info.title, ...(alts || [])]) {
+  // Partes de ":" so do titulo principal ("Demon Slayer: Kimetsu
+  // no Yaiba" -> romaji). Alt com ":" e arco/temporada; a parte
+  // depois dos dois-pontos ("Yuukaku-hen") polui o matching.
+  for (const t of [info && info.originalTitle, info && info.title]) {
     const s = String(t || '').trim();
     if (!s || !norm(s)) continue;
     out.add(norm(s));
@@ -132,13 +135,17 @@ function titleVariants(info, alts) {
       out.add(norm(s.split(':').slice(1).join(':')));
     }
   }
+  for (const t of alts || []) {
+    const s = String(t || '').trim();
+    if (s && norm(s)) out.add(norm(s));
+  }
   out.delete('');
-  // Titulo alternativo de arco/temporada ("Kimetsu no Yaiba:
-  // Yuukaku-hen") contem a variante base: fora, senao casa como
-  // entrada exata da S1. Ficam so as variantes minimas.
+  // Alt de arco ("Kimetsu no Yaiba: Yuukaku-hen") comeca com a
+  // variante base: fora, senao casa como entrada exata da S1.
+  // Sem regra de sufixo: "sousou no frieren" termina em "frieren"
+  // e e justamente a variante que casa.
   const all = [...out];
-  return all.filter((v) => !all.some((u) => u !== v &&
-    (v.startsWith(u + ' ') || v.endsWith(' ' + u))));
+  return all.filter((v) => !all.some((u) => u !== v && v.startsWith(u + ' ')));
 }
 
 function parseSearch(html) {
@@ -362,7 +369,9 @@ async function getStreamsInner(tmdbId, mediaType, season, episode, info) {
   // So variantes minimas como query (alt cru de arco busca a
   // entrada errada e gasta o teto de buscas); mais longa primeiro
   // (romaji completo antes de "Demon Slayer").
-  const queries = variants.slice().sort((a, b) => b.length - a.length).slice(0, 6);
+  const queries = variants.slice().sort((a, b) =>
+    ((/ no /.test(b) ? 1 : 0) - (/ no /.test(a) ? 1 : 0)) ||
+    (b.length - a.length)).slice(0, 8);
 
   // Nao para na primeira busca casavel: alt longo pode casar
   // entrada de arco cuja midia falha; tenta as proximas queries

@@ -474,6 +474,7 @@ const punkflix = require('./providers/punkflix');
 const vidbolt = require('./providers/vidbolt');
 const netcine = require('./providers/netcine');
 const animefire = require('./providers/animefire');
+const animesdigital = require('./providers/animesdigital');
 const { proxyRouter, setPublicBaseUrl } = require('./lib/proxy');
 const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
@@ -583,7 +584,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.120',
+  version: '0.9.121',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -657,6 +658,7 @@ const PROVIDER_TIMEOUT_OVERRIDES_MS = {
   Anikoto: 16000,
   Netcine: 20000, // busca+ficha+player em cadeia, paginas grandes
   AnimeFire: 14000, // busca+detalhe+episodio+master em cadeia (cache 1h/6h)
+  AnimesDigital: 20000, // busca+ficha+episodio+player+playlist em cadeia, site lento
 };
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
 // Providers desativados NESTE host: v0.9.74 reativou no IP BR da
@@ -782,6 +784,8 @@ const PROVIDER_TTL_MS = {
   Netcine: 5 * MIN,
   // AnimeFire: URL identica entre resolves (sem token), geo BR.
   AnimeFire: 180 * MIN,
+  // AnimesDigital: HLS caminho estavel sem token, Referer raiz.
+  AnimesDigital: 180 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
@@ -789,7 +793,7 @@ const EMPTY_TTL_MS = 15 * MIN; // v0.9.57: era 5 (banda)
 // Kairou vazio e quase sempre transiente (extract lento/timeout/
 // cached_miss, logs 2026-12-21): cachear 15 min escondia o Bronze
 // dos controles mesmo com a fonte viva. Vazio dele = 2 min.
-const PROVIDER_EMPTY_TTL_MS = { Kairou: 2 * MIN };
+const PROVIDER_EMPTY_TTL_MS = { Kairou: 2 * MIN, AnimesDigital: 2 * MIN };
 // Erro/timeout cacheia vazio por 2 min (v0.9.57): fonte quebrada
 // (502/429/timeout) nao repete busca+paginas a cada lista de
 // outro usuario; transitorio se recupera em 2 min.
@@ -858,6 +862,8 @@ const ACTIVE_PROVIDER_NAMES = [
   'Netcine',
   // v0.9.109: AnimeFire (anime dub/leg PT, HLS direto geo BR)
   'AnimeFire',
+  // v0.9.121: AnimesDigital (anime dub/leg PT, HLS Referer raiz)
+  'AnimesDigital',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
 // DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria
@@ -891,7 +897,7 @@ function applicableProviderNames(type, originalLanguage) {
     if (!lang || asian.includes(lang)) names.push('Seudorama', 'DoramaOnline', 'Homura');
     if (lang === 'ja') names.push('AnimesOnline', 'Otakulogia', 'Animy');
     if (!lang || lang === 'pt' || lang === 'es') names.push('NovelasFlix');
-    if (!lang || lang === 'ja') names.push('BetterAnime', 'AnimesFHD', 'SuperAnimes', 'AniBunker', 'Anikoto', 'AnimeFire');
+    if (!lang || lang === 'ja') names.push('BetterAnime', 'AnimesFHD', 'SuperAnimes', 'AniBunker', 'Anikoto', 'AnimeFire', 'AnimesDigital');
   }
   return names.filter((name) => !DISABLED_PROVIDERS.has(name));
 }
@@ -1745,6 +1751,9 @@ function buildAddon() {
       // AnimeFire (v0.9.109): anime dub/leg PT, HLS direto sem
       // Referer, geo BR (VPS resolve, fora do BR 403 no play).
       { name: 'AnimeFire', fresh: true, run: gate(['ja'], () => animefire.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
+      // AnimesDigital (v0.9.121): anime dub/leg PT, HLS Referer
+      // raiz (padrao Apatita), qualidade medida SPS/RESOLUTION.
+      { name: 'AnimesDigital', fresh: true, run: gate(['ja'], () => animesdigital.getStreams(tmdbId, mediaType, season, episode, { title: display.title, originalTitle: info.originalTitle, originalLanguage: info.originalLanguage, year: display.year, imdbId })) },
     ].filter((job) => !DISABLED_PROVIDERS.has(job.name) && applicable.has(job.name));
     const jobs = cacheJobs.filter((job) => applicable.has(job.name))
       .concat(makeFreshJobs());

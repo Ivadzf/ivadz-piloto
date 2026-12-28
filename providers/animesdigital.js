@@ -133,7 +133,12 @@ function titleVariants(info, alts) {
     }
   }
   out.delete('');
-  return [...out];
+  // Titulo alternativo de arco/temporada ("Kimetsu no Yaiba:
+  // Yuukaku-hen") contem a variante base: fora, senao casa como
+  // entrada exata da S1. Ficam so as variantes minimas.
+  const all = [...out];
+  return all.filter((v) => !all.some((u) => u !== v &&
+    (v.startsWith(u + ' ') || v.endsWith(' ' + u))));
 }
 
 function parseSearch(html) {

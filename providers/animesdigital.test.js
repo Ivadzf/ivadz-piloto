@@ -23,6 +23,10 @@ const variants = titleVariants(
   { title: 'Demon Slayer: Kimetsu no Yaiba', originalTitle: '鬼滅の刃' },
   ['Kimetsu no Yaiba']);
 assert.ok(variants.includes('kimetsu no yaiba'));
+const arcVariants = titleVariants(
+  { title: 'Demon Slayer: Kimetsu no Yaiba' },
+  ['Kimetsu no Yaiba', 'Kimetsu no Yaiba: Yuukaku-hen']);
+assert.ok(!arcVariants.includes('kimetsu no yaiba yuukaku hen'));
 
 // S1: exata legendada + dublada, filme fora.
 let p = pickCandidates(cards, variants, 1);

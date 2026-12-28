@@ -359,12 +359,10 @@ async function getStreamsInner(tmdbId, mediaType, season, episode, info) {
 
   // Busca pelas variantes mais especificas primeiro (romaji longo
   // antes do titulo PT); para na primeira com candidato casavel.
-  const queries = [...new Set([
-    ...(alts || []),
-    info && info.originalTitle,
-    info && info.title,
-    ...variants,
-  ].filter((q) => q && norm(q)))].slice(0, 6);
+  // So variantes minimas como query (alt cru de arco busca a
+  // entrada errada e gasta o teto de buscas); mais longa primeiro
+  // (romaji completo antes de "Demon Slayer").
+  const queries = variants.slice().sort((a, b) => b.length - a.length).slice(0, 6);
 
   let picked = null;
   for (const q of queries) {

@@ -583,7 +583,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.119',
+  version: '0.9.120',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -1129,7 +1129,11 @@ function withTimeout(promise, ms, name) {
 // resto espera numa fila curta (quem espera demais provavelmente já
 // desistiu no player — devolve vazio em vez de derrubar a instância
 // p/ todo mundo). Dedupe continua antes: mesmo título não ocupa vaga.
-const MAX_LISTAS_SIMULTANEAS = 4; // v0.9.63: era 3 (fetchguard+heap cap pos-OOM; IO-bound)
+// v0.9.120: 4->3. Na VPS de 2 vCPU, 4 listas x ~33 providers
+// saturavam o event loop (lag medido de 59-94 s em 2026-12-27/28,
+// manifest unreachable com backlog cheio); 3 listas mantem o
+// manifest vivo e cada lista termina mais rapido.
+const MAX_LISTAS_SIMULTANEAS = 3;
 const MAX_FILA_LISTAS = 48; // v0.9.63: era 12 — item na fila e so Promise, sem fetch/memoria
 const ESPERA_FILA_MS = 50000; // v0.9.63: era 25 s; esperar > vazio imediato
 let listasRodando = 0;
@@ -1499,10 +1503,12 @@ function buildAddon() {
           runWithSignal(controller.signal, () => Promise.resolve().then(job.run)),
           jobTimeoutMs + 250, job.name);
         const arr = Array.isArray(list) ? list : [];
-        // Log por provider: positivo sempre; zero amostrado por
-        // provider (varredura gera dezenas de zeros iguais).
+        // Log por provider amostrado (v0.9.120): positivo tambem
+        // 1/min/provider — eram ~35 linhas/lista p/ o journal sob
+        // pressao de disco; o resumo da lista continua sempre.
         if (arr.length) {
-          console.log('[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ': ' + arr.length +
+          logAmostrado('provider-ok-' + job.name,
+            '[stream] ' + cacheKey + ' ' + job.name + (job.fresh ? ' (fresco)' : '') + ': ' + arr.length +
             ' streams em ' + (Date.now() - t0) + 'ms');
         } else {
           logAmostrado('provider-zero-' + job.name,

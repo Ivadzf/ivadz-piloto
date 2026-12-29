@@ -584,7 +584,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.125',
+  version: '0.9.126',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar

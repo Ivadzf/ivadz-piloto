@@ -289,7 +289,7 @@ function unwrapProxy(u) {
 
 async function fetchTextTimeout(url, timeoutMs) {
   const c = new AbortController();
-  const t = setTimeout(() => c.abort(), timeoutMs || 1800);
+  const t = setTimeout(() => c.abort(), timeoutMs || 4000);
   try {
     const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: c.signal });
     if (!res.ok) return null;
@@ -320,12 +320,19 @@ async function validateHls(url) {
     text = await fetchTextTimeout(playlistUrl);
     if (!text || !text.includes('#EXTM3U')) return null;
   }
+  // 2026-12-28 (relato Davi: Bronze tocando vídeo-aviso "Método Não
+  // Autorizado"): upstream pode servir playlist de aviso curta com
+  // 200 — segmento válido não prova conteúdo. Duração total da
+  // variante tem que ser de filme/episódio, não de bumper.
+  const dur = [...text.matchAll(/#EXTINF:([\d.]+)/g)]
+    .reduce((a, m) => a + Number(m[1]), 0);
+  if (dur && dur < 240) return null;
   const seg = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
   if (!seg) return null;
   const segUrl = new URL(seg, playlistUrl).href;
   try {
     const c = new AbortController();
-    const t = setTimeout(() => c.abort(), 2500);
+    const t = setTimeout(() => c.abort(), 4000);
     const res = await fetch(segUrl, { headers: { 'User-Agent': UA, Range: 'bytes=0-262143' }, signal: c.signal });
     clearTimeout(t);
     if (!res.ok && res.status !== 206) return null;
@@ -386,7 +393,10 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
         st.headers = { 'User-Agent': UA };
         if (/\.m3u8(\?|$)/i.test(st.url) || src.kind === 'hls') {
           const v = await validateHls(st.url);
-          if (!v) { st.quality = ''; st._fallback = true; return st; }
+          // HLS que não valida (403/aviso curto) não vira cartão
+          // fallback: era o cartão morto/aviso do relato de
+          // 2026-12-28. Fallback fica só p/ MP4 429/402 transiente.
+          if (!v) return null;
           st.quality = v.quality;
         } else {
           const probe = await probeMp4(st.url, {
@@ -401,6 +411,19 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
             return null;
           }
           st.quality = probe.quality || '';
+          // MP4-aviso (painel servindo bumper p/ ID inválido) passa
+          // no ftyp/dims; tamanho total pequeno denuncia. Filme/
+          // episódio real tem centenas de MB; aviso, poucos MB.
+          try {
+            const h = await fetch(st.url, {
+              headers: { 'User-Agent': UA, Range: 'bytes=0-0' },
+              signal: AbortSignal.timeout(1800),
+            });
+            const cr = h.headers.get('content-range') || '';
+            const total = Number((cr.match(/\/(\d+)$/) || [])[1]) ||
+              Number(h.headers.get('content-length')) || 0;
+            if (total && total < 20 * 1024 * 1024) return null;
+          } catch (_) { /* sem prova de tamanho, mantém */ }
         }
         return st;
       }));

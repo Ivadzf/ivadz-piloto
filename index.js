@@ -584,7 +584,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.131',
+  version: '0.9.132',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -681,7 +681,9 @@ const PROVIDER_TIMEOUT_OVERRIDES_MS = {
   // RedeFlix/Nefrita reativado v0.9.131: embed+resolve+probe
   // medido ~2,3-3,5 s nos controles; teto 12 s p/ cauda lenta
   // (deadline parcial de 9 s protege a lista, ele cacheia em
-  // background e aparece na reabertura).
+  // background e aparece na reabertura). v0.9.132: orcamento
+  // anti-429 no provider (20 jobs/min, fila 7 s) apos 429 sob
+  // carga real na estreia — ver providers/redeflix.js.
   RedeFlix: 12000,
 };
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável

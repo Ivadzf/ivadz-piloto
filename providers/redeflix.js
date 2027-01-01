@@ -60,14 +60,16 @@ const RANGE_TIMEOUT_MS = 3000;
 const MIN_DURATION_S = 180;
 
 // Breaker progressivo 403/429 (verificacao humana por
-// reputacao de IP / rate limit): 5 -> 15 -> 45 min, nivel
-// zera no primeiro sucesso (embed/resolve 200, inclusive
-// titulo ausente limpo).
+// reputacao de IP / rate limit): 2 -> 5 -> 15 -> 45 min,
+// nivel zera no sucesso fora do breaker. Trip repetido com
+// breaker ja aberto (resolves paralelos do mesmo episodio)
+// nao escala de novo — v0.9.131 escalou 5->15 em 1 s assim.
 let breakerUntil = 0;
 let breakerLevel = 0;
-const BREAKER_MINS = [5, 15, 45];
+const BREAKER_MINS = [2, 5, 15, 45];
 
 function tripBreaker(status, etapa) {
+  if (Date.now() < breakerUntil) return;
   breakerLevel = Math.min(breakerLevel + 1, BREAKER_MINS.length);
   const mins = BREAKER_MINS[breakerLevel - 1];
   breakerUntil = Date.now() + mins * 60 * 1000;
@@ -76,6 +78,60 @@ function tripBreaker(status, etapa) {
 }
 
 const inflight = new Map();
+
+// Orcamento anti-429 (v0.9.132): na estreia da v0.9.131 o
+// resolve tomou 429 apos ~27 sucessos em <1 min sob carga
+// real (~50 listas/min) e o breaker trancou a fonte p/ todos.
+// Teto de 20 jobs/min (inicio espacado 3 s) + 3 simultaneos,
+// fila FIFO com espera maxima de 7 s; quem nao entra devolve
+// [] rapido (cache vazio de 2 min no index) em vez de derrubar
+// a fonte inteira no rate limit. Subconjunto bem servido >
+// lockout global.
+const MIN_START_INTERVAL_MS = 3000;
+const MAX_CONCURRENT_JOBS = 3;
+const QUEUE_WAIT_MS = 7000;
+let activeJobs = 0;
+let lastStartAt = 0;
+const jobQueue = [];
+
+function pumpQueue() {
+  while (activeJobs < MAX_CONCURRENT_JOBS && jobQueue.length) {
+    const waitMs = lastStartAt + MIN_START_INTERVAL_MS - Date.now();
+    if (waitMs > 0) {
+      const t = setTimeout(pumpQueue, waitMs);
+      if (t.unref) t.unref();
+      return;
+    }
+    const entry = jobQueue.shift();
+    if (entry.settled) continue;
+    entry.settled = true;
+    clearTimeout(entry.timer);
+    activeJobs++;
+    lastStartAt = Date.now();
+    entry.resolve(true);
+  }
+}
+
+function acquireSlot() {
+  return new Promise((resolve) => {
+    const entry = { resolve, settled: false, timer: null };
+    entry.timer = setTimeout(() => {
+      if (entry.settled) return;
+      entry.settled = true;
+      const i = jobQueue.indexOf(entry);
+      if (i >= 0) jobQueue.splice(i, 1);
+      resolve(false);
+    }, QUEUE_WAIT_MS);
+    if (entry.timer.unref) entry.timer.unref();
+    jobQueue.push(entry);
+    pumpQueue();
+  });
+}
+
+function releaseSlot() {
+  activeJobs = Math.max(0, activeJobs - 1);
+  pumpQueue();
+}
 
 function parseRfData(html) {
   const m = /id="rf-data"[^>]*>([\s\S]*?)<\/script>/.exec(String(html || ''));
@@ -384,7 +440,7 @@ async function fetchStreams(tmdbId, mediaType, season, episode) {
     && !Array.isArray(props.sources)) ? props.sources : {};
   const variants = ['default', 'legendado'].filter((v) => sources[v]);
   if (!variants.length) {
-    breakerLevel = 0; // servico respondeu: ausencia limpa
+    if (Date.now() >= breakerUntil) breakerLevel = 0; // ausencia limpa
     return [];
   }
   const settled = await Promise.all(variants.map(async (variant) => {
@@ -417,7 +473,7 @@ async function fetchStreams(tmdbId, mediaType, season, episode) {
   }));
   const streams = settled.filter(Boolean);
   if (streams.length) {
-    breakerLevel = 0;
+    if (Date.now() >= breakerUntil) breakerLevel = 0;
     console.log('[RedeFlix] ' + path + ' '
       + streams.map((s) => (s.title || 'sem rotulo') + ' ' + (s.quality || '?')).join(' | ')
       + ' (' + (Date.now() - t0) + 'ms)');
@@ -432,8 +488,16 @@ async function getStreams(tmdbId, mediaType, season, episode) {
   const key = (isSeries ? 'series' : 'movie') + ':' + tmdbId
     + ':' + (season || '') + ':' + (episode || '');
   if (inflight.has(key)) return inflight.get(key);
-  const job = fetchStreams(tmdbId, mediaType, season, episode)
-    .catch(() => []);
+  const job = (async () => {
+    if (Date.now() < breakerUntil) return [];
+    const got = await acquireSlot();
+    if (!got) return [];
+    try {
+      return await fetchStreams(tmdbId, mediaType, season, episode);
+    } finally {
+      releaseSlot();
+    }
+  })().catch(() => []);
   inflight.set(key, job);
   try {
     return await job;

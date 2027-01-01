@@ -585,7 +585,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.136',
+  version: '0.9.137',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -2462,10 +2462,10 @@ function buildAddon() {
   builder.defineCatalogHandler(async ({ type, id, extra }) => {
     if (type !== 'tv' || (id !== 'kingcine-tv' &&
         id !== 'kingcine-tv-estado' && !TV_CATALOGOS[id])) return { metas: [] };
-    const cfgTv = currentConfig().tv;
-    if (Array.isArray(cfgTv) && (!cfgTv.length ||
-        (id !== 'kingcine-tv' &&
-         !cfgTv.includes(id.replace(/^kingcine-tv-/, ''))))) {
+    // Catalogo desativado na config (v0.9.137 rows=/legado
+    // tv=): rota responde vazio limpo, igual ao manifest sem
+    // a fileira. Estado so com uf e algum catalogo ligado.
+    if (!kcConfig.catalogEnabled(currentConfig(), id)) {
       return { metas: [] };
     }
     try {
@@ -2875,9 +2875,13 @@ if (require.main === module) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=60');
     return res.end(configureHTML(proto + '://' + host,
-      Object.entries(TV_CATALOGOS).map(([id, { rotulo }]) => ({
-        slug: id.replace(/^kingcine-tv-/, ''), rotulo,
-      })), MANIFEST.version, cfg, kcConfig.ESTADOS, fontesStats()));
+      // v0.9.137: os 14 catalogos do manifest, nomes como o
+      // usuario ve (geral primeiro), um liga/desliga por fileira.
+      [{ slug: kcConfig.CATALOG_GERAL, rotulo: 'King Cine TV' },
+        ...Object.entries(TV_CATALOGOS).map(([id, { rotulo }]) => ({
+          slug: id.replace(/^kingcine-tv-/, ''),
+          rotulo: 'King Cine TV — ' + rotulo,
+        }))], MANIFEST.version, cfg, kcConfig.ESTADOS, fontesStats()));
   });
   // Logo do próprio addon (v0.9.37): antes o manifest apontava pro
   // raw do GitHub, expondo o repositório. Arquivo local, cache longo.
@@ -2900,16 +2904,21 @@ if (require.main === module) {
     const { host, proto } = hostProto(req);
     const cfg = currentConfig();
     // Manifest configurado = manifest normal (logo do host,
-    // catalogos TV filtrados); nada de fonte/segredo a mais.
-    // Sem config, byte a byte o de sempre.
+    // catalogos filtrados); nada de fonte/segredo a mais.
+    // Sem config, byte a byte o de sempre. Sem nenhum
+    // catalogo (v0.9.137), o resource catalog sai junto.
     return serveStatic(req, res,
       'manifest|' + proto + '|' + host + '|' + cfg.key,
       'application/json; charset=utf-8',
-      () => JSON.stringify({
-        ...MANIFEST,
-        logo: proto + '://' + host + '/logo.jpg',
-        catalogs: kcConfig.filterCatalogs(MANIFEST.catalogs, cfg),
-      }));
+      () => {
+        const catalogs = kcConfig.filterCatalogs(MANIFEST.catalogs, cfg);
+        return JSON.stringify({
+          ...MANIFEST,
+          logo: proto + '://' + host + '/logo.jpg',
+          resources: kcConfig.filterResources(MANIFEST.resources, catalogs),
+          catalogs,
+        });
+      });
   });
   // Legenda .vtt do ZappTV com content-type certo (lib/subtitle.js).
   // Texto pequeno, não é vídeo — /proxy continua desmontado.

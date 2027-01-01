@@ -584,7 +584,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.128',
+  version: '0.9.129',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -1246,7 +1246,40 @@ function waitJobsWithDeadline(jobPromises, deadlineMs, hardDeadlineMs) {
 // = voltar p/ 4 ou 3.
 const MAX_LISTAS_SIMULTANEAS = 5;
 const MAX_FILA_LISTAS = 48; // v0.9.63: era 12 — item na fila e so Promise, sem fetch/memoria
-const ESPERA_FILA_MS = 50000; // v0.9.63: era 25 s; esperar > vazio imediato
+// v0.9.129 (2027-01-01, go Davi): espera de fila do usuario
+// 50 s -> 12 s servindo parcial de cache. Medicao pos-v0.9.128
+// (meio-dia feriado, cache frio): capacidade ~2.170 listas/h,
+// pedidos logados ~4.440/h (retry+checker), fila mediana das
+// executadas 46,9 s, 38,1% vazias por estouro de fila, exec
+// mediana 8,3 s — o app desiste antes de ~40-50 s, mostra
+// vazio e o retry alimenta a fila. 12 s (ponta baixa da faixa
+// 12-15 aprovada): fila 12 s + deadline parcial 9 s = 21 s no
+// caminho comum e 12 s + teto duro 20 s = 32 s no pior caso
+// sem stream, os dois abaixo da paciencia do app. Ao estourar
+// (ou fila cheia/teto por IP): parcial de cache qualquer com
+// stream na hora + refresh em background; sem parcial, vazia
+// rapida COM computacao agendada em background (reabertura
+// pega cache) — nunca mais vazio apos ~47 s sem trabalho
+// atras. Background tem espera propria maior (ninguem esta
+// olhando p/ ele) e aging p/ nao passar fome atras dos
+// usuarios sob saturacao (ver liberarVagaLista).
+const ESPERA_FILA_MS = 12000; // v0.9.63: era 25 s; esperar > vazio imediato; v0.9.129: 12 s (bloco acima)
+const ESPERA_FILA_BACKGROUND_MS = 90000;
+// Parcial imediato na entrada (v0.9.129): com >=8 usuarios
+// esperando vaga, a espera esperada passa do corte de 12 s
+// (capacidade medida ~0,6 lista/s x 12 s ~= 7 posicoes) —
+// quem tem parcial de cache recebe ele na hora + refresh em
+// background em vez do mesmo parcial 12 s depois, e libera o
+// lugar da fila p/ titulo frio. Abaixo disso o pedido pode
+// pegar vaga dentro do corte e voltar completo: nao degrada.
+const FILA_USUARIOS_PARCIAL_IMEDIATO = 8;
+// Aging do background (v0.9.129): background esperando ha
+// >=15 s (mais que qualquer usuario pode esperar) ganha a
+// proxima vaga liberada, respeitado o teto de 1 background
+// rodando. Sem isso, sob saturacao a fila de usuarios nunca
+// esvazia e o background — que agora carrega o titulo frio
+// de quem recebeu parcial/vazia rapida — nunca executaria.
+const BACKGROUND_AGING_MS = 15000;
 let listasRodando = 0;
 const filaListas = [];
 
@@ -1297,25 +1330,39 @@ function adquirirVagaLista(key, opts) {
   if (baixaPrioridade && filaListas.length >= 3) {
     logAmostrado('baixa-prioridade',
       '[stream] ' + key + ': baixa prioridade, fila com ' + filaListas.length + ', nao espera');
-    return Promise.resolve({ ok: false, waitMs: 0, queued: false, ipBucket });
+    return Promise.resolve({ ok: false, waitMs: 0, queued: false, ipBucket,
+      motivo: 'baixa-prioridade' });
   }
-  if (background && filaListas.length >= MAX_FILA_BACKGROUND) {
+  // v0.9.129: o teto de background conta itens DE background,
+  // nao a fila total — com a fila de usuarios saturada (48),
+  // contar o total adiava todo background justamente quando
+  // ele carrega o titulo frio de quem nao pegou vaga.
+  if (background &&
+      filaListas.filter((x) => x.background).length >= MAX_FILA_BACKGROUND) {
     logAmostrado('background-adiado',
-      '[stream] ' + key + ': refresh background adiado (fila com ' + filaListas.length + ')');
-    return Promise.resolve({ ok: false, waitMs: 0, queued: false, ipBucket });
+      '[stream] ' + key + ': background adiado (fila background cheia com ' +
+      MAX_FILA_BACKGROUND + ')');
+    return Promise.resolve({ ok: false, waitMs: 0, queued: false, ipBucket,
+      motivo: 'background-fila-cheia' });
   }
   if (ipBucket && (filaPorIp.get(ipBucket) || 0) >= MAX_FILA_POR_IP) {
     logAmostrado('fila-por-ip',
       '[stream] ' + key + ': teto de fila por IP (' + MAX_FILA_POR_IP +
-      ' esperando), devolvendo vazio', 'error');
-    return Promise.resolve({ ok: false, waitMs: 0, queued: false, ipBucket });
+      ' esperando), devolvendo parcial/vazia rapida', 'error');
+    return Promise.resolve({ ok: false, waitMs: 0, queued: false, ipBucket,
+      motivo: 'teto-ip' });
   }
   if (filaListas.length >= MAX_FILA_LISTAS) {
     logAmostrado('fila-cheia',
-      '[stream] ' + key + ': fila cheia (' + filaListas.length + '), devolvendo vazio',
-      'error');
-    return Promise.resolve({ ok: false, waitMs: 0, queued: false, ipBucket });
+      '[stream] ' + key + ': fila cheia (' + filaListas.length +
+      '), devolvendo parcial/vazia rapida', 'error');
+    return Promise.resolve({ ok: false, waitMs: 0, queued: false, ipBucket,
+      motivo: 'fila-cheia' });
   }
+  // Espera maxima: usuario 12 s (v0.9.129), background 90 s.
+  // opts.esperaMs so existe p/ teste local da fila.
+  const esperaMs = (opts && opts.esperaMs > 0) ? opts.esperaMs
+    : (background ? ESPERA_FILA_BACKGROUND_MS : ESPERA_FILA_MS);
   return new Promise((resolve) => {
     const queuedAt = Date.now();
     const item = { resolve, timer: null, background, queuedAt, ipBucket };
@@ -1324,13 +1371,55 @@ function adquirirVagaLista(key, opts) {
       const i = filaListas.indexOf(item);
       if (i >= 0) filaListas.splice(i, 1);
       ajustarContadorIp(filaPorIp, ipBucket, -1);
-      logAmostrado('fila-timeout',
-        '[stream] ' + key + ': esperou ' + ESPERA_FILA_MS + 'ms na fila, devolvendo vazio',
+      logAmostrado(background ? 'background-timeout' : 'fila-timeout',
+        '[stream] ' + key + ': espera de fila cortada em ' + esperaMs +
+        'ms' + (background ? ' (background adiado)'
+          : ' (parcial de cache ou vazia com background)'),
         'error');
-      resolve({ ok: false, waitMs: Date.now() - queuedAt, queued: true, ipBucket });
-    }, ESPERA_FILA_MS);
+      resolve({ ok: false, waitMs: Date.now() - queuedAt, queued: true,
+        ipBucket, motivo: 'timeout' });
+    }, esperaMs);
     filaListas.push(item);
   });
+}
+
+// Escolha do proximo da fila (pura, testavel): elegiveis =
+// usuario sempre; background so se nenhum background estiver
+// rodando (teto de 1). Background envelhecido (>=
+// BACKGROUND_AGING_MS, v0.9.129) ganha de usuario — sem isso
+// ele passaria fome sob saturacao; entre backgrounds
+// envelhecidos, o mais antigo. Fora isso, usuario antes de
+// background; entre usuarios, fairness por IP — menos listas
+// rodando do mesmo IP primeiro, depois quem espera ha mais
+// tempo. So varredura na fila = ela pega a vaga
+// (work-conserving, sem vaga ociosa).
+function escolherIndiceFila(fila, agora, backgroundRodando, rodandoPorIp) {
+  let envelhecido = -1;
+  for (let i = 0; i < fila.length; i++) {
+    const item = fila[i];
+    if (!item.background ||
+        backgroundRodando >= MAX_BACKGROUND_SIMULTANEOS) continue;
+    if (agora - item.queuedAt < BACKGROUND_AGING_MS) continue;
+    if (envelhecido < 0 ||
+        item.queuedAt < fila[envelhecido].queuedAt) envelhecido = i;
+  }
+  if (envelhecido >= 0) return envelhecido;
+  let best = -1;
+  for (let i = 0; i < fila.length; i++) {
+    const item = fila[i];
+    if (item.background &&
+        backgroundRodando >= MAX_BACKGROUND_SIMULTANEOS) continue;
+    if (best < 0) { best = i; continue; }
+    const atual = fila[best];
+    if (atual.background && !item.background) { best = i; continue; }
+    if (item.background || atual.background) continue;
+    const rodandoItem = item.ipBucket
+      ? (rodandoPorIp.get(item.ipBucket) || 0) : 0;
+    const rodandoAtual = atual.ipBucket
+      ? (rodandoPorIp.get(atual.ipBucket) || 0) : 0;
+    if (rodandoItem < rodandoAtual) best = i;
+  }
+  return best;
 }
 
 function liberarVagaLista(opts) {
@@ -1340,27 +1429,8 @@ function liberarVagaLista(opts) {
   }
   ajustarContadorIp(listasRodandoPorIp,
     background ? null : currentClientIpBucket(opts), -1);
-  // Elegiveis: usuario sempre; background so se nenhum refresh
-  // estiver rodando (reserva de vagas). Entre elegiveis, usuario
-  // antes de background; entre usuarios, fairness por IP —
-  // menos listas rodando do mesmo IP primeiro, depois quem
-  // espera ha mais tempo. So varredura na fila = ela pega a
-  // vaga (work-conserving, sem vaga ociosa).
-  let best = -1;
-  for (let i = 0; i < filaListas.length; i++) {
-    const item = filaListas[i];
-    if (item.background &&
-        listasBackgroundRodando >= MAX_BACKGROUND_SIMULTANEOS) continue;
-    if (best < 0) { best = i; continue; }
-    const atual = filaListas[best];
-    if (atual.background && !item.background) { best = i; continue; }
-    if (item.background || atual.background) continue;
-    const rodandoItem = item.ipBucket
-      ? (listasRodandoPorIp.get(item.ipBucket) || 0) : 0;
-    const rodandoAtual = atual.ipBucket
-      ? (listasRodandoPorIp.get(atual.ipBucket) || 0) : 0;
-    if (rodandoItem < rodandoAtual) best = i;
-  }
+  const best = escolherIndiceFila(filaListas, Date.now(),
+    listasBackgroundRodando, listasRodandoPorIp);
   if (best >= 0) {
     const proximo = filaListas.splice(best, 1)[0];
     clearTimeout(proximo.timer);
@@ -1495,39 +1565,92 @@ function buildAddon() {
     };
   }
 
-  // Refresh SWR em background: 1 por titulo (inflight + cooldown),
-  // atras dos pedidos de usuario na fila. Quem chega com stale
-  // nao espera; quem chega sem cache compartilha esta promise.
-  function scheduleBackgroundRefresh(type, id, imdbId, season, episode) {
+  // Computacao/refresh em background: 1 por titulo (inflight +
+  // cooldown), atras dos pedidos de usuario na fila (com aging
+  // de 15 s, v0.9.129). Nasceu como refresh SWR (v0.9.65) e
+  // desde a v0.9.129 tambem carrega o titulo frio de quem nao
+  // pegou vaga: a reabertura pega o cache por provider, que e
+  // compartilhado e sem filtro de config — a filtragem por
+  // config acontece na entrega (finalizeStreams), entao rodar
+  // com a config padrao aqui nao serve config errada p/
+  // ninguem (o resultado desta promise nao vai p/ cliente; o
+  // que fica e o providerCache).
+  // Dedupe: a chave do background e o titulo puro; a do
+  // usuario e titulo|config. Ja computando em qualquer uma
+  // das duas = nao agenda outro (opts.ignoreInflightKey e a
+  // propria chave de quem esta agendando ao sair da fila sem
+  // vaga — ele nao esta computando, so esperando). Jobs de
+  // provider pendentes tambem sao compartilhados
+  // (providerJobInflight), entao mesmo uma corrida residual
+  // nao duplica upstream.
+  function scheduleBackgroundRefresh(type, id, imdbId, season, episode, opts) {
     const key = type + ':' + id;
+    const motivo = (opts && opts.motivo) || 'refresh';
     const now = Date.now();
-    if (inflight.has(key)) return false;
+    const jaComputando = inflight.has(key) ||
+      [...inflight.keys()].some((k) => k.startsWith(key + '|') &&
+        k !== (opts && opts.ignoreInflightKey));
+    if (jaComputando) {
+      logAmostrado('background-adiado',
+        '[stream] ' + key + ': background adiado (' + motivo +
+        '), titulo ja computando');
+      return false;
+    }
     // Deadline parcial (v0.9.127): jobs deste titulo ainda
     // rodando em background ja vao gravar o cache — refresh
     // agora so duplicaria upstream. Nao consome o cooldown:
     // quando o background assentar, o proximo pedido agenda.
-    if (deadlineBackgroundTitles.has(key)) return false;
-    if ((backgroundRefreshCooldown.get(key) || 0) > now) return false;
-    backgroundRefreshCooldown.set(key, now + BACKGROUND_REFRESH_COOLDOWN_MS);
+    if (deadlineBackgroundTitles.has(key)) {
+      logAmostrado('background-adiado',
+        '[stream] ' + key + ': background adiado (' + motivo +
+        '), jobs de deadline ainda rodando');
+      return false;
+    }
+    if ((backgroundRefreshCooldown.get(key) || 0) > now) {
+      logAmostrado('background-adiado',
+        '[stream] ' + key + ': background adiado (' + motivo + '), cooldown');
+      return false;
+    }
+    const cooldownUntil = now + BACKGROUND_REFRESH_COOLDOWN_MS;
+    backgroundRefreshCooldown.set(key, cooldownUntil);
+    logAmostrado('background-agendado',
+      '[stream] ' + key + ': background agendado (' + motivo + ')');
     const promise = clientIpContext.run(
       { ipBucket: currentClientIpBucket(), config: kcConfig.DEFAULT_CONFIG },
       async () => {
       const vaga = await adquirirVagaLista(key, { background: true });
       if (!vaga.ok) {
-        console.log('[stream] ' + key + ': refresh background sem vaga (fila=' +
-          vaga.waitMs + 'ms), stale continua servindo');
+        // Adiamento nao consome o cooldown (v0.9.129): o
+        // proximo pedido do titulo pode reagendar na hora em
+        // vez de esperar 2 min com o cache frio.
+        if (backgroundRefreshCooldown.get(key) === cooldownUntil) {
+          backgroundRefreshCooldown.delete(key);
+        }
+        console.log('[stream] ' + key + ': background sem vaga (' + motivo +
+          ', ' + (vaga.motivo || 'sem-vaga') + ') fila=' + vaga.waitMs +
+          'ms exec=0ms total=' + vaga.waitMs + 'ms streams=0');
         return { streams: [], cacheMaxAge: 60 };
       }
       const execStarted = Date.now();
       try {
+        // Outro caminho ja completou o titulo enquanto este
+        // background esperava vaga: nao recomputa.
+        const pronto = inspectCachedList(type, id, imdbId, season, episode);
+        if (pronto && pronto.completeFresh) {
+          console.log('[stream] ' + key + ': background dispensado (' +
+            motivo + ', cache fresco completo) fila=' + vaga.waitMs +
+            'ms exec=0ms total=' + vaga.waitMs + 'ms streams=' +
+            pronto.streams.length);
+          return { streams: [], cacheMaxAge: 60 };
+        }
         const result = await computeStreams(type, id, imdbId, season, episode);
-        console.log('[stream] ' + key + ': refresh background fila=' + vaga.waitMs +
+        console.log('[stream] ' + key + ': background fila=' + vaga.waitMs +
           'ms exec=' + (Date.now() - execStarted) + 'ms total=' +
           (vaga.waitMs + (Date.now() - execStarted)) + 'ms streams=' +
-          result.streams.length);
+          result.streams.length + ' (' + motivo + ')');
         return result;
       } catch (err) {
-        console.error('[stream] ' + key + ': refresh background falhou fila=' +
+        console.error('[stream] ' + key + ': background falhou fila=' +
           vaga.waitMs + 'ms exec=' + (Date.now() - execStarted) + 'ms: ' +
           (err && err.message ? err.message : err));
         return { streams: [], cacheMaxAge: 60 };
@@ -2027,7 +2150,7 @@ function buildAddon() {
         cached.fresh + ' frescos, ' + cached.stale + ' stale' +
         (cached.oldestStaleAgeMs
           ? ', stale mais velho=' + Math.round(cached.oldestStaleAgeMs / 1000) + 's' : '') +
-        ', ' + cached.streams.length + ' streams, fila=0ms exec=~0ms)');
+        ', fila=0ms exec=0ms total=0ms streams=' + cached.streams.length + ')');
       if (cached.needsRefresh) {
         scheduleBackgroundRefresh(type, id, imdbId, season, episode);
       }
@@ -2041,23 +2164,67 @@ function buildAddon() {
       console.log('[stream] ' + key + ': dedupe (aguardando requisição em andamento)');
       return pending;
     }
+    // Parcial imediato (v0.9.129): fila de usuarios longa o
+    // bastante p/ a espera estourar o corte de 12 s e parcial
+    // de cache utilizavel = responde na hora + background,
+    // sem ocupar lugar na fila. Fila curta nao entra aqui:
+    // o pedido pode pegar vaga e voltar completo.
+    const filaUsuarios = filaListas.filter((x) => !x.background).length;
+    if (filaUsuarios >= FILA_USUARIOS_PARCIAL_IMEDIATO) {
+      const parcial = inspectCachedList(type, id, imdbId, season, episode,
+        { forcePartial: true });
+      if (parcial) {
+        const background = parcial.needsRefresh
+          ? scheduleBackgroundRefresh(type, id, imdbId, season, episode,
+            { motivo: 'parcial-imediato' })
+          : false;
+        const result = finalizeStreams(parcial.streams, parcial.display,
+          key, Date.now(), { cacheMaxAge: 30,
+            label: 'parcial imediato fila longa',
+            sampleLog: 'parcial-imediato-total' });
+        console.log('[stream] ' + key + ': parcial imediato fila=0ms ' +
+          'exec=0ms total=0ms streams=' + result.streams.length +
+          ' parcial=' + parcial.streams.length + ' streams (' +
+          parcial.usable + '/' + parcial.applicable + ' providers) ' +
+          'filaUsuarios=' + filaUsuarios + ' background=' +
+          (background ? 'agendado' : 'adiado'));
+        return result;
+      }
+    }
     const promise = (async () => {
       const vaga = await adquirirVagaLista(key, opts);
       if (!vaga.ok) {
+        // Sem vaga (v0.9.129): parcial de cache qualquer com
+        // stream + background; sem parcial, vazia rapida COM
+        // computacao em background — a reabertura pega cache
+        // em vez de recomecar do zero. cacheMaxAge curto
+        // (30 s, como o parcial de deadline) p/ o cliente
+        // re-perguntar depois que o background gravar.
         const parcial = inspectCachedList(type, id, imdbId, season, episode,
           { forcePartial: true });
-        console.log('[stream] ' + key + ': sem vaga fila=' + vaga.waitMs +
-          'ms exec=0ms' + (parcial
-            ? ' parcial=' + parcial.streams.length + ' streams (' +
-              parcial.usable + '/' + parcial.applicable + ' providers)' : ''));
         if (parcial) {
-          if (parcial.needsRefresh) {
-            scheduleBackgroundRefresh(type, id, imdbId, season, episode);
-          }
-          return finalizeStreams(parcial.streams, parcial.display, key,
-            Date.now(), { cacheMaxAge: 60, label: 'parcial sem vaga' });
+          const background = parcial.needsRefresh
+            ? scheduleBackgroundRefresh(type, id, imdbId, season, episode,
+              { motivo: 'sem-vaga', ignoreInflightKey: inflightKey })
+            : false;
+          const result = finalizeStreams(parcial.streams, parcial.display,
+            key, Date.now(), { cacheMaxAge: 30, label: 'parcial sem vaga' });
+          console.log('[stream] ' + key + ': sem vaga (' +
+            (vaga.motivo || 'sem-vaga') + ') fila=' + vaga.waitMs +
+            'ms exec=0ms total=' + vaga.waitMs + 'ms streams=' +
+            result.streams.length + ' parcial=' + parcial.streams.length +
+            ' streams (' + parcial.usable + '/' + parcial.applicable +
+            ' providers) background=' + (background ? 'agendado' : 'adiado'));
+          return result;
         }
-        return { streams: [], cacheMaxAge: 60 };
+        const background = scheduleBackgroundRefresh(type, id, imdbId,
+          season, episode,
+          { motivo: 'sem-vaga-sem-cache', ignoreInflightKey: inflightKey });
+        console.log('[stream] ' + key + ': sem vaga (' +
+          (vaga.motivo || 'sem-vaga') + ') fila=' + vaga.waitMs +
+          'ms exec=0ms total=' + vaga.waitMs + 'ms streams=0 background=' +
+          (background ? 'agendado' : 'adiado'));
+        return { streams: [], cacheMaxAge: 30 };
       }
       const execStarted = Date.now();
       try {
@@ -2502,12 +2669,19 @@ module.exports = { buildAddon, MANIFEST };
 module.exports._test = {
   cacheSet, providerCache, metaCache, subtitleCache,
   backgroundRefreshCooldown, PROVIDER_CACHE_MAX, META_CACHE_MAX,
-  adquirirVagaLista, liberarVagaLista,
+  adquirirVagaLista, liberarVagaLista, escolherIndiceFila,
   filaStats: () => ({ rodando: listasRodando, fila: filaListas.length,
+    filaUsuarios: filaListas.filter((x) => !x.background).length,
+    filaBackground: filaListas.filter((x) => x.background).length,
+    rodandoBackground: listasBackgroundRodando,
     rodandoPorIp: Object.fromEntries(listasRodandoPorIp),
     filaPorIp: Object.fromEntries(filaPorIp) }),
   MAX_LISTAS_SIMULTANEAS, MAX_FILA_LISTAS, ESPERA_FILA_MS,
   MAX_FILA_POR_IP,
+  // v0.9.129 fila curta + parcial de cache + background
+  ESPERA_FILA_BACKGROUND_MS, FILA_USUARIOS_PARCIAL_IMEDIATO,
+  BACKGROUND_AGING_MS, MAX_FILA_BACKGROUND,
+  MAX_BACKGROUND_SIMULTANEOS,
   applicableProviderNames, providerStaleGraceMs, PROVIDER_TTL_MS,
   ACTIVE_PROVIDER_NAMES,
   // v0.9.66 anti-enumeracao / fairness / log amostrado

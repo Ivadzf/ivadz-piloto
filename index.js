@@ -584,7 +584,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.126',
+  version: '0.9.127',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -641,13 +641,32 @@ const MANIFEST = {
 };
 
 const PROVIDER_TIMEOUT_MS = 10000; // v0.9.63: era 12 s; lista nao espera o mais lento p/ sempre
+// Deadline parcial da lista (v0.9.127, go Davi 2027-01-01):
+// medido no log da VPS, a exec mediana era 12,6 s ditada pelo
+// provider mais lento (Bronze mediana 12,7 s/p90 18,8 s) e a
+// fila mediana 47,5 s com 55,5% de listas vazias por fila —
+// capacidade ~852 listas/h contra pico de ~1.900-2.240/h.
+// A partir do inicio dos jobs em computeStreams: aos 9 s, se
+// ja houver stream pronta, responde parcial ordenada e libera
+// a vaga do semaforo; os jobs restantes seguem em background
+// gravando o cache por provider (reabertura pega a lista
+// completa). Sem stream aos 9 s, espera a primeira pronta ou
+// o teto absoluto de 20 s — vazia rapida nao ajuda ninguem.
+const LIST_DEADLINE_MS = 9000;
+const LIST_HARD_DEADLINE_MS = 20000;
 // v0.9.63: teto por provider p/ quem segura a vaga devolvendo 0
 // (logs 2026-12-15: PrimeFlix 12.002/10.393/7.651 ms com 0 streams).
 const PROVIDER_TIMEOUT_OVERRIDES_MS = {
   PrimeFlix: 6500, frameXTV: 9000,
   // Indices singleton frios (SeeYou 10,6 MB gzip streaming,
   // SuperAnimes 1,8 MB) + resolve: teto maior so no frio.
-  SeeYou: 12000, SuperAnimes: 12000, MegaFilmesHD50: 12000, Kairou: 30000,
+  SeeYou: 12000, SuperAnimes: 12000, MegaFilmesHD50: 12000,
+  // Kairou/Bronze 30->15 s (v0.9.127): mediana 12,7 s/p90
+  // 18,8 s no log de 2027-01-01. Com o deadline parcial o
+  // usuario nao espera o Bronze na lista fria (ele entra no
+  // cache em background e aparece na reabertura); o teto
+  // menor corta a cauda que segurava vaga/background.
+  Kairou: 15000,
   // Lemovie frio lento (s2/s3 paralelo, timeout proprio 9 s);
   // Overflix busca+ficha+Byse em cadeia.
   Lemovie: 12000, Overflix: 14000,
@@ -759,7 +778,11 @@ const PROVIDER_TTL_MS = {
   Seekee: 180 * MIN, Carnaval: 180 * MIN, VisionCine: 15 * MIN, frameXTV: 90 * MIN, PtFilmes: 180 * MIN, GoodVideos: 180 * MIN, ZappTV: 180 * MIN, AnimesOnline: 180 * MIN, Otakulogia: 180 * MIN, Animy: 180 * MIN, NovelasFlix: 15 * MIN, ZAYRO: 45 * MIN, LikePlay: 180 * MIN, AnimeZeY: 60 * MIN, TopFlix: 90 * MIN, RedeCanaisBuilders: 60 * MIN,
   DoramaOnline: 180 * MIN, PrimeFlix: 360 * MIN, EmbedMovies: 60 * MIN,
   CineAgora: 15 * MIN,
-  FilmeFlix: 10 * MIN, Pomfy: 5 * MIN, Kairou: 4 * MIN,
+  FilmeFlix: 10 * MIN, Pomfy: 5 * MIN,
+  // Kairou 4 min MANTIDO (decisao 2027-01-01): mediaToken de
+  // vida curta, TTL maior serviria URL morta; quem compensa o
+  // retorno frequente a rede e o deadline parcial (v0.9.127).
+  Kairou: 4 * MIN,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN, MegaFilmesHD50: 60 * MIN,
   MegaEmbed: 60 * MIN, CNVS: 5 * MIN, Homura: 60 * MIN, BetterAnime: 60 * MIN, AnimesFHD: 60 * MIN,
   // v0.9.74: SeeYou URL assinada/play (expiry nao provado, resolve
@@ -812,6 +835,8 @@ const PROVIDER_STALE_GRACE_MS = {
   TopFilmes: 15 * MIN, frameXTV: 60 * MIN, TopFlix: 60 * MIN,
   ZAYRO: 10 * MIN, AnimeZeY: 15 * MIN, Homura: 60 * MIN,
   BetterAnime: 15 * MIN, AnimesFHD: 15 * MIN, EmbedMovies: 30 * MIN, PrimeFlix: 180 * MIN,
+  // Kairou graca 0 MANTIDA (decisao 2027-01-01, idem TTL):
+  // mediaToken curto nao serve stale; deadline compensa.
   FilmeFlix: 0, Pomfy: 5 * MIN, Kairou: 0, CNVS: 0,
   HypeFlixVIP: 30 * MIN, Streamberry: 60 * MIN,
   MegaFilmesHD50: 60 * MIN, MegaEmbed: 60 * MIN,
@@ -905,6 +930,18 @@ const providerCache = new Map();
 // Dedupe (v0.9.23): "<type>:<id>" -> Promise da lista em andamento.
 // Duas requisições simultâneas do mesmo título compartilham o trabalho.
 const inflight = new Map();
+// Deadline parcial (v0.9.127): job de provider ainda pendente
+// (inclusive em background apos a resposta parcial) e
+// compartilhado por "<Provider>:<type>:<id>" — lista nova do
+// mesmo titulo nao redispara o upstream, espera a mesma
+// promise dentro do proprio deadline. Limpeza ao assentar:
+// nao segura resultado alem do necessario.
+const providerJobInflight = new Map();
+// Titulos com jobs de deadline ainda rodando em background
+// ("<type>:<id>" -> Set de promises de conclusao): o refresh
+// SWR nao dispara p/ titulo nessa condicao (duplicaria o
+// trabalho que ja esta a caminho do cache).
+const deadlineBackgroundTitles = new Map();
 // SWR (v0.9.65): cooldown por titulo p/ refresh em background
 // (1 por titulo; nao martela fonte que preservou stale em erro).
 const backgroundRefreshCooldown = new Map();
@@ -1125,6 +1162,64 @@ function withTimeout(promise, ms, name) {
     timer = setTimeout(() => reject(new Error('timeout de ' + ms + 'ms')), ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+// Deadline parcial (v0.9.127): espera os jobs da lista so ate
+// onde vale segurar a vaga do semaforo. Todos concluidos
+// antes do deadline = caminho completo de sempre. Aos
+// deadlineMs com >=1 stream pronta, decide parcial com o que
+// ja voltou (ordem original dos jobs); sem stream, espera a
+// primeira pronta ou o teto absoluto hardDeadlineMs. Decidir
+// NAO cancela job nenhum: as promises seguem em background,
+// gravam o cache por provider ao terminar e quem chamou
+// acompanha a conclusao p/ o registro anti-enumeracao.
+// Job que rejeita conta como vazio nao provado (o corpo do
+// job ja captura erro; isto e so rede de seguranca p/ nunca
+// vazar unhandled rejection do background).
+function waitJobsWithDeadline(jobPromises, deadlineMs, hardDeadlineMs) {
+  return new Promise((resolve) => {
+    const results = new Array(jobPromises.length);
+    let done = 0;
+    let streamCount = 0;
+    let deadlinePassed = false;
+    let decided = false;
+    let deadlineTimer = null;
+    let hardTimer = null;
+    const finish = (kind) => {
+      if (decided) return;
+      decided = true;
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (hardTimer) clearTimeout(hardTimer);
+      resolve({
+        kind, // 'complete' | 'deadline' | 'hard-deadline'
+        complete: kind === 'complete',
+        results: results.filter((r) => r !== undefined),
+        readyCount: done,
+        pendingCount: jobPromises.length - done,
+        streamCount,
+      });
+    };
+    if (!jobPromises.length) { finish('complete'); return; }
+    deadlineTimer = setTimeout(() => {
+      deadlinePassed = true;
+      if (streamCount > 0) finish('deadline');
+    }, deadlineMs);
+    hardTimer = setTimeout(() => finish('hard-deadline'), hardDeadlineMs);
+    jobPromises.forEach((promise, i) => {
+      const onSettle = (result) => {
+        if (results[i] !== undefined) return;
+        const r = result && Array.isArray(result.streams)
+          ? result : { streams: [], provenEmpty: false };
+        results[i] = r;
+        done++;
+        streamCount += r.streams.length;
+        if (done === jobPromises.length) finish('complete');
+        else if (deadlinePassed && streamCount > 0) finish('deadline');
+      };
+      Promise.resolve(promise).then(onSettle,
+        () => onSettle({ streams: [], provenEmpty: false }));
+    });
+  });
 }
 
 // Semáforo global de listas (v0.9.27): cada lista dispara 16
@@ -1397,6 +1492,11 @@ function buildAddon() {
     const key = type + ':' + id;
     const now = Date.now();
     if (inflight.has(key)) return false;
+    // Deadline parcial (v0.9.127): jobs deste titulo ainda
+    // rodando em background ja vao gravar o cache — refresh
+    // agora so duplicaria upstream. Nao consome o cooldown:
+    // quando o background assentar, o proximo pedido agenda.
+    if (deadlineBackgroundTitles.has(key)) return false;
     if ((backgroundRefreshCooldown.get(key) || 0) > now) return false;
     backgroundRefreshCooldown.set(key, now + BACKGROUND_REFRESH_COOLDOWN_MS);
     const promise = clientIpContext.run(
@@ -1472,9 +1572,18 @@ function buildAddon() {
     // o TTL do provider (vazio: EMPTY_TTL_MS). SWR (v0.9.65):
     // entrada vencida nao-vazia dentro da graca e o fallback do
     // refresh — vazio/erro nao apaga stream boa, so adia o retry.
-    const runJobs = (jobs) => Promise.all(jobs.map(async (job) => {
-      const ttl = PROVIDER_TTL_MS[job.name] || CACHE_TTL_MS;
+    // Deadline parcial (v0.9.127): startJobs dispara todos os
+    // jobs em paralelo como sempre, mas devolve as promises
+    // p/ waitJobsWithDeadline decidir a resposta sem esperar
+    // o mais lento. Job ainda pendente do mesmo provider+
+    // titulo (ex.: background de uma lista parcial anterior)
+    // e compartilhado, nunca redisparado.
+    const startJobs = (jobs) => jobs.map((job) => {
       const pKey = job.name + ':' + cacheKey;
+      const pendingJob = providerJobInflight.get(pKey);
+      if (pendingJob) return pendingJob;
+      const promise = (async () => {
+      const ttl = PROVIDER_TTL_MS[job.name] || CACHE_TTL_MS;
       const hit = providerCache.get(pKey);
       const now = Date.now();
       if (hit && now - hit.at < hit.ttl) {
@@ -1568,7 +1677,17 @@ function buildAddon() {
         // devolver (probe que só olhou status/url, retry tardio).
         controller.abort();
       }
-    }));
+      })();
+      providerJobInflight.set(pKey, promise);
+      // Limpeza ao assentar (sucesso ou erro): o mapa so
+      // segura job pendente, nunca resultado.
+      promise.finally(() => {
+        if (providerJobInflight.get(pKey) === promise) {
+          providerJobInflight.delete(pKey);
+        }
+      }).catch(() => {});
+      return promise;
+    });
 
     // Cache de meta (24 h) antes do resolveInfo — guarda só o `info`,
     // nunca URLs de stream. No acerto, pula o Cinemeta (+TMDB).
@@ -1760,8 +1879,68 @@ function buildAddon() {
     logAmostrado('providers-aplicaveis',
       '[stream] ' + cacheKey + ': ' + jobs.length +
       ' providers aplicaveis (tipo=' + type + ' idioma=' + (lang || '?') + ')');
-    const allResults = await runJobs(jobs);
+    // Deadline parcial (v0.9.127): todos os jobs comecam
+    // agora, em paralelo; a resposta espera so ate o
+    // deadline (ver waitJobsWithDeadline). Quem chama libera
+    // a vaga do semaforo ao receber o parcial — e isso que
+    // sobe a capacidade. Vale tambem p/ o refresh SWR em
+    // background, que passa por aqui: ele solta a vaga de
+    // background mais cedo, os jobs terminam e cacheiam, e o
+    // cooldown existente impede virar loop de refresh.
+    const jobPromises = startJobs(jobs);
+    const outcome = await waitJobsWithDeadline(
+      jobPromises, LIST_DEADLINE_MS, LIST_HARD_DEADLINE_MS);
+    const allResults = outcome.results;
     const flat = allResults.flatMap((r) => r.streams);
+    if (!outcome.complete) {
+      // Jobs restantes continuam em background sem cancelar:
+      // cada um grava o cache por provider ao terminar e a
+      // reabertura pega a lista completa. O registro
+      // anti-enumeracao so acontece com o resultado completo
+      // (totais reais) — parcial nunca conta como vazio
+      // provado.
+      const background = Promise.allSettled(jobPromises)
+        .then((settled) => {
+          if (type !== 'series') return;
+          const full = settled.map((s) => (s.status === 'fulfilled'
+            && s.value && Array.isArray(s.value.streams))
+            ? s.value : { streams: [], provenEmpty: false });
+          recordSeriesOutcome({
+            imdbId, season, episode, lang,
+            totalStreams: full.reduce((n, r) => n + r.streams.length, 0),
+            applicableCount: jobs.length,
+            provenEmptyCount: full.filter((r) => r.provenEmpty).length,
+          });
+        }).catch(() => {});
+      let bgSet = deadlineBackgroundTitles.get(cacheKey);
+      if (!bgSet) {
+        bgSet = new Set();
+        deadlineBackgroundTitles.set(cacheKey, bgSet);
+      }
+      bgSet.add(background);
+      background.finally(() => {
+        bgSet.delete(background);
+        if (!bgSet.size &&
+            deadlineBackgroundTitles.get(cacheKey) === bgSet) {
+          deadlineBackgroundTitles.delete(cacheKey);
+        }
+      }).catch(() => {});
+      // 1 linha de log por lista parcial: vai no label do
+      // resumo que finalizeStreams ja emite sempre.
+      const label = (outcome.kind === 'hard-deadline'
+        ? 'deadline teto ' + Math.round(LIST_HARD_DEADLINE_MS / 1000) +
+          's sem stream'
+        : 'deadline parcial ' + Math.round(LIST_DEADLINE_MS / 1000) + 's') +
+        ' prontos=' + outcome.readyCount + '/' + jobs.length +
+        ' pendentes=' + outcome.pendingCount +
+        ' streams=' + flat.length;
+      // cacheMaxAge curto p/ o cliente re-perguntar e pegar
+      // o que o background cacheou; teto sem stream = 60 s.
+      return finalizeStreams(flat, display, cacheKey, started, {
+        cacheMaxAge: outcome.kind === 'hard-deadline' ? 60 : 30,
+        label,
+      });
+    }
     // Anti-enumeracao (v0.9.66): alimenta o cache negativo da
     // serie com o desfecho provado deste episodio.
     if (type === 'series') {
@@ -2326,6 +2505,10 @@ module.exports._test = {
   seriesNegativeState, seriesPositiveState,
   NEGATIVE_SERIES_MIN_EPISODES,
   logAmostrado, sampledLogState, clientIpBucket,
+  // v0.9.127 deadline parcial
+  waitJobsWithDeadline, LIST_DEADLINE_MS, LIST_HARD_DEADLINE_MS,
+  providerJobInflight, deadlineBackgroundTitles,
+  PROVIDER_TIMEOUT_OVERRIDES_MS,
 };
 
 // A URL pública do manifest é derivada do host da requisição (ver

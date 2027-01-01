@@ -366,23 +366,26 @@ async function getStreams(tmdbId, mediaType, season, episode, infoOverride) {
     // vir ok mas PARCIAL — errors cached_miss enquanto o cache deles
     // aquece — e a validacao pode descartar tudo num transiente
     // (gaviao 402, arara 429 medidos na VPS; minutos depois os mesmos
-    // upstreams respondem 200/206). Sem retry, lista zerava. Agora:
-    // ate 2 tentativas; repete se zerou com cached_miss ou descarte.
+    // upstreams respondem 200/206). Sem retry, lista zerava.
+    // v0.9.127 (2027-01-01): maximo 2 tentativas (eram 3) cabendo
+    // no teto de job de 15 s (era 30 s) com a validacao — com o
+    // deadline parcial da lista o usuario nao espera o Bronze, e
+    // a cauda longa so segurava background. Orcamentos: 1a
+    // extract ate 8 s; retry so se o decorrido for <=7 s (extract
+    // aquecido/cached_miss responde rapido — repetir extract que
+    // ja consumiu >7 s e repetir upstream lento), espera de
+    // 1,5 s mantida, 2a extract ate 5 s.
     let data = null;
     let streams = [];
     let fallback = [];
     const startedAt = Date.now();
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt) {
-        // Retry so se ainda cabe no job (30 s). Extract aquecido
-        // responde em <1 s (medido 2026-12-21); a 3a tentativa
-        // pega o cache deles quente sem estourar o teto.
-        if (Date.now() - startedAt > 16000) break;
+        if (Date.now() - startedAt > 7000) break;
         await new Promise((r) => setTimeout(r, 1500));
       }
       try {
-        const remain = 24000 - (Date.now() - startedAt);
-        data = await fetchExtractJson(url, attempt ? Math.max(4000, Math.min(8000, remain)) : 11000);
+        data = await fetchExtractJson(url, attempt ? 5000 : 8000);
       } catch (_) { data = null; }
       if (!data || !data.ok || !Array.isArray(data.sources)) continue;
       const direct = data.sources.filter((src) =>

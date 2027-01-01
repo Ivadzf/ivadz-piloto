@@ -2763,7 +2763,11 @@ if (require.main === module) {
     let config = kcConfig.DEFAULT_CONFIG;
     const cm = /^\/([^/]+)\/(manifest\.json|configure|(?:stream|catalog|meta|subtitles)\/.*)$/
       .exec(req.path || '');
-    if (cm && cm[1] !== 'configure') {
+    // Probe temporario da Nefrita (2027-01-01): /_probe-nefrita/*
+    // nao e config — sem esta isencao o rewrite abaixo engolia o
+    // prefixo e o manifest/stream do probe caiam nas rotas
+    // publicas. Remover junto com o probe.
+    if (cm && cm[1] !== 'configure' && cm[1] !== '_probe-nefrita') {
       config = kcConfig.parseConfig(cm[1],
         Object.keys(TV_CATALOGOS).map((id) => id.replace(/^kingcine-tv-/, '')));
       req.url = '/' + cm[2] + (req.url.includes('?')
@@ -2879,6 +2883,14 @@ if (require.main === module) {
   // Probe multicanaishd de 2026-12-16 removida: passou na Render
   // (sportv/espn/premiere/globosp pagina+playlist+segmento 206 sem
   // Referer, cross-IP ok). Aguardando go p/ portar como TV complementar.
+  // Probe temporario da Nefrita (go Davi 2027-01-01, excecao
+  // consciente filme+serie): manifest proprio + stream SO dos 3
+  // titulos fixos em /_probe-nefrita/* (lib/probe-nefrita.js).
+  // Manifest publico e providers intactos; Nefrita segue
+  // desativada. REMOVER apos o play no celular dele (apagar
+  // lib/probe-nefrita.js + teste, este mount e a isencao do
+  // rewrite de config acima; verificar 404).
+  app.use('/_probe-nefrita', require('./lib/probe-nefrita'));
   app.use(getRouter(builder.getInterface()));
   // Monitor de lag do event loop (v0.9.64): deriva do timer de 1 s
   // = tempo que o loop ficou bloqueado (parse/build/CPU 0.15 sob

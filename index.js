@@ -585,7 +585,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.140',
+  version: '0.9.141',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -1527,7 +1527,14 @@ function buildAddon() {
     for (const st of allStreams) {
       for (const c of st.subtitles || []) {
         const k = c.url + '|' + c.lang;
-        if (!subsVistas.has(k)) { subsVistas.add(k); subs.push(c); }
+        // Lote 4 (v0.9.141): copia com o provider interno
+        // p/ o resource subtitles tokenizar a legenda da
+        // allowlist na entrega (maybeWrapSubtitle tira o
+        // campo; nunca vai p/ o cliente nem muta o cache).
+        if (!subsVistas.has(k)) {
+          subsVistas.add(k);
+          subs.push({ ...c, _goProvider: st._goProvider });
+        }
       }
     }
     subs.sort((a, b) =>
@@ -2654,7 +2661,7 @@ function buildAddon() {
       // SporTV 720p medido nao generaliza).
       usable.push({
         url: mcUrl + '#video.m3u8', quality: '', label: displayName('Multicanais'),
-        validated: true, servidor: displayName('Multicanais'),
+        validated: true, servidor: displayName('Multicanais'), mc: true,
       });
     }
     // https validado primeiro, depois qualidade declarada maior.
@@ -2673,13 +2680,19 @@ function buildAddon() {
           (line.quality ? ' · ' + line.quality + ' declarado' : ''),
       ].join('\n');
       const headers = { 'User-Agent': BROWSER_UA };
-      return {
+      const card = {
         name: '👑 King Cine' + (line.quality ? ' ' + line.quality : ''),
         title,
         url: line.url,
         headers,
         behaviorHints: { proxyHeaders: { request: headers } },
       };
+      // Lote 4 (v0.9.141): linha https sem Referer tokeniza
+      // atras de GO_REDIRECT_TV (lib/goredirect.js); http e
+      // flag desligada = cartao direto como hoje. Catalogo/
+      // meta/rows nao mudam.
+      return goRedirect.maybeWrapTv(
+        card, line.mc ? 'Multicanais' : 'ZappTV');
     });
     console.log('[tv] stream ' + id + ' (' + (play.name || '?') + '): ' +
       streams.length + ' linha(s) em ' + (Date.now() - started) + 'ms');
@@ -2713,10 +2726,15 @@ function buildAddon() {
   // próxima requisição.
   builder.defineSubtitlesHandler(async ({ type, id }) => {
     const key = type + ':' + id + '|' + currentConfig().key;
+    // Lote 4 (v0.9.141): legenda da allowlist sai tokenizada
+    // (token fresco na entrega, campo interno removido);
+    // Referer/fora da allowlist/flag desligada = direta.
+    const entregar = (subs) =>
+      subs.map((c) => goRedirect.maybeWrapSubtitle(c));
     const hit = subtitleCache.get(key);
     if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
       console.log('[subtitles] ' + key + ': ' + hit.subtitles.length + ' legenda(s) do cache');
-      return { subtitles: hit.subtitles, cacheMaxAge: 1800 };
+      return { subtitles: entregar(hit.subtitles), cacheMaxAge: 1800 };
     }
     console.log('[subtitles] ' + key + ': cache ' + (hit ? 'vencido' : 'vazio') + ', resolvendo a lista');
     try {
@@ -2729,11 +2747,11 @@ function buildAddon() {
     const fresh = subtitleCache.get(key);
     if (fresh && fresh.subtitles.length) {
       console.log('[subtitles] ' + key + ': ' + fresh.subtitles.length + ' legenda(s) da resolução fresca');
-      return { subtitles: fresh.subtitles, cacheMaxAge: 1800 };
+      return { subtitles: entregar(fresh.subtitles), cacheMaxAge: 1800 };
     }
     if (hit && hit.subtitles.length) {
       console.log('[subtitles] ' + key + ': devolvendo ' + hit.subtitles.length + ' legenda(s) vencidas (resolução fresca sem resultado)');
-      return { subtitles: hit.subtitles };
+      return { subtitles: entregar(hit.subtitles) };
     }
     return { subtitles: [] };
   });
@@ -2975,7 +2993,9 @@ if (require.main === module) {
     console.log('[go] emissao=' +
       (goRedirect.status.emissionOn ? 'allowlist' : 'off') +
       ' motivo=' + goRedirect.status.reason +
-      ' rota=' + (goRedirect.status.routeOn ? 'on' : 'sem-segredo'));
+      ' rota=' + (goRedirect.status.routeOn ? 'on' : 'sem-segredo') +
+      ' tv=' + (goRedirect.status.tvOn ? 'on' : 'off') +
+      ' legendas=' + (goRedirect.status.subsOn ? 'on' : 'off'));
     console.log('[king-cine] TMDB_API_KEY: ' + (process.env.TMDB_API_KEY ? 'definida (env)' : 'ausente — usando só Cinemeta'));
   });
 }

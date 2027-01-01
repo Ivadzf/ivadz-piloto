@@ -584,7 +584,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.130',
+  version: '0.9.131',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -678,6 +678,11 @@ const PROVIDER_TIMEOUT_OVERRIDES_MS = {
   Netcine: 20000, // busca+ficha+player em cadeia, paginas grandes
   AnimeFire: 14000, // busca+detalhe+episodio+master em cadeia (cache 1h/6h)
   AnimesDigital: 20000, // busca+ficha+episodio+player+playlist em cadeia, site lento
+  // RedeFlix/Nefrita reativado v0.9.131: embed+resolve+probe
+  // medido ~2,3-3,5 s nos controles; teto 12 s p/ cauda lenta
+  // (deadline parcial de 9 s protege a lista, ele cacheia em
+  // background e aparece na reabertura).
+  RedeFlix: 12000,
 };
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só providers de URL estável
 // Providers desativados NESTE host: v0.9.74 reativou no IP BR da
@@ -703,8 +708,14 @@ const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só p
 // player resolve. Proxy de video descartado. Codigo intacto:
 // reativa tirando daqui se a familia soltar o IP-lock ou se o
 // resolve passar pro aparelho (plugin).
+// v0.9.131 (2027-01-01, go Davi "Reativa a Nefrita filmes e
+// séries, exceção consciente"): RedeFlix REATIVADO na cadeia
+// nova do embed (providers/redeflix.js reescrito; filme CDN
+// propria, serie Worker de terceiro ~3 h aceito sabendo, play
+// inteiro confirmado no celular nos 3 controles do probe).
+// 48 providers ativos.
 const DISABLED_PROVIDERS = new Set([
-  'BRFlix', 'RedeFlix', 'PobreFlixDirect',
+  'BRFlix', 'PobreFlixDirect',
   'FilmeFlix', 'MegaEmbed', 'MovieBox',
   'NovelasFlix', 'FSHD',
   // v0.9.58 (banda, go do Davi): Cinegratis redundante na familia
@@ -809,6 +820,10 @@ const PROVIDER_TTL_MS = {
   AnimeFire: 180 * MIN,
   // AnimesDigital: HLS caminho estavel sem token, Referer raiz.
   AnimesDigital: 180 * MIN,
+  // RedeFlix v0.9.131: URL de serie expira ~3 h e a de filme
+  // nao tem TTL legivel provado — cache curto de 30 min e
+  // ticket fresco a cada resolve fora do cache.
+  RedeFlix: 30 * MIN,
 };
 // Vazio cacheia pouco: título novo pode ganhar stream a qualquer hora,
 // mas repetir a busca inteira a cada lista também gasta banda.
@@ -816,7 +831,7 @@ const EMPTY_TTL_MS = 15 * MIN; // v0.9.57: era 5 (banda)
 // Kairou vazio e quase sempre transiente (extract lento/timeout/
 // cached_miss, logs 2026-12-21): cachear 15 min escondia o Bronze
 // dos controles mesmo com a fonte viva. Vazio dele = 2 min.
-const PROVIDER_EMPTY_TTL_MS = { Kairou: 2 * MIN, AnimesDigital: 2 * MIN };
+const PROVIDER_EMPTY_TTL_MS = { Kairou: 2 * MIN, AnimesDigital: 2 * MIN, RedeFlix: 2 * MIN };
 // Erro/timeout cacheia vazio por 2 min (v0.9.57): fonte quebrada
 // (502/429/timeout) nao repete busca+paginas a cada lista de
 // outro usuario; transitorio se recupera em 2 min.
@@ -847,6 +862,8 @@ const PROVIDER_STALE_GRACE_MS = {
   // VidBolt: sem graca — freshUntil de 10 min nao serve stale.
   VidBolt: 0,
   Netcine: 0,
+  // RedeFlix: sem graca — URL morta/expirada nao serve stale.
+  RedeFlix: 0,
 };
 function providerStaleGraceMs(name) {
   if (Object.prototype.hasOwnProperty.call(PROVIDER_STALE_GRACE_MS, name)) {
@@ -889,6 +906,8 @@ const ACTIVE_PROVIDER_NAMES = [
   'AnimeFire',
   // v0.9.121: AnimesDigital (anime dub/leg PT, HLS Referer raiz)
   'AnimesDigital',
+  // v0.9.131: RedeFlix/Nefrita reativado (filme+serie TMDB)
+  'RedeFlix',
 ];
 // Inclui desativados conhecidos: se um voltar (sair do
 // DISABLED_PROVIDERS), a aplicabilidade ja sabe a categoria

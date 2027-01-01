@@ -584,7 +584,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.127',
+  version: '0.9.128',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -1234,7 +1234,17 @@ function waitJobsWithDeadline(jobPromises, deadlineMs, hardDeadlineMs) {
 // saturavam o event loop (lag medido de 59-94 s em 2026-12-27/28,
 // manifest unreachable com backlog cheio); 3 listas mantem o
 // manifest vivo e cada lista termina mais rapido.
-const MAX_LISTAS_SIMULTANEAS = 3;
+// v0.9.128 (2027-01-01, go Davi): 3->5. Medicao pos-v0.9.127:
+// exec capada pelo deadline parcial em ~9 s (log 6,5-10,5 s),
+// mas fila de 36-50 s em quase toda lista e vazio na primeira
+// tentativa (CdD 52,1 s, Breaking Bad 56,3 s da VM), carga <1
+// nas 2 vCPUs e demanda de pico >1.900 listas/h — 3 vagas x
+// ~9 s dao ~1.200/h, a conta pede ~5. Risco conhecido: o lag
+// de 59-94 s de 27-28/12 era com 4 vagas e exec ~12,7 s sem
+// deadline; agora a exec e capada em ~9 s. Monitorar lag/fila:
+// lag mediano >~5 s sustentado ou maximo em dezenas de segundos
+// = voltar p/ 4 ou 3.
+const MAX_LISTAS_SIMULTANEAS = 5;
 const MAX_FILA_LISTAS = 48; // v0.9.63: era 12 — item na fila e so Promise, sem fetch/memoria
 const ESPERA_FILA_MS = 50000; // v0.9.63: era 25 s; esperar > vazio imediato
 let listasRodando = 0;

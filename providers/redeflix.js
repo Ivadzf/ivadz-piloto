@@ -473,7 +473,15 @@ async function fetchStreams(tmdbId, mediaType, season, episode) {
     }
     return stream;
   }));
-  const streams = settled.filter(Boolean);
+  // Variantes com mesmo rotulo+qualidade (ex.: default e
+  // legendado ambos Original 720p medidos) viram um cartao so.
+  const seen = new Set();
+  const streams = settled.filter(Boolean).filter((s) => {
+    const k = s.title + '|' + s.quality;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
   if (streams.length) {
     if (Date.now() >= breakerUntil) breakerLevel = 0;
     console.log('[RedeFlix] ' + path + ' '

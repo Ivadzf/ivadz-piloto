@@ -584,7 +584,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.134',
+  version: '0.9.135',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -716,10 +716,18 @@ const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só p
 // propria, serie Worker de terceiro ~3 h aceito sabendo, play
 // inteiro confirmado no celular nos 3 controles do probe).
 // 48 providers ativos.
+// v0.9.135 (2027-01-01, ordem Davi "Desativa o bronze por
+// agora"): Kairou/Bronze DESATIVADO — encadeia fontes do
+// Fenix no site dele (print do Discord do Fenix: "ele usa o
+// fenixflix"), por isso instavel e lento (mediana 12,7 s/
+// p90 18,8 s no diagnostico de 2027-01-01, provider mais
+// lento; segurava a lista fria ate o deadline parcial
+// v0.9.127 + teto de 15 s). Codigo intacto: reativa tirando
+// daqui. 47 providers ativos, 9 desativados.
 const DISABLED_PROVIDERS = new Set([
   'BRFlix', 'PobreFlixDirect',
   'FilmeFlix', 'MegaEmbed', 'MovieBox',
-  'NovelasFlix', 'FSHD',
+  'NovelasFlix', 'FSHD', 'Kairou',
   // v0.9.58 (banda, go do Davi): Cinegratis redundante na familia
   // brstream (VisionCine + CineAgora cobrem; ver cabecalho).
   // Codigo intacto — reativa tirando daqui.

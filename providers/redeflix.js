@@ -83,13 +83,15 @@ const inflight = new Map();
 // resolve tomou 429 apos ~27 sucessos em <1 min sob carga
 // real (~50 listas/min) e o breaker trancou a fonte p/ todos.
 // Teto de 20 jobs/min (inicio espacado 3 s) + 3 simultaneos,
-// fila FIFO com espera maxima de 7 s; quem nao entra devolve
+// fila FIFO com espera maxima de 4,5 s (v0.9.133: 7 s +
+// resolve estourava o deadline parcial de 9 s e o resultado
+// se perdia no background sob saturacao); quem nao entra devolve
 // [] rapido (cache vazio de 2 min no index) em vez de derrubar
 // a fonte inteira no rate limit. Subconjunto bem servido >
 // lockout global.
 const MIN_START_INTERVAL_MS = 3000;
 const MAX_CONCURRENT_JOBS = 3;
-const QUEUE_WAIT_MS = 7000;
+const QUEUE_WAIT_MS = 4500;
 let activeJobs = 0;
 let lastStartAt = 0;
 const jobQueue = [];

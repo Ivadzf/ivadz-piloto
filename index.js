@@ -2763,7 +2763,10 @@ if (require.main === module) {
     let config = kcConfig.DEFAULT_CONFIG;
     const cm = /^\/([^/]+)\/(manifest\.json|configure|(?:stream|catalog|meta|subtitles)\/.*)$/
       .exec(req.path || '');
-    if (cm && cm[1] !== 'configure') {
+    // _probe-nefrita: probe removido 2027-01-01; isencao mantida
+    // p/ a rota morta responder 404 em vez de cair no rewrite de
+    // config e servir o manifest publico.
+    if (cm && cm[1] !== 'configure' && cm[1] !== '_probe-nefrita') {
       config = kcConfig.parseConfig(cm[1],
         Object.keys(TV_CATALOGOS).map((id) => id.replace(/^kingcine-tv-/, '')));
       req.url = '/' + cm[2] + (req.url.includes('?')

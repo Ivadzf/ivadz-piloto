@@ -584,7 +584,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.129',
+  version: '0.9.130',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -1244,7 +1244,27 @@ function waitJobsWithDeadline(jobPromises, deadlineMs, hardDeadlineMs) {
 // deadline; agora a exec e capada em ~9 s. Monitorar lag/fila:
 // lag mediano >~5 s sustentado ou maximo em dezenas de segundos
 // = voltar p/ 4 ou 3.
-const MAX_LISTAS_SIMULTANEAS = 5;
+// v0.9.130 (2027-01-01, go Davi): 5->7 e background 1->2.
+// Medicao pos-v0.9.129 (meio-dia feriado, cache frio): fila
+// mediana das executadas 10,7 s, exec mediana 8,0 s, vazias
+// 52,3% na janela fria caindo p/ 38,0% nos ultimos 2 min,
+// lag max 1,16 s na janela (rajada de 7,2 s depois), carga
+// ~1,2-1,5 nas 2 vCPUs, RSS ~410 MB; lane de 1 background
+// concluiu 60 (~420/h) e adiou 211 (163 por teto de fila,
+// 48 por timeout de 90 s) — nao absorve a demanda fria.
+// 7 vagas x exec ~8 s dao ~3.150 listas/h (antes ~2.260/h
+// somando usuario+background). Background ocupa vaga do
+// semaforo (listasRodando conta os dois): teto de 2 deixa
+// >=5 vagas p/ usuario, igual ao total anterior, e dobra a
+// lane p/ ~840/h; teto de 3 deixaria 4 p/ usuario, igual ao
+// saturado anterior, sem melhorar a vazia imediata. Risco
+// conhecido: lag de 59-94 s em 27-28/12 era com 4 vagas e
+// exec ~12,7 s sem deadline; agora a exec e capada em ~9 s
+// e o lag medido hoje foi baixo em todas as janelas.
+// Rollback: lag mediano sustentado >~5 s, maximo em dezenas
+// de segundos, manifest degradado ou 429/403 de upstream
+// subindo de forma atribuivel = voltar semaforo e/ou lane.
+const MAX_LISTAS_SIMULTANEAS = 7;
 const MAX_FILA_LISTAS = 48; // v0.9.63: era 12 — item na fila e so Promise, sem fetch/memoria
 // v0.9.129 (2027-01-01, go Davi): espera de fila do usuario
 // 50 s -> 12 s servindo parcial de cache. Medicao pos-v0.9.128
@@ -1275,9 +1295,10 @@ const ESPERA_FILA_BACKGROUND_MS = 90000;
 const FILA_USUARIOS_PARCIAL_IMEDIATO = 8;
 // Aging do background (v0.9.129): background esperando ha
 // >=15 s (mais que qualquer usuario pode esperar) ganha a
-// proxima vaga liberada, respeitado o teto de 1 background
-// rodando. Sem isso, sob saturacao a fila de usuarios nunca
-// esvazia e o background — que agora carrega o titulo frio
+// proxima vaga liberada, respeitado o teto de background
+// rodando (2 desde a v0.9.130). Sem isso, sob saturacao a
+// fila de usuarios nunca esvazia e o background — que agora
+// carrega o titulo frio
 // de quem recebeu parcial/vazia rapida — nunca executaria.
 const BACKGROUND_AGING_MS = 15000;
 let listasRodando = 0;
@@ -1288,11 +1309,20 @@ const filaListas = [];
 // atras de todo pedido de usuario (usuario fura a fila de
 // background) e nao ocupa a fila alem de 24 — capacidade
 // reservada p/ quem esta esperando na tela.
+// Teto de 24 mantido na v0.9.130: 2 lanes drenam 24 itens
+// em ~96 s (exec ~8 s), casado com a espera propria de 90 s;
+// ampliar o teto so trocaria adiamento por timeout, sem
+// concluir mais. O gargalo medido era a lane de 1, nao o teto.
 const MAX_FILA_BACKGROUND = 24;
-// Refresh SWR ocupa no maximo 1 das 4 vagas: as outras ficam
-// p/ titulo frio de usuario (checker/Nuvio nao espera refresh
-// de titulo que ja serviu stale).
-const MAX_BACKGROUND_SIMULTANEOS = 1;
+// Background ocupa vaga do semaforo (listasRodando conta
+// usuario+background; listasBackgroundRodando e o subconjunto
+// com teto proprio). v0.9.130: 1->2 de 7 vagas, deixando >=5
+// p/ usuario (igual ao total da v0.9.129) e dobrando a lane
+// p/ ~840/h; 3 deixaria 4 p/ usuario sem melhorar a vazia
+// imediata. Usuario segue furando background jovem na
+// admissao; background envelhecido (>=15 s) ganha a proxima
+// vaga liberada, respeitado este teto.
+const MAX_BACKGROUND_SIMULTANEOS = 2;
 let listasBackgroundRodando = 0;
 // Fairness por IP (v0.9.66): varredura de 1 IP nao ocupa todas
 // as vagas nem a fila inteira sob contencao. Teto de itens
@@ -1301,7 +1331,8 @@ let listasBackgroundRodando = 0;
 // listas rodando (desempate: quem espera ha mais tempo). Sem
 // contencao e work-conserving: vaga livre admite qualquer IP,
 // mesmo repetido — usuario normal sozinho nao e punido.
-// Background nao tem IP (bucket null) e segue a regra de 1 vaga.
+// Background nao tem IP (bucket null) e segue o teto de
+// background rodando (2 desde a v0.9.130).
 const MAX_FILA_POR_IP = 8;
 const listasRodandoPorIp = new Map(); // bucket -> listas computando
 const filaPorIp = new Map(); // bucket -> itens esperando
@@ -1384,8 +1415,8 @@ function adquirirVagaLista(key, opts) {
 }
 
 // Escolha do proximo da fila (pura, testavel): elegiveis =
-// usuario sempre; background so se nenhum background estiver
-// rodando (teto de 1). Background envelhecido (>=
+// usuario sempre; background so abaixo do teto de background
+// rodando (2 desde a v0.9.130). Background envelhecido (>=
 // BACKGROUND_AGING_MS, v0.9.129) ganha de usuario — sem isso
 // ele passaria fome sob saturacao; entre backgrounds
 // envelhecidos, o mais antigo. Fora isso, usuario antes de

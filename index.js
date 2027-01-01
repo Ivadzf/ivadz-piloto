@@ -480,7 +480,8 @@ const { installFetchGuard, runWithSignal } = require('./lib/fetchguard');
 const { createAntiBot } = require('./lib/antibot');
 const usuarios = require('./lib/usuarios');
 const kcConfig = require('./lib/config');
-const { configureHTML, landingHTML } = require('./lib/configure');
+const { configureHTML, landingHTML, protectedHTML } = require('./lib/configure');
+const { goRedirect } = require('./lib/goredirect');
 
 // v0.9.29: deadline real + teto de corpo nos fetches dos providers
 // (ver lib/fetchguard.js). Fora do contexto de job o fetch é o original.
@@ -584,7 +585,7 @@ const TV_GENERO_INTERNO = Object.fromEntries(
 
 const MANIFEST = {
   id: 'org.ivadz.kingcine',
-  version: '0.9.135',
+  version: '0.9.136',
   name: 'King Cine',
   description: '👑 King Cine — 🇧🇷 ADDON PT-BR 🎬 FILMES, SÉRIES E TV AO VIVO 📺, CONTEÚDO GRÁTIS ATÉ 4K.',
   // Logo servida pelo próprio addon (rota /logo.png) — sem apontar
@@ -724,6 +725,15 @@ const CACHE_TTL_MS = 60 * 60 * 1000; // 60 min (v0.9.57 banda; era 30) — só p
 // lento; segurava a lista fria ate o deadline parcial
 // v0.9.127 + teto de 15 s). Codigo intacto: reativa tirando
 // daqui. 47 providers ativos, 9 desativados.
+// v0.9.136 (2027-01-01, go Davi "Implementa o lote 0+1 como
+// recomendado"): redirecionador assinado /go (lib/goredirect.js)
+// — cartao da allowlist MP4 sem headers (OnePlayer, AniBunker,
+// SuperAnimes, LikePlay) sai com token cifrado AES-256-GCM
+// (TTL 6 h) em vez da URL crua da fonte; player segue o 302
+// (zero video pelo servidor), navegador confirmado ve a pagina
+// "Transmissao Protegida". Emissao so com GO_REDIRECT=allowlist
+// + GO_TOKEN_SECRET + PUBLIC_BASE_URL fixo de env; rollback =
+// flag off + restart. Grupo Referer/HLS/TV/legendas fora.
 const DISABLED_PROVIDERS = new Set([
   'BRFlix', 'PobreFlixDirect',
   'FilmeFlix', 'MegaEmbed', 'MovieBox',
@@ -1527,7 +1537,14 @@ function buildAddon() {
       { at: Date.now(), subtitles: subs }, 1000);
     const streams = kcConfig.filterStreamsByConfig(
       sortStreamsByAudio(allStreams, display), currentConfig())
-      .map(({ _sortQuality, ...rest }) => rest);
+      // Redirecionador assinado (v0.9.136): token nasce na
+      // entrega, a cada resposta — cache interno segue com a
+      // URL real (nunca exposta) e a copia rasa nao muta o
+      // cache. Fora da allowlist/flag desligada: cartao
+      // intacto, URL direta como hoje. Campos internos
+      // (_sortQuality/_goProvider) nunca vao p/ o cliente.
+      .map(({ _sortQuality, _goProvider, ...rest }) =>
+        goRedirect.maybeWrap(rest, _goProvider));
     streams.unshift({
       name: '👑 King Cine | Servidor Discord',
       title: '💬 Entre no servidor do King Cine\n💬 Fique por dentro das notícias e atualizações\nhttps://discord.gg/MSRnMBA6Cr',
@@ -2915,6 +2932,18 @@ if (require.main === module) {
   // play confirmado no celular do Davi nos 3 titulos fixos
   // (CdD, Demon Slayer S1E1, Round 6 S1E1). Nefrita segue
   // desativada; reativacao e decisao separada dele.
+  // Redirecionador assinado (v0.9.136, lib/goredirect.js):
+  // GET/HEAD /go/<token>[.mp4|.m3u8] -> 302 p/ a URL real,
+  // pagina protegida p/ navegador confirmado, 410 p/ player
+  // com token invalido/expirado. Antes do router do SDK e
+  // fora do semaforo/fila de listas (redirect barato); bucket
+  // proprio no anti-bot (300/min). Rota fica no ar mesmo com
+  // a emissao desligada (rollback nao mata link vivo). Zero
+  // video pelo servidor: so o redirect sai daqui.
+  const goHandler = goRedirect.createHandler(
+    () => protectedHTML(MANIFEST.version));
+  app.get('/go/:token', goHandler);
+  app.head('/go/:token', goHandler);
   app.use(getRouter(builder.getInterface()));
   // Monitor de lag do event loop (v0.9.64): deriva do timer de 1 s
   // = tempo que o loop ficou bloqueado (parse/build/CPU 0.15 sob
@@ -2933,6 +2962,11 @@ if (require.main === module) {
   }, 1000).unref();
   app.listen(port, () => {
     console.log('[king-cine] rodando em http://localhost:' + port + '/manifest.json');
+    // Estado do redirecionador sem segredo/base no log.
+    console.log('[go] emissao=' +
+      (goRedirect.status.emissionOn ? 'allowlist' : 'off') +
+      ' motivo=' + goRedirect.status.reason +
+      ' rota=' + (goRedirect.status.routeOn ? 'on' : 'sem-segredo'));
     console.log('[king-cine] TMDB_API_KEY: ' + (process.env.TMDB_API_KEY ? 'definida (env)' : 'ausente — usando só Cinemeta'));
   });
 }
